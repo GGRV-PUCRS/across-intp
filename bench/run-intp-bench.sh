@@ -3475,8 +3475,21 @@ run_profiler_systemtap_v1_1() {
     local target
     target=$(_detect_stap_target "$pid")
 
+    # Forward the host calibration from intp-detect.sh to the helper, as the
+    # v0.2 path does: IMC PMU range (free_running pseudos already filtered
+    # out), DRAM bandwidth and L3 size. Empty values (detect failed) make the
+    # helper keep its built-in testbed defaults; parent-env overrides win.
+    local detect_out
+    detect_out="$("$REPO_ROOT/shared/intp-detect.sh" 2>/dev/null || true)"
+    eval "$(echo "$detect_out" | grep -E '^INTP_(IMC_PMU_TYPE(_FIRST|_LAST)?|MEM_BW_MBPS|LLC_SIZE_KB)=' || true)"
+
     rm -f /tmp/intp-hw-data
-    "$V1_1_HELPER" "$target" >"$helper_log" 2>&1 &
+    INTP_HELPER_DRAM_BW_MBPS="${INTP_HELPER_DRAM_BW_MBPS:-${INTP_MEM_BW_MBPS:-}}" \
+    INTP_HELPER_L3_SIZE_KB="${INTP_HELPER_L3_SIZE_KB:-${INTP_LLC_SIZE_KB:-}}" \
+    INTP_HELPER_IMC_PMU_TYPE="${INTP_HELPER_IMC_PMU_TYPE:-${INTP_IMC_PMU_TYPE:-}}" \
+    INTP_HELPER_IMC_PMU_TYPE_FIRST="${INTP_HELPER_IMC_PMU_TYPE_FIRST:-${INTP_IMC_PMU_TYPE_FIRST:-}}" \
+    INTP_HELPER_IMC_PMU_TYPE_LAST="${INTP_HELPER_IMC_PMU_TYPE_LAST:-${INTP_IMC_PMU_TYPE_LAST:-}}" \
+        "$V1_1_HELPER" "$target" >"$helper_log" 2>&1 &
     local helper_pid=$!
     sleep 0.3   # give the helper a moment to open events and write the first line
 

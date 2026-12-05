@@ -422,11 +422,15 @@ directly.
    *first*.
 
 2. **Helper hardware defaults assume Sapphire Rapids** (IMC PMU types
-   78..89, DRAM 281600 MB/s, L3 46080 KB). On other CPUs, override:
+   73..80, DRAM 281600 MB/s, L3 46080 KB). The bench harness overrides
+   them from `shared/intp-detect.sh` on every run. For a manual run on
+   other CPUs, set:
 
    ```bash
    INTP_HELPER_DRAM_BW_MBPS=<derived from your IMC>
    INTP_HELPER_L3_SIZE_KB=<from /sys/devices/system/cpu/cpu0/cache>
+   INTP_HELPER_IMC_PMU_TYPE_FIRST=<intp-detect.sh INTP_IMC_PMU_TYPE_FIRST>
+   INTP_HELPER_IMC_PMU_TYPE_LAST=<intp-detect.sh INTP_IMC_PMU_TYPE_LAST>
    ```
 
 3. **Multi-socket**: the helper opens events on CPU 0 only. Multi-socket

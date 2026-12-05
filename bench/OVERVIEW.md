@@ -430,7 +430,7 @@ distributed-cluster availability.
   (1 GbE NIC, 34 GB/s memory bandwidth, 34 MB LLC, IMC PMU type 14,
   CMT scale factor 49152) tuned for the 2022 dev machine. stap-nohelper
   recalibrates: `LLC_SIZE_KB=46080` (45 MiB), MBW max 281,600 MB/s,
-  IMC PMU types in 78–89 for Sapphire Rapids.
+  IMC PMU types in 73–80 for Sapphire Rapids.
 - **Distributed cluster.** The 16-node R810 cluster is not
   available, so the **scheduling-outcome experiments of paper
   sections V.A, V.B, V.C cannot be re-run as-is**. The campaign
@@ -506,7 +506,7 @@ IntP outputs is necessary but not sufficient for them.
 | Section IV.A (block) | `block_rq_complete`/`block_rq_issue` delta | Same probe in stap-2022/stap-nohelper; tracepoint `block_rq_complete` in bpftrace/ebpf-ring |
 | Section IV.B (network) | `napi_complete_done`/`napi_schedule_irqoff` and xmit deltas | Same probes in stap-2022/stap-nohelper; kprobes/tracepoints equivalent in bpftrace/ebpf-ring; `/proc/net/dev` in C-ABI |
 | Section IV.C (CPU/CSW) | scheduler dispatcher waiting time | `scheduler.ctxswitch` in stap-nohelper; `sched:sched_switch` tracepoint in bpftrace/ebpf-ring |
-| Section IV.D (memory) | IMC-based memory bandwidth (rejecting `LLC_MISS×64B`) | IMC PMU types recalibrated in stap-nohelper (78–89); `perf_event_open` in C-ABI; resctrl MBM as primary in bpftrace/ebpf-ring |
+| Section IV.D (memory) | IMC-based memory bandwidth (rejecting `LLC_MISS×64B`) | IMC PMU types recalibrated in stap-nohelper (73–80); `perf_event_open` in C-ABI; resctrl MBM as primary in bpftrace/ebpf-ring |
 | Section IV.E (LLC) | RMID/MSR-based occupancy via Intel CMT | Replaced by `/sys/fs/resctrl` reads in stap-nohelper (helper) and directly in C-ABI/bpftrace/ebpf-ring |
 | Section IV final list | 6-metric output schema | 7-column TSV with `llcmr` added; paper's 6 are unchanged |
 | Section V.A, Fig. 4 | Per-app interference bars across 15 apps | `solo` stage output + `aggregate-means.tsv` + plotting script |

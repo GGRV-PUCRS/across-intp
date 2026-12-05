@@ -16,6 +16,15 @@
  * Defaults (override via env):
  *   INTP_HELPER_DRAM_BW_MBPS  nominal DRAM bandwidth in MB/s (default 281600)
  *   INTP_HELPER_L3_SIZE_KB    L3 cache size in KB (default 46080)
+ *   INTP_HELPER_IMC_PMU_TYPE  single uncore_imc PMU type (shortcut for
+ *                             FIRST = LAST = value)
+ *   INTP_HELPER_IMC_PMU_TYPE_FIRST  first PMU type in the IMC range
+ *                             (overrides INTP_HELPER_IMC_PMU_TYPE)
+ *   INTP_HELPER_IMC_PMU_TYPE_LAST   last PMU type in the IMC range
+ *                             (defaults to FIRST when FIRST is set)
+ *                             With none of the three set, the range is 73..80.
+ *                             bench/ forwards intp-detect.sh's
+ *                             INTP_IMC_PMU_TYPE_{FIRST,LAST}, same as v0.2.
  *   INTP_HELPER_INTERVAL_S    polling interval in seconds (default 1)
  *   INTP_HELPER_DATA_FILE     output path (default /tmp/intp-hw-data)
  */
@@ -27,6 +36,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <inttypes.h>
+#include <limits.h>
 #include <signal.h>
 #include <stdarg.h>
 #include <stdint.h>
@@ -48,14 +58,17 @@
 #define DEFAULT_INTERVAL_S        1
 #define DEFAULT_DATA_FILE     "/tmp/intp-hw-data"
 
-/* SPR uncore IMC: 12 channels exposed as PMU types 78..89.
- * Configs: 0x0304 = UNC_M_CAS_COUNT.RD, 0x0c04 = UNC_M_CAS_COUNT.WR. */
-#define IMC_TYPE_FIRST          78
-#define IMC_TYPE_LAST           89
+/* SPR uncore IMC (Xeon Gold 5412U testbed): 8 channels exposed as PMU types
+ * 73..80 (uncore_imc_0..7; 81..84 are free-running pseudo-PMUs, skip).
+ * Configs: 0x0304 = UNC_M_CAS_COUNT.RD, 0x0c04 = UNC_M_CAS_COUNT.WR.
+ * Defaults only; the range is overridable via INTP_HELPER_IMC_PMU_TYPE*. */
+#define DEFAULT_IMC_TYPE_FIRST  73u
+#define DEFAULT_IMC_TYPE_LAST   80u
 #define IMC_CONFIG_RD       0x0304u
 #define IMC_CONFIG_WR       0x0c04u
 #define IMC_CACHE_LINE_BYTES    64u
-#define IMC_MAX_EVENTS  ((IMC_TYPE_LAST - IMC_TYPE_FIRST + 1) * 2)
+#define IMC_MAX_TYPES           64u
+#define IMC_MAX_EVENTS         (IMC_MAX_TYPES * 2u)
 
 #define RESCTRL_ROOT     "/sys/fs/resctrl"
 
@@ -151,6 +164,8 @@ static long perf_event_open(struct perf_event_attr *attr, pid_t pid, int cpu,
 struct imc_events {
 	int fds[IMC_MAX_EVENTS];
 	int count;
+	unsigned type_first;
+	unsigned type_last;
 };
 
 static int imc_open_one(int type, uint64_t config) {
@@ -167,18 +182,20 @@ static int imc_open_one(int type, uint64_t config) {
 
 static int imc_open_all(struct imc_events *ev) {
 	ev->count = 0;
-	for (int t = IMC_TYPE_FIRST; t <= IMC_TYPE_LAST; t++) {
-		int fd_rd = imc_open_one(t, IMC_CONFIG_RD);
-		int fd_wr = imc_open_one(t, IMC_CONFIG_WR);
+	for (unsigned t = ev->type_first;
+	     t <= ev->type_last && t < ev->type_first + IMC_MAX_TYPES; t++) {
+		int fd_rd = imc_open_one((int)t, IMC_CONFIG_RD);
+		int fd_wr = imc_open_one((int)t, IMC_CONFIG_WR);
 		if (fd_rd >= 0) ev->fds[ev->count++] = fd_rd;
 		if (fd_wr >= 0) ev->fds[ev->count++] = fd_wr;
 	}
 	if (ev->count == 0) {
-		log_warn("no IMC events opened (uncore types %d..%d unavailable); "
-		         "mbw will report 0", IMC_TYPE_FIRST, IMC_TYPE_LAST);
+		log_warn("no IMC events opened (uncore types %u..%u unavailable); "
+		         "mbw will report 0", ev->type_first, ev->type_last);
 		return -1;
 	}
-	log_info("opened %d uncore IMC events", ev->count);
+	log_info("opened %d uncore IMC events (types %u..%u)",
+	         ev->count, ev->type_first, ev->type_last);
 	return 0;
 }
 
@@ -381,6 +398,8 @@ struct config {
 	unsigned long dram_bw_mbps;
 	unsigned long l3_size_kb;
 	unsigned int  interval_s;
+	unsigned int  imc_first;
+	unsigned int  imc_last;
 };
 
 static void usage(const char *argv0) {
@@ -389,13 +408,48 @@ static void usage(const char *argv0) {
 	        "  Polls uncore IMC and resctrl mon_group every %ds, writing\n"
 	        "  values to %s.\n\n"
 	        "Env:\n"
-	        "  INTP_HELPER_DRAM_BW_MBPS  default %u\n"
-	        "  INTP_HELPER_L3_SIZE_KB    default %u\n"
-	        "  INTP_HELPER_INTERVAL_S    default %u\n"
-	        "  INTP_HELPER_DATA_FILE     default %s\n",
+	        "  INTP_HELPER_DRAM_BW_MBPS        default %u\n"
+	        "  INTP_HELPER_L3_SIZE_KB          default %u\n"
+	        "  INTP_HELPER_IMC_PMU_TYPE        single-type shortcut (FIRST = LAST)\n"
+	        "  INTP_HELPER_IMC_PMU_TYPE_FIRST  default %u\n"
+	        "  INTP_HELPER_IMC_PMU_TYPE_LAST   default %u (= FIRST if FIRST is set)\n"
+	        "  INTP_HELPER_INTERVAL_S          default %u\n"
+	        "  INTP_HELPER_DATA_FILE           default %s\n",
 	        argv0, DEFAULT_INTERVAL_S, DEFAULT_DATA_FILE,
 	        DEFAULT_DRAM_BW_MBPS, DEFAULT_L3_SIZE_KB,
+	        DEFAULT_IMC_TYPE_FIRST, DEFAULT_IMC_TYPE_LAST,
 	        DEFAULT_INTERVAL_S, DEFAULT_DATA_FILE);
+}
+
+/* Resolve the IMC PMU type range from env, keeping v0.2's semantics:
+ * IMC_PMU_TYPE is a single-type shortcut, FIRST overrides it, and LAST
+ * defaults to FIRST once a type is given explicitly. With nothing set the
+ * testbed default range applies. Unset, empty or invalid values are ignored. */
+static void imc_range_from_env(unsigned *first, unsigned *last) {
+	unsigned long f = DEFAULT_IMC_TYPE_FIRST, l = DEFAULT_IMC_TYPE_LAST, v;
+	if ((v = getenv_ul("INTP_HELPER_IMC_PMU_TYPE", ULONG_MAX)) != ULONG_MAX)
+		f = l = v;
+	if ((v = getenv_ul("INTP_HELPER_IMC_PMU_TYPE_FIRST", ULONG_MAX)) != ULONG_MAX)
+		f = l = v;
+	if ((v = getenv_ul("INTP_HELPER_IMC_PMU_TYPE_LAST", ULONG_MAX)) != ULONG_MAX)
+		l = v;
+	if (f > UINT_MAX) {
+		log_warn("IMC PMU type %lu out of range; using default %u..%u",
+		         f, DEFAULT_IMC_TYPE_FIRST, DEFAULT_IMC_TYPE_LAST);
+		f = DEFAULT_IMC_TYPE_FIRST;
+		l = DEFAULT_IMC_TYPE_LAST;
+	}
+	if (l < f) {
+		log_warn("IMC_PMU_TYPE_LAST < FIRST; clamping LAST to FIRST");
+		l = f;
+	}
+	if (l - f >= IMC_MAX_TYPES) {
+		log_warn("IMC PMU range %lu..%lu exceeds %u types; truncating",
+		         f, l, IMC_MAX_TYPES);
+		l = f + IMC_MAX_TYPES - 1;
+	}
+	*first = (unsigned)f;
+	*last  = (unsigned)l;
 }
 
 int main(int argc, char **argv) {
@@ -416,17 +470,19 @@ int main(int argc, char **argv) {
 	};
 	if (!cfg.data_file || !*cfg.data_file) cfg.data_file = DEFAULT_DATA_FILE;
 	if (cfg.interval_s == 0) cfg.interval_s = 1;
+	imc_range_from_env(&cfg.imc_first, &cfg.imc_last);
 
-	log_info("pattern=\"%s\" data_file=%s dram_bw=%lu MB/s l3=%lu KB interval=%us",
+	log_info("pattern=\"%s\" data_file=%s dram_bw=%lu MB/s l3=%lu KB "
+	         "imc_types=%u..%u interval=%us",
 	         cfg.pattern, cfg.data_file, cfg.dram_bw_mbps,
-	         cfg.l3_size_kb, cfg.interval_s);
+	         cfg.l3_size_kb, cfg.imc_first, cfg.imc_last, cfg.interval_s);
 
 	struct sigaction sa = {0};
 	sa.sa_handler = on_signal;
 	sigaction(SIGTERM, &sa, NULL);
 	sigaction(SIGINT,  &sa, NULL);
 
-	struct imc_events imc;
+	struct imc_events imc = { .type_first = cfg.imc_first, .type_last = cfg.imc_last };
 	imc_open_all(&imc);   /* graceful: count=0 if all failed */
 
 	struct resctrl_state rs;

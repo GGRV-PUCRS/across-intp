@@ -911,7 +911,7 @@ dpkg -l linux-image-*-dbgsym | awk '{print $3}'
 sudo apt install --reinstall linux-image-$(uname -r)-dbgsym
 ```
 
-### Problem: IntP Fails with Embedded C Errors (Kernel 6.8.0)
+### Problem: IntP Fails with Embedded C Errors (any kernel ≥ 4.14, e.g. 6.5 and 6.8)
 
 **Symptoms**: Compilation errors when running IntP:
 
@@ -922,11 +922,11 @@ error: 'struct hw_perf_event' has no member named 'cqm_rmid'
 Pass 4: compilation failed.
 ```
 
-**Root Cause**: Kernel 6.8.0 introduced breaking changes to Intel Cache QoS Monitoring (CQM) / Resource Director Technology (RDT):
+**Root Cause**: These are not 6.8-specific changes. The perf-based Intel Cache QoS Monitoring (CQM) driver was removed from mainline in kernel 4.14 (commit `c39a0e2c8850`, "x86/perf/cqm: Wipe out perf based cqm"), so every mainline kernel from 4.14 onward breaks the 2022 script. See `bench/findings/v0-baseline-failure-diagnosis.md` (same failure on 6.5.0-45) and `docs/KERNEL-6.8-CHANGES.md`.
 
-1. **MSR definitions moved**: `MSR_IA32_QM_CTR` and `MSR_IA32_QM_EVTSEL` are now in kernel headers (`asm/msr-index.h`)
-2. **CQM struct changed**: The `cqm_rmid` field was removed from `struct hw_perf_event` as part of resctrl refactoring
-3. **Interface changed**: LLC occupancy monitoring now uses the resctrl filesystem interface instead of direct perf events
+1. **MSR definitions in kernel headers**: `MSR_IA32_QM_CTR` and `MSR_IA32_QM_EVTSEL` are defined in `asm/msr-index.h`, so the script's own `#define`s collide under `-Werror`
+2. **CQM struct field removed**: `cqm_rmid` no longer exists in `struct hw_perf_event` (removed with the perf CQM driver in 4.14)
+3. **Interface changed**: LLC occupancy monitoring is exposed through the resctrl filesystem instead of perf events
 
 **Solutions**:
 
@@ -936,20 +936,9 @@ Pass 4: compilation failed.
 2. Replace `cqm_rmid` access with new resctrl API (major rewrite required)
 3. Use resctrl filesystem (`/sys/fs/resctrl/`) for LLC occupancy monitoring
 
-**Option B: Use Kernel 6.5.x Instead** (Recommended if debug symbols available)
+**Option B: Use an older kernel** (Not viable on Ubuntu 22.04/24.04)
 
-Kernel 6.5.x still uses the old CQM interface that IntP expects:
-
-```bash
-# Check available 6.5.x kernels with debug symbols
-apt-cache search linux-image-6.5.0.*generic-dbgsym
-
-# Install if available (example for 6.5.0-XX)
-sudo apt install \
-    linux-image-6.5.0-XX-generic \
-    linux-headers-6.5.0-XX-generic \
-    linux-image-unsigned-6.5.0-XX-generic-dbgsym
-```
+Downgrading to 6.5.x does **not** help: no mainline kernel since 4.14 has `cqm_rmid`, and the v0 diagnosis reproduced the same compile failure on 6.5.0-45 HWE. Running the unmodified 2022 script would require a pre-4.14 mainline kernel, an enterprise kernel that still carries the perf CQM driver, or a custom build. Use Option A, Option C, or one of the modernized variants instead.
 
 **Option C: Disable LLC Occupancy Monitoring** (Partial functionality)
 
@@ -959,7 +948,7 @@ Modify `intp.stp` to skip LLC occupancy (keep LLC miss ratio only):
 - Comment out line 605 (`cache_occ = print_llc_report()`)
 - This loses one metric but keeps the rest functional
 
-**Note**: The IntP script was designed for kernels 3.x-6.6. Kernel 6.8.0+ requires significant updates to support the new resctrl interface. For full functionality on kernel 6.8.0, the script needs to be ported to use `/sys/fs/resctrl/mon_data/` instead of direct perf event access.
+**Note**: The 2022 script's LLC-occupancy path depends on the perf CQM driver and therefore only compiles on mainline kernels before 4.14. Any newer kernel (including 6.5 and 6.8) needs the script ported to use `/sys/fs/resctrl/mon_data/` instead of direct perf event access.
 
 ### Problem: Permission Denied
 

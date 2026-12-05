@@ -49,11 +49,30 @@ The helper:
 |----------|---------|---------|
 | `INTP_HELPER_DRAM_BW_MBPS` | 281600 | Nominal DRAM bandwidth in MB/s; used to normalize mbw to a percentage |
 | `INTP_HELPER_L3_SIZE_KB` | 46080 | L3 cache size in KB; used to normalize llcocc to a percentage |
+| `INTP_HELPER_IMC_PMU_TYPE` | — | Single uncore IMC PMU type; shortcut for FIRST = LAST |
+| `INTP_HELPER_IMC_PMU_TYPE_FIRST` | 73 | First uncore IMC PMU type to open (overrides `INTP_HELPER_IMC_PMU_TYPE`) |
+| `INTP_HELPER_IMC_PMU_TYPE_LAST` | 80 | Last uncore IMC PMU type to open; defaults to FIRST when FIRST is set |
 | `INTP_HELPER_INTERVAL_S` | 1 | Polling / output interval |
 | `INTP_HELPER_DATA_FILE` | `/tmp/intp-hw-data` | Output path |
 
 The defaults assume Xeon Gold 5412U (Sapphire Rapids, 8x DDR5-4800,
-45 MiB L3). Override on other platforms.
+45 MiB L3, uncore_imc_0..7 = PMU types 73..80). The IMC variables follow
+the same semantics as the v0.2 helper. Empty, unset or invalid values
+keep the defaults.
+
+The bench harness (`bench/run-intp-bench.sh` and
+`bench/hibench/run-hibench-subset.sh`) fills these from
+`shared/intp-detect.sh` on every run (`INTP_IMC_PMU_TYPE_{FIRST,LAST}`,
+`INTP_MEM_BW_MBPS`, `INTP_LLC_SIZE_KB`), so the helper picks up the host's
+real values. Any `INTP_HELPER_*` already set in the calling environment
+takes precedence. For a manual run on another host:
+
+    eval "$(shared/intp-detect.sh | grep -E '^INTP_(IMC_PMU_TYPE_(FIRST|LAST)|MEM_BW_MBPS|LLC_SIZE_KB)=')"
+    sudo INTP_HELPER_IMC_PMU_TYPE_FIRST="$INTP_IMC_PMU_TYPE_FIRST" \
+         INTP_HELPER_IMC_PMU_TYPE_LAST="$INTP_IMC_PMU_TYPE_LAST" \
+         INTP_HELPER_DRAM_BW_MBPS="$INTP_MEM_BW_MBPS" \
+         INTP_HELPER_L3_SIZE_KB="$INTP_LLC_SIZE_KB" \
+         ./intp-helper "$WORKLOAD" &
 
 ## Graceful degradation
 
@@ -82,10 +101,12 @@ stap-modern only and tears it down after the run completes.
 
 ## Limitations / known issues
 
-- **Hardcoded uncore IMC types (78..89)** for Sapphire Rapids. Other
-  platforms expose different PMU type numbers; see
-  `/sys/bus/event_source/devices/uncore_imc_*/type`. Autodetection is
-  TODO.
+- **Uncore IMC types default to 73..80** (Sapphire Rapids testbed). Other
+  platforms expose different PMU type numbers (see
+  `/sys/bus/event_source/devices/uncore_imc_*/type`). The helper itself
+  does not scan sysfs. It relies on `INTP_HELPER_IMC_PMU_TYPE_{FIRST,LAST}`,
+  which the bench harness fills from `shared/intp-detect.sh`. Runs made
+  before this override existed always used the built-in range.
 - **Single-socket assumption**: events are opened on CPU 0. For
   multi-socket hosts the helper would need to enumerate
   `cpumask` per IMC PMU.
