@@ -48,10 +48,11 @@
 #define DEFAULT_INTERVAL_S        1
 #define DEFAULT_DATA_FILE     "/tmp/intp-hw-data"
 
-/* SPR uncore IMC: 12 channels exposed as PMU types 78..89.
+/* SPR uncore IMC (Xeon Gold 5412U testbed): 8 channels exposed as PMU types
+ * 73..80 (uncore_imc_0..7; 81..84 are free-running pseudo-PMUs, skip).
  * Configs: 0x0304 = UNC_M_CAS_COUNT.RD, 0x0c04 = UNC_M_CAS_COUNT.WR. */
-#define IMC_TYPE_FIRST          78
-#define IMC_TYPE_LAST           89
+#define IMC_TYPE_FIRST          73
+#define IMC_TYPE_LAST           80
 #define IMC_CONFIG_RD       0x0304u
 #define IMC_CONFIG_WR       0x0c04u
 #define IMC_CACHE_LINE_BYTES    64u

@@ -66,7 +66,7 @@ stap reads).
 ### 1. Uncore IMC (memory bandwidth)
 
 For each IMC channel exposed as a uncore PMU type (e.g. on Sapphire
-Rapids: types 78..89 with configs 0x0304 = `UNC_M_CAS_COUNT.RD` and
+Rapids: types 73..80 with configs 0x0304 = `UNC_M_CAS_COUNT.RD` and
 0x0c04 = `UNC_M_CAS_COUNT.WR`), the helper:
 
 1. opens a counting-mode perf event via `perf_event_open(2)` with

@@ -295,7 +295,7 @@ file write). Stap side same as stap-nohelper plus a single `kernel_read` of a
 **Known limitations.**
 
 1. *Hardware defaults assume Sapphire Rapids* (Xeon Gold 5412U): IMC
-   PMU types 78..89, DRAM bandwidth 281600 MB/s, L3 size 46080 KB.
+   PMU types 73..80, DRAM bandwidth 281600 MB/s, L3 size 46080 KB.
    Override via env vars `INTP_HELPER_DRAM_BW_MBPS`,
    `INTP_HELPER_L3_SIZE_KB`. Multi-socket support is TODO (events
    are opened on CPU 0 only).

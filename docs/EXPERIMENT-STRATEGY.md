@@ -422,7 +422,7 @@ directly.
    *first*.
 
 2. **Helper hardware defaults assume Sapphire Rapids** (IMC PMU types
-   78..89, DRAM 281600 MB/s, L3 46080 KB). On other CPUs, override:
+   73..80, DRAM 281600 MB/s, L3 46080 KB). On other CPUs, override:
 
    ```bash
    INTP_HELPER_DRAM_BW_MBPS=<derived from your IMC>

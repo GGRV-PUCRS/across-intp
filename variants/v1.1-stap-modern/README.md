@@ -82,7 +82,7 @@ stap-modern only and tears it down after the run completes.
 
 ## Limitations / known issues
 
-- **Hardcoded uncore IMC types (78..89)** for Sapphire Rapids. Other
+- **Hardcoded uncore IMC types (73..80)** for Sapphire Rapids. Other
   platforms expose different PMU type numbers; see
   `/sys/bus/event_source/devices/uncore_imc_*/type`. Autodetection is
   TODO.
