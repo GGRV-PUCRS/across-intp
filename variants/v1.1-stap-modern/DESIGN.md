@@ -67,7 +67,9 @@ stap reads).
 
 For each IMC channel exposed as a uncore PMU type (e.g. on Sapphire
 Rapids: types 73..80 with configs 0x0304 = `UNC_M_CAS_COUNT.RD` and
-0x0c04 = `UNC_M_CAS_COUNT.WR`), the helper:
+0x0c04 = `UNC_M_CAS_COUNT.WR`; the range is a parameter,
+`INTP_HELPER_IMC_PMU_TYPE_{FIRST,LAST}`, filled by the bench harness from
+`shared/intp-detect.sh`), the helper:
 
 1. opens a counting-mode perf event via `perf_event_open(2)` with
    `cpu = first_cpu_in_socket`, `pid = -1`, `flags = PERF_FLAG_FD_CLOEXEC`

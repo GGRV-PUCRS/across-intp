@@ -606,11 +606,26 @@ _start_v1_1_profiler() {
         return 1
     fi
 
+    # Run intp-detect.sh once for both sides: the helper gets the IMC PMU
+    # range (free_running pseudos already filtered out), DRAM bandwidth and
+    # L3 size, as on the v0.2 path; stap gets the NIC line rate below. Empty
+    # values (detect failed) keep each side's defaults; parent-env overrides
+    # (INTP_HELPER_*) win.
+    local detect_out
+    detect_out="$("$REPO_ROOT/shared/intp-detect.sh" 2>/dev/null || true)"
+    # shellcheck disable=SC2046
+    eval "$(echo "$detect_out" | grep -E '^INTP_(NIC_SPEED_MBPS|IMC_PMU_TYPE(_FIRST|_LAST)?|MEM_BW_MBPS|LLC_SIZE_KB)=' || true)"
+
     # Launch helper first; it primes /tmp/intp-hw-data with the first
     # uncore-IMC + resctrl reading before stap attaches.
     local helper_log="${outfile%.tsv}.helper.log"
     rm -f /tmp/intp-hw-data
-    "$V1_1_HELPER" "$STAP_TARGET" > "$helper_log" 2>&1 &
+    INTP_HELPER_DRAM_BW_MBPS="${INTP_HELPER_DRAM_BW_MBPS:-${INTP_MEM_BW_MBPS:-}}" \
+    INTP_HELPER_L3_SIZE_KB="${INTP_HELPER_L3_SIZE_KB:-${INTP_LLC_SIZE_KB:-}}" \
+    INTP_HELPER_IMC_PMU_TYPE="${INTP_HELPER_IMC_PMU_TYPE:-${INTP_IMC_PMU_TYPE:-}}" \
+    INTP_HELPER_IMC_PMU_TYPE_FIRST="${INTP_HELPER_IMC_PMU_TYPE_FIRST:-${INTP_IMC_PMU_TYPE_FIRST:-}}" \
+    INTP_HELPER_IMC_PMU_TYPE_LAST="${INTP_HELPER_IMC_PMU_TYPE_LAST:-${INTP_IMC_PMU_TYPE_LAST:-}}" \
+        "$V1_1_HELPER" "$STAP_TARGET" > "$helper_log" 2>&1 &
     V1_1_HELPER_PID=$!
     sleep 0.3
 
@@ -619,10 +634,6 @@ _start_v1_1_profiler() {
     # 1 GbE constant. Passed via stap -G; if detect fails the script keeps
     # its 125000000 default.
     local v1_1_extra=()
-    local detect_out
-    detect_out="$("$REPO_ROOT/shared/intp-detect.sh" 2>/dev/null || true)"
-    # shellcheck disable=SC2046
-    eval "$(echo "$detect_out" | grep -E '^INTP_NIC_SPEED_MBPS=' || true)"
     if [ -n "${INTP_NIC_SPEED_MBPS:-}" ] && [ "$INTP_NIC_SPEED_MBPS" -gt 0 ] 2>/dev/null; then
         v1_1_extra+=(-G "nic_bytes_per_sec=$((INTP_NIC_SPEED_MBPS * 125000))")
     fi
