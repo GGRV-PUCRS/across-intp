@@ -203,31 +203,73 @@ detect_sockets() {
 }
 
 # -- Memory bandwidth estimation -----------------------------------------------
-# Attempt to estimate max memory bandwidth from dmidecode (requires root)
-# or fall back to a conservative default.
+# ceiling (MB/s) = populated memory channels of every socket x MT/s x width/8
+#
+# Channels are the ones holding a DIMM, not the ones the controllers have: a
+# host with 2 of 8 channels populated per socket peaks at a quarter of what
+# its uncore_imc boxes suggest (C41). Channel sources, best first:
+#   1. EDAC: distinct (memory controller, channel) pairs whose DIMM has a size;
+#   2. dmidecode type 17 (root): populated DIMMs, capped at uncore_imc boxes x
+#      sockets when two DIMMs share a channel;
+#   3. uncore_imc_<N> boxes x sockets: every channel assumed populated.
+# The speed needs dmidecode (root); without it the ceiling is the flagged
+# placeholder below. intp's detect.c applies the same rule.
+# INTP_DETECT_SYSFS replaces /sys (for tests).
 
 detect_memory_bw() {
+    local sys=${INTP_DETECT_SYSFS:-/sys}
     local bw_mbps=0 source="" fallback=0
+    local sockets boxes=0 edac=0 dimms=0 speed="" width="" channels=0 how=""
+    local d n
 
-    # Try dmidecode if available and we have root
+    sockets=$(cat "$sys"/devices/system/cpu/cpu[0-9]*/topology/physical_package_id 2>/dev/null | sort -u | wc -l)
+    [ "${sockets:-0}" -ge 1 ] 2>/dev/null || sockets=1
+
+    # uncore_imc_<N> only: uncore_imc_free_running_<N> are pseudo PMUs over the
+    # same controllers. One PMU per box index covers every socket.
+    for d in "$sys"/devices/uncore_imc_*; do
+        n=${d##*/uncore_imc_}
+        case $n in ''|*[!0-9]*) continue ;; esac
+        [ -d "$d" ] && boxes=$((boxes + 1))
+    done
+
+    # A populated DIMM whose location names no channel makes EDAC unusable.
+    edac=$(
+        for f in "$sys"/devices/system/edac/mc/mc[0-9]*/dimm[0-9]*/size \
+                 "$sys"/devices/system/edac/mc/mc[0-9]*/rank[0-9]*/size; do
+            [ -r "$f" ] || continue
+            [ "$(cat "$f" 2>/dev/null)" -gt 0 ] 2>/dev/null || continue
+            d=${f%/size}
+            n=$(sed -n 's/.*channel \([0-9][0-9]*\).*/\1/p' "$d/dimm_location" 2>/dev/null)
+            if [ -n "$n" ]; then echo "${d%/*}:$n"; else echo nochannel; fi
+        done | sort -u | awk '$0 == "nochannel" { bad = 1; next } { n++ } END { print bad ? 0 : n + 0 }'
+    )
+
     if command -v dmidecode >/dev/null 2>&1 && [ "$(id -u)" -eq 0 ]; then
-        # Get memory speed (MT/s) and data width (bits) from first DIMM.
-        # "Configured Clock Speed" is the label dmidecode < 3.1 printed.
-        local speed width channels
-        speed=$(dmidecode --type 17 2>/dev/null | grep -m1 -E 'Configured (Memory|Clock) Speed' | grep -oP '\d+') || speed=""
-        width=$(dmidecode --type 17 2>/dev/null | grep -m1 'Data Width' | grep -oP '\d+') || width=""
+        # "Size: 32 GB" marks a populated slot; "Volatile Size:" is another
+        # field, and "Speed:" is the module's rating, not the configured
+        # speed. "Configured Clock Speed" is the dmidecode < 3.1 label.
+        local dmi
+        dmi=$(dmidecode --type 17 2>/dev/null) || dmi=""
+        dimms=$(printf '%s\n' "$dmi" | grep -c -E '^[[:space:]]*Size: [0-9]') || dimms=0
+        speed=$(printf '%s\n' "$dmi" | sed -n -E 's/^[[:space:]]*Configured (Memory|Clock) Speed: ([0-9]+).*/\2/p' | sort -n | tail -1)
+        width=$(printf '%s\n' "$dmi" | sed -n -E 's/^[[:space:]]*Data Width: ([0-9]+).*/\1/p' | head -1)
+    fi
+    width=${width:-64}
 
-        # Count populated DIMMs as proxy for channels
-        channels=$(dmidecode --type 17 2>/dev/null | grep -c 'Size:.*[0-9]') || channels=1
+    if [ "${edac:-0}" -gt 0 ]; then
+        channels=$edac how=edac
+    elif [ "$dimms" -gt 0 ] && [ "$boxes" -gt 0 ] && [ "$dimms" -gt $((boxes * sockets)) ]; then
+        channels=$((boxes * sockets)) how="${dimms}dimms-capped-${boxes}imc-x${sockets}sockets"
+    elif [ "$dimms" -gt 0 ]; then
+        channels=$dimms how="${dimms}dimms"
+    elif [ "$boxes" -gt 0 ]; then
+        channels=$((boxes * sockets)) how="${boxes}imc-x${sockets}sockets-population-unknown"
+    fi
 
-        if [ -n "$speed" ] && [ -n "$width" ] && [ "$speed" -gt 0 ] 2>/dev/null; then
-            # BW (MB/s) = speed (MT/s) * width (bits) / 8 (bytes) * channels
-            # But channels != DIMMs in general; use channels = DIMMs / 2 as estimate
-            local effective_channels=$(( (channels + 1) / 2 ))
-            [ "$effective_channels" -lt 1 ] && effective_channels=1
-            bw_mbps=$(( speed * width / 8 * effective_channels ))
-            source="dmidecode:${speed}MT/s,${width}bit,${channels}DIMMs->${effective_channels}ch"
-        fi
+    if [ -n "$speed" ] && [ "$speed" -gt 0 ] 2>/dev/null && [ "$channels" -gt 0 ]; then
+        bw_mbps=$(( speed * width / 8 * channels ))
+        source="dmidecode:${speed}MT/s,${width}bit,${channels}ch:${how}"
     fi
 
     if [ "$bw_mbps" -eq 0 ]; then
