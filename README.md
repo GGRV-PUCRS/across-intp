@@ -28,6 +28,34 @@ Figures 5 and 6; renders every figure in the revised manuscript's vocabulary
 (DECISIONS.md D22); and adds the opt-in `--cpu-norm cgroup` to v2.1 and v3.3
 (C40), which no figure uses.
 
+### SBAC-PAD 2026 paper
+
+DOI: [10.1109/SBAC-PAD70266.2026.00014](https://doi.org/10.1109/SBAC-PAD70266.2026.00014).
+Its artifact is release
+[`v0.1.0`](https://github.com/GGRV-PUCRS/across-intp/releases/tag/v0.1.0),
+cited by its tag (see the table above).
+
+> A. Sacilotto, M. G. Xavier, S. Becker, C. A. F. De Rose, and O. Kao,
+> "Cross-Application Interference Profiling in Consolidated Cloud Servers:
+> Improving Portability, Overhead and Fidelity in IntP," in 2026 IEEE/SBC
+> 38th International Symposium on Computer Architecture and High Performance
+> Computing (SBAC-PAD), Madrid, Spain, 2026, pp. 55-65, doi:
+> [10.1109/SBAC-PAD70266.2026.00014](https://doi.org/10.1109/SBAC-PAD70266.2026.00014).
+
+```bibtex
+@inproceedings{Sacilotto2026IntP,
+  author    = {Sacilotto, A. and Xavier, Miguel G. and Becker, S{\"o}ren and De Rose, Cesar A. F. and Kao, Odej},
+  title     = {Cross-Application Interference Profiling in Consolidated Cloud Servers: Improving Portability, Overhead and Fidelity in {IntP}},
+  booktitle = {2026 IEEE/SBC 38th International Symposium on Computer Architecture and High Performance Computing (SBAC-PAD)},
+  address   = {Madrid, Spain},
+  publisher = {IEEE},
+  year      = {2026},
+  month     = oct,
+  pages     = {55--65},
+  doi       = {10.1109/SBAC-PAD70266.2026.00014}
+}
+```
+
 ### Where the data are
 
 Zenodo record [23071202](https://zenodo.org/records/23071202) holds the source
