@@ -1,5 +1,15 @@
 # Validation of resctrl Implementation
 
+> **Historical record.** This validates the resctrl helper design of the
+> predecessor lineage (`v3-updated-resctrl`, see `VERSIONS.md`), written
+> before that lineage proved RCU-unsafe on kernels 5.15 and later. v1
+> itself ships without `llcocc` (see [../README.md](../README.md)); the
+> helper path lives on in v1.1 (stap-modern) and v0.2
+> (legacy-intp-baseline), which ran on the RDT-capable Xeon testbed in the
+> SBAC-PAD 2026 campaigns. The open items of the testing checklist below
+> were not pursued for v1. The statements of current status in this file
+> refer to the time it was written.
+
 ## Summary
 
 The resctrl-based LLC occupancy monitoring implementation is **architecturally sound** and currently **working as designed** for environments with RDT support.

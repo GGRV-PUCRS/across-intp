@@ -485,9 +485,11 @@ IntP outputs is necessary but not sufficient for them.
   `aggregate-means.tsv`.
 - **Application similarity clustering** (paper Figure 5): PCA on
   the per-app interference vectors followed by K-means (K=4 in the
-  paper). The PCA/K-means script is **not yet** in the repo, but
-  the input (`aggregate-means.tsv` per `env+variant`) is. Adding
-  this analysis is a natural follow-up.
+  paper). Reproduced from `aggregate-means.tsv`: `fig_pca_kmeans`
+  in `bench/plot/plot-intp-bench.py` (`fig02_pca_kmeans`, a joint
+  PCA over the variants) and `bench/plot/plot_pca_dendro.py`
+  (PCA with K-means at K=4 plus a Ward-linkage dendrogram, the
+  SBAC-PAD 2026 layout).
 - **Cross-variant comparability of the IntP signal.** This is the
   campaign-specific question: *do stap-nohelper, C-ABI, bpftrace, ebpf-ring measure the same
   per-application interference vector for the same workload?* The
@@ -510,7 +512,7 @@ IntP outputs is necessary but not sufficient for them.
 | Section IV.E (LLC) | RMID/MSR-based occupancy via Intel CMT | Replaced by `/sys/fs/resctrl` reads in stap-nohelper (helper) and directly in C-ABI/bpftrace/ebpf-ring |
 | Section IV final list | 6-metric output schema | 7-column TSV with `llcmr` added; paper's 6 are unchanged |
 | Section V.A, Fig. 4 | Per-app interference bars across 15 apps | `solo` stage output + `aggregate-means.tsv` + plotting script |
-| Section V.A, Fig. 5 | PCA + K-means on per-app vectors | Reproducible from `aggregate-means.tsv`; PCA/K-means script not yet in repo (planned follow-up) |
+| Section V.A, Fig. 5 | PCA + K-means on per-app vectors | `aggregate-means.tsv` + `bench/plot/plot-intp-bench.py` (`fig02_pca_kmeans`) or `bench/plot/plot_pca_dendro.py` (adds the Ward dendrogram) |
 | Section V.A, Fig. 6 | YARN vs interference-aware scheduler | NOT reproducible (no cluster). Out of scope. |
 | Section V.B (CIAPA) | Multi-tier placement simulation | Out of scope. |
 | Section V.C (IADA) | Dynamic rescheduling for SLA workloads | Out of scope. |

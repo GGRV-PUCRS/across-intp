@@ -217,6 +217,16 @@ rows. Filtering a single profile is now `stage == "hibench-cpu-extreme"`.
 > The `diagnose-netp-veth-coverage.sh` premise (system-wide bpftrace, GSO) is
 > likewise superseded: run it system-wide and it will show the tracepoints fire
 > fine — the gap only appears under the cgroup/PID gate.
+>
+> **Rerun done (note added 2026-12-10).** The fix landed in commit `2963f77`
+> (2026-05-22 13:36). The published eBPF-CORE stress-ng data come from
+> `ub24-campaign-20260522_183908` (run2), started later that day, whose
+> binary `1b52a8e4…` corresponds to `2963f77` by timestamp (erratum in
+> `sbac-results/PROVENANCE.md`). The run3 traces described above were
+> discarded. One finding about the published `netp` remains, identified
+> after the paper: eBPF-CORE takes the `netp` denominator from the first
+> network interface listed as active, which scales its readings on the veth
+> streams without changing their ranking.
 
 In `fig07_pairwise_heatmap_bare`, the eBPF-CORE panel shows an all-black `blk`
 column and a black `netp` column where stap-modern/C-ABI light up. The two have

@@ -3,7 +3,9 @@
 > **Historical (writing-phase) document.** The paper was accepted at
 > SBAC-PAD 2026; the placeholders below refer to the draft, not the
 > camera-ready. Kept as the index of which repository content grounds
-> which claim.
+> which claim. The `pending` statuses below describe the draft and are
+> not open work; the mapping from the published paper to the repository
+> is [READER-MAP.md](READER-MAP.md).
 
 This document maps each `[TODO: ...]` placeholder in the paper draft to the
 repository content that grounds it. Use it during writing as a "where do I

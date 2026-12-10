@@ -697,7 +697,7 @@ llcmr llcocc cpu) stays intact. See
 - [Portability Roadmap](docs/PORTABILITY-ROADMAP.md) -- Cross-kernel, cross-arch analysis
 - [Variant Comparison](docs/VARIANT-COMPARISON.md) -- Detailed rationale for each variant
 - [Experiment Strategy](docs/EXPERIMENT-STRATEGY.md) -- Operational gotchas, run discipline, workload→metric stress map
-- [Paper Cross-References](docs/PAPER-CROSS-REFERENCES.md) -- Maps each `[TODO: ...]` in the paper draft to the repo doc carrying the material
+- [Paper Cross-References](docs/PAPER-CROSS-REFERENCES.md) -- Historical (writing phase): maps each `[TODO: ...]` of the SBAC-PAD draft to the repo doc carrying the material; the published paper is mapped in [Reader Map](docs/READER-MAP.md)
 - [Bench Findings Index](bench/findings/README.md) -- Centralized empirical findings (stap-2022 baseline diagnosis, stap-nohelper reliability notes)
 
 ## References

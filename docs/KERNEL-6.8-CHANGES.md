@@ -1,5 +1,18 @@
 # IntP Kernel 6.8.0 Compatibility Notes
 
+> **Historical record: the v0.1 (stap-nollc) adaptation.** These are the
+> working notes of the first, partial adaptation, which recovered
+> compilation on 6.8 by dropping `llcocc` (6/7 metrics). The resctrl-based
+> `llcocc` it lists as a next step was implemented afterwards: v0.2
+> (legacy-intp-baseline) and v1.1 (stap-modern) read it through the
+> userspace helper, and v2, v2.1, v3, v3.1, v3.2 and v3.3 read resctrl
+> directly, all with 7/7 metrics; v1 (stap-nohelper) leaves it out by
+> design (5/7). For the current state of each variant
+> see the variant table in [README.md](../README.md) and
+> [VERSIONS.md](../VERSIONS.md). The sections below are kept as written;
+> the perf-event alternative they mention (`intel_cqm`) does not exist on
+> mainline kernels since 4.14.
+
 > **Scope clarification.** This document describes the patches needed
 > to run IntP on Ubuntu 24.04's stock 6.8 kernel. The removal of the
 > `cqm_rmid` field itself happened much earlier — in **kernel 4.14**
@@ -12,7 +25,7 @@
 
 ## Summary
 
-IntP has been successfully patched to work with kernel 6.8.0-90, with **6 out of 7 metrics functional**. LLC occupancy monitoring is temporarily disabled pending resctrl interface implementation.
+The v0.1 patch made IntP compile and run on kernel 6.8.0-90 with **6 out of 7 metrics functional**, with LLC occupancy disabled until a resctrl reader existed. Later variants restored it (see the note at the top).
 
 For benchmark-level evidence and current reliability notes, see:
 
@@ -249,7 +262,11 @@ perf stat -e intel_cqm/llc_occupancy/ -p <PID>
 
 If perf events are available, this might be simpler than resctrl.
 
-## Next Steps
+## Next Steps (as planned at the time)
+
+All four were carried out: every later variant except v1
+(stap-nohelper, 5/7 by design) reads `llcocc` from resctrl (see the note
+at the top).
 
 1. **Test the patched version** (`intp-6.8.stp`)
 2. **Verify hardware support** for CMT/MBM
