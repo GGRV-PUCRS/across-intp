@@ -16,7 +16,7 @@ repository as a whole.
 | The JSA article's code | **Version DOI [10.5281/zenodo.24507470](https://doi.org/10.5281/zenodo.24507470)** (release [`v0.2.2`](https://github.com/GGRV-PUCRS/across-intp/releases/tag/v0.2.2)) |
 | The JSA article's data | **Version DOI [10.5281/zenodo.23071202](https://doi.org/10.5281/zenodo.23071202)**, the record of release [`v0.2.1`](https://github.com/GGRV-PUCRS/across-intp/releases/tag/v0.2.1), which holds the data files; v0.2.2 does not change them |
 | The latest release, whatever it is | Concept DOI [10.5281/zenodo.21959350](https://doi.org/10.5281/zenodo.21959350) (the badge above); it moves with every release, so do not use it to cite the JSA results |
-| The SBAC-PAD 2026 artifact | Release [`v0.1.0`](https://github.com/GGRV-PUCRS/across-intp/releases/tag/v0.1.0). It predates the Zenodo integration and has no version DOI; cite it by its tag, never by the concept DOI |
+| The SBAC-PAD 2026 paper and its artifact | Paper: **DOI [10.1109/SBAC-PAD70266.2026.00014](https://doi.org/10.1109/SBAC-PAD70266.2026.00014)** (full citation in [SBAC-PAD 2026 paper](#sbac-pad-2026-paper)). Artifact: release [`v0.1.0`](https://github.com/GGRV-PUCRS/across-intp/releases/tag/v0.1.0). It predates the Zenodo integration and has no version DOI; cite it by its tag, never by the concept DOI |
 
 The campaigns ran with release v0.2.0. Release v0.2.1 adds a post-campaign fix
 to the v2.1 profiler (thread and subtree enumeration, DECISIONS.md D16) and
