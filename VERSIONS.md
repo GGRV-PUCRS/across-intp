@@ -258,3 +258,21 @@ to avoid the RCU-unsafe pattern, recovering the full 7-metric coverage.
   (`run-intp-bench.sh --portable-metrics --variants v2.1,v3.3`).
 - PENDING: testbed validation campaign + report, then back-porting the
   system-wide backends into v2/v3.2.
+
+## How the items left open above were closed (2026-12-10)
+
+The dated sections above are kept as written. Their open items ended as
+follows:
+
+- **v0.2 on a real Ubuntu 22.04 host** (2026-05-11): done. v0.2 ran on
+  Ubuntu 22.04.5 LTS, kernel 5.15.0-177, in the campaigns of 2026-05-21
+  (stress-ng) and 2026-05-23 (HiBench) that feed the SBAC-PAD figures
+  (`sbac-results/PROVENANCE.md`).
+- **Composite-mechanism rerun** (2026-05-12): run on 2026-05-17/18 and
+  again on 2026-05-24 with the patched script; the 2026-05-24 pair is
+  published with release v0.1.0 (`extra/intp-aux-rerun-{v3,v3.2}-*/`).
+- **Portable-metrics validation campaign** (2026-06-04): folded into the
+  13-metric cross-deployment suite (C28) and run as the experiment sets of
+  the container and VM study (release v0.2.0; data in the v0.2.1 Zenodo
+  record). The back-port into v2/v3.2 was not done: the complementary
+  metrics stay in v2.1 and v3.3, and in the intp tool.

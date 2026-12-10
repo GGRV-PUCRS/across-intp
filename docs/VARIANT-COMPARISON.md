@@ -153,8 +153,10 @@ pedagogical role in the dissertation.
 
 ### V0.2 (legacy-intp-baseline) -- V0 semantics + userspace helper (target: kernel 5.15 GA, U22)
 
-**Status.** *Active (legacy-V0 campaign).* Scaffolded 2026-05-11;
-pending operator-side smoke validation on a U22 host.
+**Status.** *Measured (SBAC-PAD 2026).* Scaffolded 2026-05-11; ran on
+Ubuntu 22.04.5 LTS, kernel 5.15.0-177, in the campaigns of 2026-05-21
+(stress-ng) and 2026-05-23 (HiBench), and is the baseline of the
+published figures (`sbac-results/PROVENANCE.md`).
 
 **Architecture summary.** legacy-intp-baseline keeps the paper-faithful stap-2022 stap probe
 set for `netp`, `nets`, `blk`, `llcmr`, and `cpu` (all RCU-safe) and

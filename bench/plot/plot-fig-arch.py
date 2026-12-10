@@ -10,9 +10,9 @@ and shows, left to right:
      per-cgroup profiler code path serves bare processes, every container
      engine, and (as a boundary) the KVM guest, which the host can only see
      as one opaque process;
-  2. the 15-metric fingerprint, grouped as canonical-7 / portable-6 /
-     regime-2, matching the grouping already in the manuscript's
-     sec:design:fingerprint;
+  2. the 15-metric profile in the revised manuscript's vocabulary (D22):
+     the seven original metrics and the eight complementary ones, two of
+     which (schedthr, steal) are the control metrics;
   3. the offline path from the profiler's per-second output into an
      interference classifier and a scheduling decision. Both stages sit in
      a dashed enclosure labelled "context, not evaluated": the JSA article
@@ -25,7 +25,10 @@ Usage: python3 plot-fig-arch.py --out /path/to/Figure_1.pdf
 
 --attribution-only writes column 1 alone, the revised manuscript's Figure 1
 (fig_arch.pdf, 112 x 191.4 pt, DECISIONS.md D22): the same drawing, cropped
-to a fixed 112 pt window over the attribution path.
+to a fixed 112 pt window over the attribution path. Artists that lie wholly
+outside the window are hidden before saving, so the PDF carries no clipped
+text from columns 2 and 3 (a document that embeds it would otherwise expose
+that text to search and copy).
 """
 from __future__ import annotations
 
@@ -73,7 +76,7 @@ def draw(ax) -> None:
 
     ax.text((col1_x0 + col1_x1) / 2, 0.975, "Attribution path", ha="center",
              va="top", fontsize=style.LEGEND, fontweight="bold")
-    ax.text((col2_x0 + col2_x1) / 2, 0.975, "15-metric fingerprint",
+    ax.text((col2_x0 + col2_x1) / 2, 0.975, "15-metric profile",
              ha="center", va="top", fontsize=style.LEGEND, fontweight="bold")
     ax.text((col3_x0 + col3_x1) / 2, 0.975, "Offline scheduling loop",
              ha="center", va="top", fontsize=style.LEGEND, fontweight="bold")
@@ -122,13 +125,13 @@ def draw(ax) -> None:
              ha="center", va="center", fontsize=style.ANNOT - 1.0,
              color=style.VERMILLION, style="italic")
 
-    # Bridge to column 2: the profiler's output is exactly the fingerprint
+    # Bridge to column 2: the profiler's output is exactly the profile
     # column 2 details, so the arrow lands on that stack's vertical center.
     # Geometry must match the group-box loop below exactly (row_h/gap/
-    # head_pad and the 7/6/2-metric group sizes), so it is computed once
+    # head_pad and the 7/8-metric group sizes), so it is computed once
     # here and reused by both this arrow and the column-3 bridge arrow.
     row_h, gap, head_pad = 0.0385, 0.020, 0.052
-    group_sizes = (7, 6, 2)
+    group_sizes = (7, 8)
     fp_top = 0.90
     fp_bottom = fp_top - sum(row_h * n + head_pad for n in group_sizes) \
         - gap * (len(group_sizes) - 1)
@@ -137,15 +140,15 @@ def draw(ax) -> None:
           color=style.BLACK, connectionstyle="arc3,rad=0.15")
 
     # ==================================================================
-    # Column 2: 15-metric fingerprint, grouped
+    # Column 2: 15-metric profile, grouped as original / complementary
     # ==================================================================
+    control = {"schedthr", "steal"}
     groups = [
-        ("canonical 7", style.ORANGE,
+        ("original 7", style.ORANGE,
          ["netp", "nets", "blk", "mbw", "llcmr", "llcocc", "cpu"]),
-        ("portable 6", style.SKY_BLUE,
-         ["schedlat", "psi_mem", "membw_est", "psi_io", "schedthr", "steal"]),
-        ("regime 2", style.BLUISH_GREEN,
-         ["psp", "idle_preempt"]),
+        ("complementary 8", style.SKY_BLUE,
+         ["schedlat", "psi_mem", "membw_est", "psi_io", "schedthr", "steal",
+          "psp", "idle_preempt"]),
     ]
     y = fp_top
     for title, color, metrics in groups:
@@ -158,9 +161,13 @@ def draw(ax) -> None:
             my = y - head_pad - (j + 0.58) * row_h
             ax.text(col2_x0 + 0.035, my, m, ha="left", va="center",
                      fontsize=style.ANNOT - 0.5, family="monospace")
+            if m in control:
+                ax.text(col2_x1 - 0.016, my, "control", ha="right",
+                         va="center", fontsize=style.ANNOT - 1.0,
+                         style="italic", color="#555555")
         y = y - gh - gap
 
-    # Bridge to column 3: the fingerprint IS what profiler.tsv carries, so
+    # Bridge to column 3: the profile IS what profiler.tsv carries, so
     # curve up to that box specifically rather than pointing at empty space.
     tsv_cy = 0.85 + 0.075 / 2
     arrow(ax, (col2_x1, fp_center), (col3_x0, tsv_cy), lw=1.0)
@@ -230,6 +237,16 @@ def main() -> int:
         bb = fig.get_tightbbox(fig.canvas.get_renderer()).padded(style.PAD_INCHES)
         x0, width = ATTRIBUTION_WINDOW_PT
         crop = Bbox.from_extents(x0 / 72.0, bb.y0, (x0 + width) / 72.0, bb.y1)
+        # The crop only clips: hide what lies wholly outside the window so
+        # columns 2 and 3 are not written to the PDF. The window and the
+        # tight height above were taken with every artist drawn, so the
+        # page geometry does not change.
+        renderer = fig.canvas.get_renderer()
+        left_px, right_px = x0 / 72.0 * fig.dpi, (x0 + width) / 72.0 * fig.dpi
+        for artist in [*ax.texts, *ax.patches]:
+            ext = artist.get_window_extent(renderer)
+            if ext.x0 >= right_px or ext.x1 <= left_px:
+                artist.set_visible(False)
         out.parent.mkdir(parents=True, exist_ok=True)
         fig.savefig(out, bbox_inches=crop)
         print(f"wrote {out} ({crop.width:.2f} x {crop.height:.2f} in)")
