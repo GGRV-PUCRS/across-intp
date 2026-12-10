@@ -1642,3 +1642,35 @@ silently rescale them. Both binaries declare the basis in a
 `# cpu normalization:` header line; the harness passes the mode through
 `INTP_BENCH_CPU_NORM` (host-side and in-guest `--cgroup` invocations) and
 records it in `run.json`. Not yet run on the testbed.
+
+### C41: mbw ceiling from populated channels; uncore reads on every socket (2026-12-10)
+
+The gate host for intp 0.10.0 (a PowerEdge R760) has two sockets with
+interleaved CPU numbering and 4 of its 16 memory channels populated (2 per
+socket, 32 GB DDR5 at 4400 MT/s): 140.8 GB/s nominal. Every ceiling rule in
+the project assumed one socket with every channel populated:
+
+- `intp-detect.sh` counted the dmidecode lines matching `Size:.*[0-9]` and
+  halved them. Recent dmidecode prints a `Volatile Size:` line per module, so
+  the halving cancelled the double count and gave the DIMM count by accident;
+  without that line, or with two DIMMs per channel, it halved the ceiling.
+- intp's `detect.c`, like v2 and v2.1, counted the `uncore_imc_*` PMUs: the
+  channels of one socket's controllers, populated or not, plus the
+  free-running pseudo PMUs where the kernel exposes them.
+- intp's uncore backend, like v2 and v2.1, opened each IMC PMU on CPU 0,
+  which counts the first socket only.
+
+Both detectors now count the populated channels of every socket: distinct
+EDAC (controller, channel) pairs, else the DIMMs dmidecode lists (capped at
+uncore_imc boxes x sockets), else the boxes x sockets. intp opens the uncore
+events on every CPU of the PMU's cpumask (intp branch
+`fix/mbw-ceiling-multisocket`). On the gate host the ceiling is 140.8 GB/s;
+the old intp rule gave at least 281.6 GB/s there.
+
+Published results are unaffected: the testbed (Xeon Gold 5412U) has one
+socket and eight 32 GB modules on its eight channels, so every rule gives
+281.6 GB/s and CPU 0 sees all memory traffic. The frozen variants are not
+changed. On a multi-socket host the harness still hands them the corrected
+ceiling, but v2 and v2.1 read the uncore counters of socket 0 only; their
+resctrl MBM backend sums every L3 domain. The other variants were not
+audited for this.
