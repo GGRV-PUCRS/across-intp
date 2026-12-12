@@ -107,9 +107,9 @@ stap-modern only and tears it down after the run completes.
   does not scan sysfs. It relies on `INTP_HELPER_IMC_PMU_TYPE_{FIRST,LAST}`,
   which the bench harness fills from `shared/intp-detect.sh`. Runs made
   before this override existed always used the built-in range.
-- **Single-socket assumption**: events are opened on CPU 0. For
-  multi-socket hosts the helper would need to enumerate
-  `cpumask` per IMC PMU.
+- **Every socket**: each IMC event is opened on every CPU of the PMU's
+  `cpumask` (one per socket or die). Runs made before D25 opened CPU 0
+  only and read the first socket.
 - **No CPU pinning**: the polling thread inherits the parent's
   affinity. For low-overhead profiling, pin to a non-target CPU
   (`taskset -c 0 ./intp-helper ...`).

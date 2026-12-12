@@ -754,3 +754,84 @@ zipball only (`GGRV-PUCRS/across-intp-v0.2.2.zip`); no data file was
 attached, so nothing was uploaded by hand. `CITATION.cff` takes the new
 DOI as its top-level `doi` and lists it next to the v0.2.1 DOI, which
 stays the citation for the data; README.md's "What to cite" gives both.
+
+## D25 - IMC CAS_COUNT encoding, uncore socket coverage and eBPF blk attribution, ported from intp 0.10.0 (2026-12-12)
+
+Defects found while gating intp 0.10.0 on a 2x Xeon Silver 4514Y
+host (Sapphire Rapids, DDR5, kernel 7.3.8). intp fixed them
+(ADR-0015, ADR-0016 and its every-socket uncore fix). intp and across-intp
+are kept in mutual sync, which replaces the "fix only in intp, record here"
+SYNC wording: each fix is ported into every affected variant, except
+`v0-stap-2022`, which stays byte-intact as the snapshot equivalent to the
+original IntP. The published results keep their releases and DOIs
+(v0.1.0, v0.2.x); rows taken before this entry carry the old behavior.
+
+1. **IMC CAS_COUNT encoding (v0.2, v1.1, v2, v2.1).** `perfev.c` and the
+   v0.2/v1.1 helper hardcoded event 0x04 umask 0x03/0x0c, which equals the
+   kernel's `cas_count_read`/`cas_count_write` aliases only on SNB-EP
+   through Skylake-SP. On Sapphire Rapids the aliases are event 0x05
+   umask 0xcf/0xf0 (both DDR5 sub-channels) and the old umask counts one,
+   so mbw read half; on Ice Lake-SP it misses writes; on Granite Rapids it
+   is not CAS_COUNT. The encoding now comes from each PMU's
+   `events/cas_count_*` aliases through its `format/` directory, scaled by
+   the alias `.scale`/`.unit`; the fixed encoding is the fallback for
+   kernels without aliases. v2/v2.1 rank `perf_uncore_imc` first for
+   system-wide mbw (D12), so system-scope v2/v2.1 mbw on the Gold 5412U
+   testbed read about half, the likely source of the gap D11/D12
+   attributed to v3.3 reading high. Banked rows whose mbw backend is
+   `perf_uncore_imc` need this factor before any re-analysis.
+2. **Uncore reads on one socket (v0.2, v1.1, v2, v2.1).** Each IMC PMU
+   was opened on CPU 0 only, so a multi-socket host read the first
+   socket (C41 recorded it for v2/v2.1). Each event is now opened on every
+   CPU of the PMU's `cpumask`, and the free-running pseudo PMUs are
+   skipped. The single-socket Gold 5412U testbed read the same counters
+   as now; there only the encoding halved mbw.
+3. **v3.3 per-cgroup blk.** The service time was gated on the task
+   current at `block_rq_complete`, which runs in interrupt context, so
+   completions away from the submitter were lost or charged to a
+   bystander. A request now belongs to the target by its owner
+   (`bio->bi_blkg`, read at issue) when the target has its own io css,
+   and otherwise by its submitter, stamped at `block_rq_insert` (or at
+   issue on the direct-issue path), keyed by request pointer;
+   requeue and merge keep the map consistent. The
+   `tp_btf/block_bio_complete` writeback top-up is gone: with an io css
+   the owner rule charges writeback, and without one the target has no
+   io.stat either. The `blk_MBps` diagnostic reads the same per-cgroup
+   `blk_bytes`. The svctm model (C7) is unchanged.
+4. **v3.2 and v3 per-PID blk.** The same class of defect under `--pids`:
+   a `should_monitor_current()` gate at `block_rq_complete`. intp has no
+   per-PID blk, so the rule of item 3 is carried over with the PID filter
+   in place of the cgroup: the submitter's tgid and filter verdict are
+   stamped at `block_rq_insert` (or at issue on the direct-issue path),
+   keyed by request pointer, with the same requeue/merge handling, and
+   decide at completion; v3's ring-buffer event carries the submitter's
+   pid/tid. Writeback is submitted by a kernel worker and stays
+   unattributed per PID. System-wide runs count every completed request,
+   as before; only the in-flight key changes, from `(dev<<32)|sector`
+   (which two requests could share) to the request pointer. In the
+   SBAC-PAD tree v3.2 reads blk 0.00 in every rep of
+   `app15_query_merge`, where v0.2 and v1.1 (system-wide) read 58-64 %.
+
+Validation on that host, one variant at a time, mbw scaled by the
+harness ceiling (140.8 GB/s), under `stress-ng --stream 32` with the kernel
+aliases reading 113.1 GB/s: v2 and v2.1 read 28.2 GB/s before (encoding
+and one socket, a quarter), 56.3 GB/s with the encoding alone and
+112.7 GB/s with both; the v0.2 and v1.1 helpers read 28.2 before and
+114.0 GB/s after. blk, v3.3 before / after / intp 0.10.0, disk from
+`io_ticks`: light direct I/O next to a heavy neighbor 0.00 / 32.8 / 33.7 %;
+the same alone 0.00 / 8.67 / 7.85 % (disk 28.6 %); idle target next to a
+heavy neighbor 0 / 0 / 0; heavy target without its own io css 36.3 / 100 /
+100 % (disk 100 %). Per-PID blk under `--pids`, v3.2 and v3 before /
+after: light direct I/O alone 0.00 / 8.00 % for both (disk 31-35 %); next
+to a heavy neighbor 0.00 / 33.6 % (v3.2, disk 100 %) and 0.00 / 19.7 % (v3,
+disk 76.6 %); idle target 0 / 0; heavy target 32.9 / 100 % and
+33.5 / 100 % (disk 100 %). Unit tests of v2, v2.1, v3.2 and v3.3 pass.
+
+Not ported:
+- `v0-stap-2022`: frozen snapshot.
+- `v0.1-stap-nollc`: it keeps v0's IMC code (PMU type 14, CPUs 0 and 1,
+  a 34 GB/s ceiling), which does not address the IMC on current hosts
+  at all; a fix needs the PMUs and configs filled in at launch, as v0.2
+  does, and is pending a decision on how far v0.1 may move from v0.
+- `v3.1-bpftrace` (mbw from resctrl, system-wide blk) and
+  `v1-stap-nohelper` (no mbw) are not affected.
