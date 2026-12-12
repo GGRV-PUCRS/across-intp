@@ -4308,12 +4308,14 @@ stage_solo() {
 
 stage_pairwise() {
     log "== pairwise (cross-application interference, ground truth) =="
-    local env variant entry name vargs aargs press r
+    local env variant entry name vargs aargs press r selected=0
     for env in "${ENVS[@]}"; do
         for variant in "${VARIANTS[@]}"; do
             for entry in "${PAIRWISE[@]}"; do
                 IFS='|' read -r name vargs aargs press <<< "$entry"
-                workload_selected "$name" || continue
+                # a W5 pair id is <victim>__vs__<aggressor>: the victim's name selects it too
+                workload_selected "$name" || workload_selected "${name%%__vs__*}" || continue
+                selected=$((selected+1))
                 for r in $(seq 1 "$REPS"); do
                     local outdir="$OUTPUT_DIR/$env/$variant/pairwise/$name/rep$r"
                     mkdir -p "$outdir"
@@ -4355,6 +4357,7 @@ stage_pairwise() {
             done
         done
     done
+    [ "$selected" -gt 0 ] || warn "pairwise: no entry matched --workloads; nothing was run"
 }
 
 # -----------------------------------------------------------------------------

@@ -991,6 +991,11 @@ published row beyond what item 4 states.
    `set -e` ended the run before it printed anything. No archived campaign
    set that variable; the Kubernetes run on the host did, and produced no
    data until the function returned 0.
+8. **W5 pair selection (bench; fixed).** A W5 pair id is
+   `<victim>__vs__app05_membw`, so `--w5 --workloads <victim names>`
+   selected no pair, and the stage logged `done` without running anything.
+   A victim's name now selects its pair, and a pair stage that selects
+   nothing warns.
 
 *Validation.* The five variants build with their Makefiles and pass their
 unit tests on kernel 7.0. On the host the defects were measured with the
