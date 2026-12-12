@@ -57,6 +57,7 @@ long  detect_nic_speed_bps(const char *iface);
 long  detect_llc_size_bytes(void);
 long  detect_memory_bandwidth_max_bps(void);
 const char *detect_default_iface(void);
+int   detect_route_iface(const char *route_path, char *out, size_t out_sz);
 int   detect_default_disk(char *out, size_t out_sz);
 
 typedef struct {

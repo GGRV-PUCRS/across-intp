@@ -397,34 +397,69 @@ long detect_memory_bandwidth_max_bps(void)
     return 51200000000L;   /* DDR4-3200 dual channel default */
 }
 
+/* Interface of the IPv4 default route with the lowest metric in a
+ * /proc/net/route table: 0 and out filled, or -1 without one. */
+int detect_route_iface(const char *route_path, char *out, size_t out_sz)
+{
+    FILE *f = fopen(route_path, "r");
+    if (!f) return -1;
+    char line[256], best[64] = {0};
+    unsigned long best_metric = 0;
+    if (!fgets(line, sizeof(line), f)) { fclose(f); return -1; }   /* header */
+    while (fgets(line, sizeof(line), f)) {
+        char ifn[64];
+        unsigned long dest, gw, flags, refcnt, use, metric, mask;
+        if (sscanf(line, "%63s %lx %lx %lx %lu %lu %lu %lx", ifn, &dest, &gw,
+                   &flags, &refcnt, &use, &metric, &mask) != 8) continue;
+        if (dest != 0 || mask != 0 || !(flags & 0x1UL)) continue;   /* RTF_UP */
+        if (!best[0] || metric < best_metric) {
+            best_metric = metric;
+            snprintf(best, sizeof(best), "%s", ifn);
+        }
+    }
+    fclose(f);
+    if (!best[0]) return -1;
+    snprintf(out, out_sz, "%s", best);
+    return 0;
+}
+
+/* The interface whose speed is the netp denominator: the default-route
+ * interface; without one, the first interface that is up and backed by a
+ * device (a physical NIC, not a bridge or veth), by name; then the first
+ * that is up, then the first non-loopback one. This used to take the first
+ * interface that was up in readdir order, which the kernel sets: on a host
+ * with a k3s bridge that could be the 10 Gbit/s cni0 instead of the NIC
+ * (ported from intp 0.10.0). */
 const char *detect_default_iface(void)
 {
     static char iface[64];
     if (iface[0]) return iface;
+    if (detect_route_iface("/proc/net/route", iface, sizeof(iface)) == 0)
+        return iface;
 
-    char fallback[64] = {0};
+    char phys[64] = {0}, up[64] = {0}, any[64] = {0};
     DIR *d = opendir("/sys/class/net/");
     if (!d) { snprintf(iface, sizeof(iface), "eth0"); return iface; }
     struct dirent *e;
     while ((e = readdir(d)) != NULL) {
-        if (e->d_name[0] == '.') continue;
-        if (strcmp(e->d_name, "lo") == 0) continue;
-        if (!fallback[0])
-            snprintf(fallback, sizeof(fallback), "%.63s", e->d_name);
+        if (e->d_name[0] == '.' || strcmp(e->d_name, "lo") == 0) continue;
+        if (!any[0] || strcmp(e->d_name, any) < 0)
+            snprintf(any, sizeof(any), "%.63s", e->d_name);
 
         char path[320];
-        snprintf(path, sizeof(path),
-                 "/sys/class/net/%.63s/operstate", e->d_name);
         char state[32] = {0};
-        if (read_first_line(path, state, sizeof(state)) == 0 &&
-            strcmp(state, "up") == 0) {
-            snprintf(iface, sizeof(iface), "%.63s", e->d_name);
-            closedir(d);
-            return iface;
-        }
+        snprintf(path, sizeof(path), "/sys/class/net/%.63s/operstate", e->d_name);
+        if (read_first_line(path, state, sizeof(state)) != 0 ||
+            strcmp(state, "up") != 0) continue;
+        if (!up[0] || strcmp(e->d_name, up) < 0)
+            snprintf(up, sizeof(up), "%.63s", e->d_name);
+        snprintf(path, sizeof(path), "/sys/class/net/%.63s/device", e->d_name);
+        if (access(path, F_OK) == 0 && (!phys[0] || strcmp(e->d_name, phys) < 0))
+            snprintf(phys, sizeof(phys), "%.63s", e->d_name);
     }
     closedir(d);
-    snprintf(iface, sizeof(iface), "%s", fallback[0] ? fallback : "eth0");
+    snprintf(iface, sizeof(iface), "%s",
+             phys[0] ? phys : up[0] ? up : any[0] ? any : "eth0");
     return iface;
 }
 

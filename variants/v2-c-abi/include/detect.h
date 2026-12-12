@@ -63,6 +63,7 @@ int   detect_mbw_imc_boxes(const char *devices_dir);      /* uncore_imc_<N> */
 int   detect_mbw_edac_channels(const char *mc_dir);       /* 0 if unusable  */
 int   detect_mbw_parse_dmi(const char *text, long *speed_mt); /* DIMMs     */
 const char *detect_default_iface(void);
+int detect_route_iface(const char *route_path, char *out, size_t out_sz);
 int   detect_default_disk(char *out, size_t out_sz);
 
 typedef struct {
