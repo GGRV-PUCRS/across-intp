@@ -12,7 +12,8 @@ files the alias resolver reads are present.
   scale `6.103515625e-5` MiB (64 B per count).
 - `icx/` — Ice Lake-SP / Snow Ridge: `event=0x04,umask=0x0f` and
   `event=0x04,umask=0x30`, same scale.
-- `spr/` — Sapphire Rapids (DDR5), Xeon Silver 4514Y, kernel 7.3.8:
+- `spr/` — Sapphire Rapids encoding (DDR5), captured on an Emerald Rapids
+  Xeon Silver 4514Y (same uncore driver), kernel 7.3.8:
   `event=0x05,umask=0xcf` and `event=0x05,umask=0xf0`, same scale,
   `format/umask` = `config:8-15,32-55`.
 - `gnr/` — Granite Rapids / Sierra Forest (Linux 6.8+): no
