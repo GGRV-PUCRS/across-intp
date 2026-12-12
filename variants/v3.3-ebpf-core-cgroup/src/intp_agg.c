@@ -133,6 +133,25 @@ static int resolve_cgroup_identity(const char *path, __u64 *out_cgid,
     return 0;
 }
 
+/* Does the cgroup v2 path have its own css for controller `name`, i.e. is
+ * `name` a whole token of <path>/cgroup.controllers? Returns 1 or 0, -1 when
+ * the file cannot be read. Per-cgroup blk trusts the request owner
+ * (bio->bi_blkg) only when the target has its own io css (D25). */
+static int cgroup_has_controller(const char *path, const char *name)
+{
+    char file[PATH_MAX], buf[512];
+    snprintf(file, sizeof(file), "%s/cgroup.controllers", path);
+    FILE *f = fopen(file, "r");
+    if (!f) return -1;
+    size_t len = fread(buf, 1, sizeof(buf) - 1, f);
+    fclose(f);
+    buf[len] = '\0';
+    size_t n = strlen(name);
+    for (char *tok = strtok(buf, " \t\n"); tok; tok = strtok(NULL, " \t\n"))
+        if (strlen(tok) == n && strncmp(tok, name, n) == 0) return 1;
+    return 0;
+}
+
 /* ------------------------------------------------------------------ VM tap netp (stable-ABI) */
 
 /* VM mode netp source -- mirror of v2.1's b_tap working path: read the host
@@ -515,8 +534,8 @@ typedef struct {
     double netp_dev;     /* device-level host-wide netp % (v3.2 cross-check) */
     double nets_sys;     /* system-wide softirq nets % (v2.1/v3.2 parity)    */
     double mbw_raw_mbps; /* raw MB/s (v3.2 diagnostic)                       */
-    double blk_MBps;     /* per-cgroup block I/O throughput MB/s, bio-owner  */
-                         /* (writeback-correct) from blk_bytes (FIX 1)       */
+    double blk_MBps;     /* per-cgroup block I/O throughput MB/s, request    */
+                         /* owner or submitter, from blk_bytes (FIX 1, D25) */
     /* ---- VM-portable block (--portable-metrics, C26 / DESIGN §10). ----
      * A SEPARATE flag-gated benchmark; the canonical 7 above and the diag
      * columns stay untouched. NaN = the source is unavailable on this host
@@ -618,10 +637,11 @@ static void compute_sample(const struct intp_counters *d_cg,
     out->blk = safe_pct((double)d_cg->blk_svctm_ns_sum, interval_ns);
 
     /* --- diagnostic blk_MBps: per-cgroup block I/O THROUGHPUT (FIX 1). ---
-     * Surfaces the bio-owner (writeback-correct) blk_bytes the kernel side
-     * accumulates from block_rq_complete (current-task gate) plus the
-     * tp_btf/block_bio_complete bio-owner top-up. Distinct from the canonical
-     * blk (svctm %, C7, unchanged): this is volume, MB/s. */
+     * Surfaces the per-cgroup blk_bytes the kernel side accumulates at
+     * block_rq_complete for requests whose owner (bio->bi_blkg, when the
+     * target has its own io css: writeback-correct) or else submitter is the
+     * target (D25). Distinct from the canonical blk (svctm %, C7): this is
+     * volume, MB/s. */
     out->blk_MBps =
         (interval_sec > 0.0)
             ? ((double)d_cg->blk_bytes / interval_sec) / 1e6
@@ -898,6 +918,12 @@ int main(int argc, char **argv)
         } else {
             have_cgroup = 1;
             cfg.exact_flag = args.exact_match ? 1 : 0;
+            /* Per-cgroup blk: the request owner (bio->bi_blkg) decides when
+             * the target has its own io css; otherwise the blkcg is an
+             * ancestor and the submitter stamped at block_rq_insert decides
+             * (D25). Read once, at attach. */
+            cfg.target_has_io =
+                cgroup_has_controller(args.cgroup, "io") == 1 ? 1 : 0;
         }
     }
     cfg.system_wide = have_cgroup ? 0 : 1;

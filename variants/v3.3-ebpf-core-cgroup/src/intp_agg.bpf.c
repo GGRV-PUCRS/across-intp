@@ -86,12 +86,42 @@ struct {
     __type(value, struct intp_counters);
 } agg_zero SEC(".maps");
 
-/* Per-request issue timestamp, keyed by (dev<<32)|sector for block svctm. */
+/* Per-request state for block svctm, keyed by the struct request pointer
+ * (stable from insert to completion). block_rq_insert stamps the submitter
+ * (sub, RQ_SUB_* bits) with state RQ_INSERTED; block_rq_issue sets the issue
+ * timestamp, decides owner_match once and moves to RQ_ISSUED;
+ * block_rq_requeue moves to RQ_REQUEUED so a re-insert or re-issue keeps the
+ * original submitter; block_rq_complete and block_rq_merge (the request
+ * merged away is freed without completing) delete the entry. Request
+ * pointers come from preallocated tag sets, so an entry that still leaks (a
+ * request freed with none of those events) is overwritten by the next
+ * insert or issue of the same pointer; the map never holds more than one
+ * entry per request. */
+#define RQ_INSERTED  1
+#define RQ_ISSUED    2
+#define RQ_REQUEUED  3
+
+#define RQ_SUB_VALID    0x1   /* submitter stamped                        */
+#define RQ_SUB_EXACT    0x2   /* submitter's cgroup is the target          */
+#define RQ_SUB_ANC      0x4   /* submitter's cgroup is the target or below */
+#define RQ_SUB_KTHREAD  0x8   /* submitter is a kernel thread (writeback)  */
+
+/* PF_KTHREAD from include/linux/sched.h: flag values are macros, absent
+ * from vmlinux.h. Unchanged since 2.6. */
+#define INTP_PF_KTHREAD 0x00200000
+
+struct rq_issue {
+    __u64 ts;
+    __u32 owner_match;
+    __u16 sub;
+    __u16 state;
+};
+
 struct {
     __uint(type, BPF_MAP_TYPE_HASH);
     __uint(max_entries, 16384);
     __type(key, __u64);
-    __type(value, __u64);
+    __type(value, struct rq_issue);
 } rq_start SEC(".maps");
 
 /* Per-task on-CPU start timestamp, keyed by tid. */
@@ -121,9 +151,9 @@ static __always_inline struct intp_config *intp_cfg(void)
 }
 
 /* Cgroup-identity gate for TASK-CONTEXT probes (sched_switch close, perf
- * overflow, block_rq_complete submission). Returns 1 when the *current*
- * task's cgroup is the target (exact) or a descendant of it (ancestor
- * gate, the V3.3 default). DESIGN §3. */
+ * overflow). Returns 1 when the *current* task's cgroup is the target
+ * (exact) or a descendant of it (ancestor gate, the V3.3 default).
+ * DESIGN §3. */
 static __always_inline int cg_in_filter(struct intp_config *cfg)
 {
     if (!cfg)             return 1;   /* misconfigured -> observe all */
@@ -173,9 +203,10 @@ target_cgroup_slot(struct intp_config *cfg)
     return agg_per_cgroup_slot(cfg->target_cgid);
 }
 
-/* Bounded ancestor walk for DEFERRED-CONTEXT cgroup ids (the bio's blkcg),
- * where current is the flusher kworker, not the owner -- so the per-task
- * ancestor helper cannot be used. Given an owning cgroup pointer, decide
+/* Bounded ancestor walk for cgroups that are not current's: the incoming
+ * task at sched_switch, or a request's owner (the bio's blkcg) at
+ * block_rq_issue, where current is whoever dispatches the hardware queue.
+ * The per-task ancestor helper cannot be used. Given a cgroup pointer, decide
  * whether it is (exact) or descends from (ancestor gate) target_cgid.
  *
  * cgroup v2 exposes cgroup->level (depth) and cgroup->ancestors[level]; we
@@ -307,104 +338,201 @@ int tp_netif_receive_skb(struct trace_event_raw_net_dev_template *ctx)
 }
 
 /* =====================================================================
- * blk -- block I/O utilization, attributed by the bio's blkcg
+ * blk -- block I/O utilization, attributed by request owner or submitter
  *
- * issue stashes the start ts keyed by (dev<<32)|sector; complete looks it
+ * issue stashes the start ts keyed by the request pointer; complete looks it
  * up and increments svctm_sum / blk_ops / blk_bytes. C7: canonical blk stays
- * %-of-interval svctm. The cgroup is the bio OWNER (bio->bi_blkg->blkcg),
- * so writeback is charged to the owning cgroup rather than the flusher
- * kworker -- using the deferred-context ancestor walk, not the current task.
+ * %-of-interval svctm. Whether a request is the target's is decided once, at
+ * issue, and carried to completion. Neither end runs reliably in the
+ * submitter's context: completion runs in interrupt context, and
+ * block_rq_issue fires from blk_mq_start_request wherever the hardware queue
+ * is run (another cgroup's submitter, a kblockd worker) as soon as an I/O
+ * scheduler or a busy queue defers dispatch. Gating on current at completion
+ * read 1.4 % for a cgroup that kept a SAS RAID disk 95 % busy.
+ *
+ *   owner     : bio->bi_blkg->blkcg, the cgroup the kernel's io controller
+ *               charges (writeback included). Used alone when the target has
+ *               its own io css (target_has_io): only then can the blkcg name
+ *               the target or a descendant.
+ *   submitter : current at block_rq_insert (submission or plug flush, in
+ *               the submitting task), or at block_rq_issue for requests that
+ *               bypass insert on the direct-issue path (issuer == submitter).
+ *               Exceptions: the per-queue flush_rq is issued from kblockd
+ *               and stays unattributed; dm-rq clones bypass insert and go
+ *               to the task dispatching the dm queue (D25).
+ *               Used when the io controller is not delegated to the target
+ *               (the blkcg is an ancestor) and for requests without a bio or
+ *               blkg (flushes). Writeback from such a target is submitted by
+ *               a kernel worker and stays unattributable (the target then
+ *               has no io.stat either).
+ * DECISIONS.md D25.
  * ===================================================================== */
 
-SEC("tracepoint/block/block_rq_issue")
-int tp_block_rq_issue(struct trace_event_raw_block_rq *ctx)
+/* Who is submitting this request? Both gates are recorded because --exact
+ * needs to tell "the target itself" from "a descendant" (rq_owner_matches). */
+static __always_inline __u16 submitter_bits(struct intp_config *cfg)
 {
-    __u64 dev_sec = ((__u64)BPF_CORE_READ(ctx, dev) << 32)
-                   | BPF_CORE_READ(ctx, sector);
-    __u64 ts = bpf_ktime_get_ns();
-    bpf_map_update_elem(&rq_start, &dev_sec, &ts, BPF_ANY);
+    __u16 b = RQ_SUB_VALID;
+
+    if (bpf_get_current_cgroup_id() == cfg->target_cgid)
+        b |= RQ_SUB_EXACT;
+    if (bpf_get_current_ancestor_cgroup_id(cfg->target_level)
+            == cfg->target_cgid)
+        b |= RQ_SUB_ANC;
+
+    struct task_struct *t = (struct task_struct *)bpf_get_current_task();
+    if (BPF_CORE_READ(t, flags) & INTP_PF_KTHREAD)
+        b |= RQ_SUB_KTHREAD;
+    return b;
+}
+
+static __always_inline __u32 submitter_matches(struct intp_config *cfg,
+                                               __u16 sub)
+{
+    if (cfg->exact_flag)
+        return (sub & RQ_SUB_EXACT) ? 1 : 0;
+    return (sub & RQ_SUB_ANC) ? 1 : 0;
+}
+
+/* Does the request belong to the target? The first bio's blkcg is the owner
+ * (all bios of a request share it). With target_has_io the owner decides
+ * alone: an owner above the target's depth, or outside its subtree, is
+ * another cgroup's I/O whoever issues it. Under --exact an owner equal to the
+ * target can still come from a descendant without its own io css (it
+ * inherits the target's blkg); a request submitted by a task in such a
+ * descendant is not the leaf's. Writeback submitted by a kernel worker keeps
+ * the owner's verdict. Without target_has_io, or without a bio or blkg, the
+ * submitter decides. */
+static __always_inline __u32 rq_owner_matches(struct intp_config *cfg,
+                                              struct request *rq, __u16 sub)
+{
+    struct cgroup *cg = NULL;
+    struct bio *bio = BPF_CORE_READ(rq, bio);
+    if (bio) {
+        struct blkcg_gq *blkg = BPF_CORE_READ(bio, bi_blkg);
+        if (blkg)
+            cg = BPF_CORE_READ(blkg, blkcg, css.cgroup);
+    }
+
+    if (cg && cfg->target_has_io) {
+        if ((__u32)BPF_CORE_READ(cg, level) < cfg->target_level)
+            return 0;
+        if (!cg_ptr_matches_target(cfg, cg))
+            return 0;
+        if (cfg->exact_flag && !(sub & RQ_SUB_KTHREAD) &&
+            (sub & RQ_SUB_ANC) && !(sub & RQ_SUB_EXACT))
+            return 0;
+        return 1;
+    }
+    return submitter_matches(cfg, sub);
+}
+
+/* Submission context: stamp the submitter. A request requeued by the driver
+ * is re-inserted from a kblockd worker; keep the original stamp then. */
+SEC("tp_btf/block_rq_insert")
+int BPF_PROG(tp_block_rq_insert, struct request *rq)
+{
+    struct intp_config *cfg = intp_cfg();
+    if (!cfg || cfg->system_wide) return 0;
+
+    __u64 key = (__u64)rq;
+    struct rq_issue *old = bpf_map_lookup_elem(&rq_start, &key);
+    if (old && old->state == RQ_REQUEUED) {
+        old->state = RQ_INSERTED;
+        return 0;
+    }
+
+    struct rq_issue v = {
+        .sub = submitter_bits(cfg),
+        .state = RQ_INSERTED,
+    };
+    bpf_map_update_elem(&rq_start, &key, &v, BPF_ANY);
     return 0;
 }
 
-/* block_rq_complete has no bio pointer in its trace context, so the bio's
- * blkcg cannot be read here. We attach a fentry-style raw tracepoint on the
- * bio path for the cgroup id instead -- but to keep this object portable on
- * 6.17 without BTF-funcs assumptions, we charge svctm host-wide in
- * agg_global and, for the per-cgroup slot, use the CURRENT task's cgroup
- * (process-context submission, e.g. direct/sync I/O, is the common case for
- * the validation workloads). Writeback-correct blkcg attribution via
- * bio->bi_blkg is wired through block_bio_complete below where the bio IS
- * available. */
-SEC("tracepoint/block/block_rq_complete")
-int tp_block_rq_complete(struct trace_event_raw_block_rq_completion *ctx)
+SEC("tp_btf/block_rq_issue")
+int BPF_PROG(tp_block_rq_issue, struct request *rq)
+{
+    struct intp_config *cfg = intp_cfg();
+    __u64 key = (__u64)rq;
+    struct rq_issue v = {
+        .ts = bpf_ktime_get_ns(),
+        .state = RQ_ISSUED,
+    };
+
+    if (cfg && !cfg->system_wide) {
+        /* An RQ_ISSUED entry here is a leak from an earlier life of this
+         * request pointer, not a stamp for this one. */
+        struct rq_issue *old = bpf_map_lookup_elem(&rq_start, &key);
+        __u16 sub = 0;
+        if (old && old->state != RQ_ISSUED)
+            sub = old->sub;
+        if (!(sub & RQ_SUB_VALID))
+            sub = submitter_bits(cfg);   /* bypassed insert: direct issue */
+        v.sub = sub;
+        v.owner_match = rq_owner_matches(cfg, rq, sub);
+    }
+    bpf_map_update_elem(&rq_start, &key, &v, BPF_ANY);
+    return 0;
+}
+
+/* Driver requeue (busy device, partial dispatch): the request is re-inserted
+ * or re-issued later from another context, keeping its submitter. */
+SEC("tp_btf/block_rq_requeue")
+int BPF_PROG(tp_block_rq_requeue, struct request *rq)
+{
+    __u64 key = (__u64)rq;
+    struct rq_issue *old = bpf_map_lookup_elem(&rq_start, &key);
+    if (old)
+        old->state = RQ_REQUEUED;
+    return 0;
+}
+
+/* The request merged into another one is freed without completing. */
+SEC("tp_btf/block_rq_merge")
+int BPF_PROG(tp_block_rq_merge, struct request *rq)
+{
+    __u64 key = (__u64)rq;
+    bpf_map_delete_elem(&rq_start, &key);
+    return 0;
+}
+
+SEC("tp_btf/block_rq_complete")
+int BPF_PROG(tp_block_rq_complete, struct request *rq, blk_status_t error,
+             unsigned int nr_bytes)
 {
     struct intp_config *cfg = intp_cfg();
 
-    __u64 dev_sec = ((__u64)BPF_CORE_READ(ctx, dev) << 32)
-                   | BPF_CORE_READ(ctx, sector);
+    __u64 key = (__u64)rq;
     __u64 now = bpf_ktime_get_ns();
     __u64 svctm = 0;
-    __u64 *start_ts = bpf_map_lookup_elem(&rq_start, &dev_sec);
-    if (start_ts) {
-        svctm = now - *start_ts;
-        bpf_map_delete_elem(&rq_start, &dev_sec);
+    __u32 owner = 0;
+    struct rq_issue *v = bpf_map_lookup_elem(&rq_start, &key);
+    if (v) {
+        /* Only an issued request has a start time; one inserted and
+         * ended without issue (offline device, controller reset) or
+         * requeued before its first issue contributes nothing. */
+        if (v->state == RQ_ISSUED) {
+            svctm = now - v->ts;
+            owner = v->owner_match;
+        }
+        bpf_map_delete_elem(&rq_start, &key);
     }
-
-    __u32 bytes = BPF_CORE_READ(ctx, nr_sector) * 512;
 
     struct intp_counters *g = agg_global_slot();
     if (!g) return 0;
     __sync_fetch_and_add(&g->blk_svctm_ns_sum, svctm);
     __sync_fetch_and_add(&g->blk_ops, 1);
-    __sync_fetch_and_add(&g->blk_bytes, bytes);
+    __sync_fetch_and_add(&g->blk_bytes, nr_bytes);
 
-    if (cfg && !cfg->system_wide && cg_in_filter(cfg)) {
+    if (cfg && !cfg->system_wide && owner) {
         struct intp_counters *p = target_cgroup_slot(cfg);
         if (p) {
             __sync_fetch_and_add(&p->blk_svctm_ns_sum, svctm);
             __sync_fetch_and_add(&p->blk_ops, 1);
-            __sync_fetch_and_add(&p->blk_bytes, bytes);
+            __sync_fetch_and_add(&p->blk_bytes, nr_bytes);
         }
     }
-    return 0;
-}
-
-/* The block_rq_complete TRACEPOINT (above) does not expose the bio pointer
- * in its trace context (its CO-RE struct is dev/sector/nr_sector/error/rwbs
- * only), so bio->bi_blkg cannot be read there. The writeback-correct OWNER
- * cgroup (bio->bi_blkg->blkcg->css.cgroup) is reachable via the BTF raw
- * tracepoint block_bio_complete, whose typed signature on 6.17 is
- *   (struct request_queue *q, struct bio *bio)
- * (btf_trace_block_bio_complete in vmlinux.h). A tp_btf program receives the
- * real bio pointer, so this is the documented-safe CO-RE idiom for the
- * writeback case.
- *
- * This site does NOT touch the canonical svctm/ops counters (block_rq_complete
- * already owns svctm via its matched issue/complete pair -- C7 unit unchanged,
- * no double-count). It only attributes byte VOLUME to the correct owning
- * cgroup when the submitter ran in deferred context (flusher kworker), which
- * the current-task gate in block_rq_complete would otherwise misattribute. */
-SEC("tp_btf/block_bio_complete")
-int BPF_PROG(tp_block_bio_complete, struct request_queue *q, struct bio *bio)
-{
-    struct intp_config *cfg = intp_cfg();
-    if (!cfg || cfg->system_wide) return 0;
-
-    /* If the current task already matched, block_rq_complete handled it;
-     * only take over here for deferred-context (writeback) bios whose owner
-     * differs from the interrupted/flusher task. */
-    if (cg_in_filter(cfg)) return 0;
-
-    if (!bio) return 0;
-    struct blkcg_gq *blkg = BPF_CORE_READ(bio, bi_blkg);
-    if (!blkg) return 0;
-    struct cgroup *cg = BPF_CORE_READ(blkg, blkcg, css.cgroup);
-    if (!cg) return 0;
-    if (!cg_ptr_matches_target(cfg, cg)) return 0;
-
-    __u32 bytes = (__u32)BPF_CORE_READ(bio, bi_iter.bi_size);
-    struct intp_counters *p = target_cgroup_slot(cfg);
-    if (p) __sync_fetch_and_add(&p->blk_bytes, bytes);
     return 0;
 }
 
@@ -460,7 +588,7 @@ int tp_sched_switch(struct trace_event_raw_sched_switch *ctx)
  * future work names. We use tp_btf/sched_switch so the typed `next`
  * task_struct* is available -- bpf_get_current_cgroup_id() at switch returns
  * PREV, so we read next->cgroups directly via the deferred-context idiom
- * (cg_ptr_matches_target), exactly like the bio-owner case (block_bio_complete).
+ * (cg_ptr_matches_target), exactly like the request-owner case (block_rq_issue).
  */
 static __always_inline void schedlat_enqueue(__u32 pid)
 {
