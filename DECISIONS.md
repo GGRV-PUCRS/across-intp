@@ -414,6 +414,8 @@ so every commit hash cited in this log resolves in the public repository.
      fallback that produced the 42 656 MB/s campaign ceiling (C34). The
      derivation itself (IMC channels x configured MT/s x 8 B) is the same as
      v2.1 `src/detect.c` and was correct on the testbed (281 600 MB/s).
+     *Corrected by D26:* v2.1 counted the free-running IMC PMUs as
+     channels and detected 422 400 MB/s there.
 4. **Portable metrics stay fenced in production.** intp keeps
    `system.portable.*` behind `--experimental` until the JSA verdicts are
    final: PSI was falsified as a bandwidth signal and `membw_est` carries the
@@ -835,3 +837,60 @@ Not ported:
   does, and is pending a decision on how far v0.1 may move from v0.
 - `v3.1-bpftrace` (mbw from resctrl, system-wide blk) and
   `v1-stap-nohelper` (no mbw) are not affected.
+
+## D26 - v2/v2.1 mbw ceiling from populated channels, ported from intp 0.10.0; built binaries untracked (2026-12-12)
+
+1. **Ceiling (v2, v2.1).** `detect_memory_bandwidth_max_bps()` took every
+   `/sys/devices/uncore_imc_*` entry as a memory channel. Sapphire Rapids
+   adds four `uncore_imc_free_running_*` pseudo PMUs over the same
+   controllers, so a fully populated single-socket host with 8 channels
+   counted 12, and a partly populated host counted as fully populated. The
+   ceiling now counts populated channels on every socket, as intp does
+   (`fix(detect): base the mbw ceiling on populated memory channels`) and as
+   `shared/intp-detect.sh` does for the harness since C41: distinct EDAC
+   (controller, channel) pairs, else the DIMMs `dmidecode -t 17` lists
+   (capped at `uncore_imc` boxes x sockets), else boxes x sockets, else
+   2 channels; the speed comes from `dmidecode` or is the DDR4 default.
+   `--list-backends` prints the derivation next to the value, and the
+   parsers are unit-tested on fixture trees and `dmidecode` text.
+
+   *Effect on the banked data.* The JSA campaign (v0.2.0) let v2.1 detect
+   its own ceiling. On the Gold 5412U testbed it detected 12 x 4400 MT/s x
+   8 B = 422 400 MB/s, not the audited 281 600 MB/s, so banked v2.1 `mbw`
+   reads 2/3 of the share on the audited ceiling: multiply by 1.5 before
+   comparing it with the rescaled v3.3 `mbw` (C39). The archive agrees: on
+   the same `mbm_total_bytes`, the v2.1/v3.3 ratio of the `mbw` medians is
+   0.62 to 0.69 (2/3 = 0.67). Magnitudes and point differences of v2.1
+   `mbw` grow by 1.5; a per-metric correlation and the sign of each delta
+   do not change, while a correlation over fingerprints that mix metrics
+   does. No JSA row reads `mbw` from
+   `perf_uncore_imc`, so D25 item 1 does not compound with this factor
+   there. C39, C41 and the R3 audit (`r3-mbw-audit.md`) said v2.1
+   self-detected, or every rule gave, 281 600 MB/s on the testbed; they
+   counted 8 PMUs and missed the free-running ones. The testbed is no
+   longer available, so the factor rests on the code, the archive and the
+   validation below, not on a recount there. Since v0.2.2 the harness passes its ceiling to v2.1
+   (C39) and since v0.2.3 to every binary variant, so harness runs did not
+   depend on this; runs of the binaries alone did. The analyzers do not
+   apply the factor in this release, and no figure changes.
+
+   *Validation* on a 2x Xeon Silver 4514Y host (Sapphire Rapids, 4 of 16
+   channels populated, DDR5 at 4400 MT/s; 8 `uncore_imc` boxes and 4
+   free-running PMUs), `stress-ng --stream 4` in one cgroup, one variant at
+   a time, `mbw` from `resctrl_mbm` as in the JSA rows: v3.3 with a
+   281 600 MB/s ceiling 19.9 %; v2.1 of v0.2.2 with the same ceiling
+   20.1 %, and with its own (422 400 MB/s) 13.0 %. The patched v2 and v2.1
+   detect 140 800 MB/s (4 channels from EDAC), as intp and the harness do,
+   and v2.1 then reads 40.0 % on the same load.
+
+2. **Built binaries untracked.** Seven ELF files were committed on
+   2026-06-06 and 2026-06-07: five profilers under names the Makefiles no
+   longer produce, `intp-hybrid` in v2 and v2.1, `intp-ebpf` (v3),
+   `intp-eBPF-CORE` (v3.2) and `intp-ebpf-cgroup` (v3.3), and the v2
+   unit-test binaries `tests/test-detect` and `tests/test-procutil`. The
+   v2.1 `intp-hybrid` predates D12 and reads the IMC for a cgroup target,
+   unlike the `intp-c-abi-cgroup` the harness runs. Running any of them
+   yields an older code version, built for another host. They are removed,
+   `.gitignore` covers every variant's build outputs, and CI fails when a
+   tracked file is an ELF object. Build each variant from source
+   (`make -C variants/<variant>`).
