@@ -33,10 +33,7 @@ CASES = {
 
 # Known gaps, kept visible: strict xfail turns into a failure once fixed, so
 # the entry has to be removed together with the fix.
-KNOWN_GAPS = {
-    "run_profiler_v2": "v2 detects its own ceiling; in SBAC-PAD 2026 it used 1.5x the harness ceiling",
-    "run_profiler_v3_1": "v3.1 detects its own ceiling",
-}
+KNOWN_GAPS: dict[str, str] = {}
 
 
 def _function_body(name: str) -> str:

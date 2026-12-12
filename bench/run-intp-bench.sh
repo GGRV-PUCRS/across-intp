@@ -253,8 +253,9 @@ USE_CGROUP_TARGETING="${INTP_BENCH_USE_CGROUP_TARGETING:-1}"
 SET_CPU_GOVERNOR="${INTP_BENCH_SET_CPU_GOVERNOR:-1}"
 WAIT_TIMEOUT_S="${INTP_BENCH_WAIT_TIMEOUT_S:-45}"
 SYSTEMTAP_READ_TIMEOUT_S="${INTP_BENCH_SYSTEMTAP_READ_TIMEOUT_S:-2}"
-# Memory-bandwidth ceiling (bytes/sec) handed to v3/v3.2 via --mem-bw-max-bps
-# so they normalise mbw correctly. Empty = derive from capabilities.env /
+# Memory-bandwidth ceiling (bytes/sec) handed to every binary variant (v2,
+# v2.1, v3, v3.1, v3.2, v3.3) via --mem-bw-max-bps so they normalise mbw on
+# one scale. Empty = derive from capabilities.env /
 # shared/intp-detect.sh at first use (resolve_mem_bw_max_bps). The binaries do
 # NOT convert units: --mem-bw-max-bps is bytes/sec while intp-detect.sh reports
 # INTP_MEM_BW_MBPS in MB/s, so the ×1e6 conversion is done here, in the script.
@@ -3533,6 +3534,10 @@ run_profiler_v2() {
         args+=( --pids "$pid" )
         scope="pid=$pid"
     fi
+    # Same campaign ceiling as the other variants. Left to detect its own, v2
+    # normalized mbw by about 1.5x the harness ceiling on the SBAC-PAD 2026 host.
+    local mbw_bps; mbw_bps="$(resolve_mem_bw_max_bps)"
+    [ -n "$mbw_bps" ] && args+=( --mem-bw-max-bps "$mbw_bps" )
     # Prefix every line with a wallclock timestamp via awk so all profilers
     # share the same (ts, metrics...) layout in their TSVs.
     {
@@ -3627,6 +3632,10 @@ run_profiler_v3_1() {
     fi
     local args=( --interval "$INTERVAL" --duration "$duration" --header )
     if [ -n "$pid" ] && [ "$pid" != "0" ]; then args+=( --pid "$pid" ); fi
+    # Same campaign ceiling as the other variants; the wrapper passes it to its
+    # aggregator instead of detecting one.
+    local mbw_bps; mbw_bps="$(resolve_mem_bw_max_bps)"
+    [ -n "$mbw_bps" ] && args+=( --mem-bw-max-bps "$mbw_bps" )
     {
         printf '# variant=v3.1 pid=%s\n' "$pid"
         "$V3_1_RUNNER" "${args[@]}" 2>"${outfile%.tsv}.v3.1.log" \
@@ -3635,12 +3644,12 @@ run_profiler_v3_1() {
     awk '/^[0-9]/{n++}END{print n+0}' "$outfile" > "$outfile.samples"
 }
 
-# Resolve the bytes/sec memory-bandwidth ceiling to pass to v3/v3.2 as
-# --mem-bw-max-bps. Cached after first call. Precedence:
+# Resolve the bytes/sec memory-bandwidth ceiling to pass to the binary variants
+# as --mem-bw-max-bps. Cached after first call. Precedence:
 #   1. explicit MEM_BW_MAX_BPS (env INTP_BENCH_MEM_BW_MAX_BPS) -- used as-is;
 #   2. INTP_MEM_BW_MBPS from the capabilities.env written at the detect stage;
 #   3. a direct shared/intp-detect.sh invocation.
-# Cases 2/3 report MB/s, so they are multiplied by 1e6 -- the v3/v3.2 binaries
+# Cases 2/3 report MB/s, so they are multiplied by 1e6 -- the binaries
 # expect bytes/sec and do NOT convert. Echoes the value (empty if undetermined).
 resolve_mem_bw_max_bps() {
     if [ -n "$_MEM_BW_MAX_BPS_RESOLVED" ]; then
@@ -3690,7 +3699,7 @@ resolve_mem_bw_max_bps() {
 # check effective and fixes the value recorded in every run.json.
 preflight_mem_bw_ceiling() {
     case ",$VARIANTS_CSV," in
-        *,v3,*|*,v3.2,*|*,v3.3,*|*,v2.1,*) ;;
+        *,v2,*|*,v2.1,*|*,v3,*|*,v3.1,*|*,v3.2,*|*,v3.3,*) ;;
         *) return 0 ;;
     esac
     [ "$DRY_RUN" -eq 1 ] && return 0
