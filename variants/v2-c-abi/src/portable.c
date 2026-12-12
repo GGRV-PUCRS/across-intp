@@ -663,18 +663,28 @@ static int mb_hw_probe(void)
 }
 static int mb_hw_init(void)
 {
+    /* One miss counter per PID or, system-wide, per online CPU (this used
+     * to open CPU 0 only, so a system-wide membw_est saw CPU 0 alone). */
     const intp_target_t *t = intp_target_get();
-    int n = t->n_pids > 0 ? t->n_pids : 1;
-    if (mb_alloc(n) != 0) return -1;
+    int *cpus = NULL;
+    int n = t->n_pids > 0 ? t->n_pids : perfev_online_cpus(&cpus);
+    if (n <= 0 || mb_alloc(n) != 0) { free(cpus); return -1; }
     mb.bid = "perf_hwcache";
     for (int i = 0; i < n; i++) {
-        pid_t pid = t->n_pids > 0 ? t->pids[i] : -1;
+        pid_t pid = cpus ? -1 : t->pids[i];
+        int   cpu = cpus ? cpus[i] : -1;
         int loads = -1, miss = -1;
-        if (perfev_open_llc_cache(pid, &loads, &miss) != 0) { mb_free(); return -1; }
+        if (perfev_open_llc_cache(pid, cpu, &loads, &miss) != 0) {
+            if (cpus && errno == ENODEV) { mb.fd_miss[i] = -1; continue; }
+            free(cpus);
+            mb_free();
+            return -1;
+        }
         perfev_close(loads);
         mb.fd_miss[i] = miss;
         perfev_read(miss, &mb.prev_miss[i]);
     }
+    free(cpus);
     mb.valid = 1;
     return 0;
 }

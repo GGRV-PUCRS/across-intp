@@ -20,10 +20,18 @@ int perfev_read(int fd, uint64_t *value);
 int perfev_read_scaled(int fd, uint64_t *value,
                        uint64_t *enabled, uint64_t *running);
 
-/* Convenience: open LL cache "loads" and "misses" for the given target.
- * pid > 0 for per-task; pid == -1 for system-wide (cpu must be set).
+/* Convenience: open LL cache "loads" and "misses" for one perf_event_open
+ * (pid, cpu) pair: pid > 0 with cpu == -1 counts that task on any CPU;
+ * pid == -1 with cpu >= 0 counts every task on that one CPU. A system-wide
+ * count therefore needs one pair per online CPU (perfev_online_cpus()),
+ * summed by the caller. pid == -1 with cpu == -1 fails with EINVAL.
  * On failure both fd_loads and fd_misses are -1, return -1. */
-int perfev_open_llc_cache(pid_t pid, int *fd_loads, int *fd_misses);
+int perfev_open_llc_cache(pid_t pid, int cpu, int *fd_loads, int *fd_misses);
+
+/* Online CPU ids from /sys/devices/system/cpu/online, else
+ * 0 .. sysconf(_SC_NPROCESSORS_ONLN) - 1. Allocates *cpus_out with malloc;
+ * the caller frees it. Returns the number of CPUs (>= 1), or -1. */
+int perfev_online_cpus(int **cpus_out);
 
 /* A kernel PMU event alias (/sys/devices/<pmu>/events/<name>, e.g.
  * "event=0x05,umask=0xcf") resolved through the PMU's format/ directory
