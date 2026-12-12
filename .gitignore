@@ -8,7 +8,16 @@ variants/v2.1-c-abi-cgroup/intp-c-abi-cgroup
 variants/v3-ebpf-ring/intp-ebpf-ring
 variants/v3.2-ebpf-core/intp-ebpf-core
 
-# v2.1 unit-test binaries (in-place build; keep the .c sources)
+# Pre-rename binary names, removed from the history (D26)
+variants/*/intp-hybrid
+variants/v3-ebpf-ring/intp-ebpf
+variants/v3.2-ebpf-core/intp-eBPF-CORE
+variants/v3.3-ebpf-core-cgroup/intp-ebpf-cgroup
+variants/v3.3-ebpf-core-cgroup/intp-ebpf-core-cgroup
+
+# v2 and v2.1 unit-test binaries (in-place build; keep the .c sources)
+variants/v2-c-abi/tests/test-*
+!variants/v2-c-abi/tests/test-*.c
 variants/v2.1-c-abi-cgroup/tests/test-*
 !variants/v2.1-c-abi-cgroup/tests/test-*.c
 variants/v2.1-c-abi-cgroup/tests/helpers/mt_spin
