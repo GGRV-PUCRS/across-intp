@@ -4,14 +4,24 @@
  * Uncore PMUs require root or perf_event_paranoid <= -1. The wrappers
  * fail with the kernel's errno on permission denial; backends translate
  * EACCES into a clear "needs paranoid<=-1" message in their probe().
+ *
+ * The Intel IMC CAS_COUNT events are encoded from the kernel's sysfs
+ * aliases (events/cas_count_{read,write}, or their _sch0/_sch1 split on
+ * Granite Rapids and Sierra Forest, through format/) instead of the fixed
+ * Skylake-SP event 0x04 umask 0x03/0x0c. That encoding matches the kernel
+ * only on SNB-EP through Skylake-SP: on Ice Lake-SP its write umask
+ * selects no writes, and on Sapphire Rapids it counts one of the two DDR5
+ * sub-channels and so reads half the traffic.
  */
 
 #include "perfev.h"
 
+#include <ctype.h>
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <linux/perf_event.h>
+#include <math.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -54,15 +64,18 @@ int perfev_open(uint32_t type, uint64_t config, pid_t pid, int cpu)
     return fd;
 }
 
-/* Open a system-wide uncore PMU event.
+/* Open a system-wide uncore PMU event with all three config words.
  * Uncore events must NOT have exclude_hv set -- kernel rejects with EINVAL. */
-static int perfev_open_uncore(uint32_t type, uint64_t config, int cpu)
+static int perfev_open_uncore_cfg(uint32_t type, const uint64_t config[3],
+                                  int cpu)
 {
     struct perf_event_attr attr;
     memset(&attr, 0, sizeof(attr));
     attr.type        = type;
     attr.size        = sizeof(attr);
-    attr.config      = config;
+    attr.config      = config[0];
+    attr.config1     = config[1];
+    attr.config2     = config[2];
     attr.disabled    = 1;
     attr.read_format = PERF_FORMAT_TOTAL_TIME_ENABLED |
                        PERF_FORMAT_TOTAL_TIME_RUNNING;
@@ -78,6 +91,13 @@ static int perfev_open_uncore(uint32_t type, uint64_t config, int cpu)
         return -1;
     }
     return fd;
+}
+
+/* Open a system-wide uncore PMU event that needs attr.config only. */
+static int perfev_open_uncore(uint32_t type, uint64_t config, int cpu)
+{
+    const uint64_t cfg[3] = { config, 0, 0 };
+    return perfev_open_uncore_cfg(type, cfg, cpu);
 }
 
 int perfev_read(int fd, uint64_t *value)
@@ -199,14 +219,359 @@ static int open_pmus_by_prefix(const char *prefix,
     return n;
 }
 
-int perfev_open_uncore_imc_intel(int **fds_out)
+/* ---- sysfs event aliases ------------------------------------------------ */
+
+/* Read a small sysfs text file into buf with surrounding whitespace
+ * stripped. Returns 0, or -1 with errno from fopen() (ENOENT when the
+ * file is absent) or EINVAL when it is empty or does not fit. */
+static int read_sysfs_text(const char *path, char *buf, size_t len)
 {
-    /* Intel iMC: CAS_COUNT.RD = event 0x04 umask 0x03; .WR = umask 0x0c. */
-    uint64_t configs[2] = {
-        0x04ULL | (0x03ULL << 8),
-        0x04ULL | (0x0cULL << 8)
+    FILE *f = fopen(path, "r");
+    if (!f) return -1;
+    size_t n    = fread(buf, 1, len - 1, f);
+    int    more = fgetc(f) != EOF;
+    fclose(f);
+    buf[n] = '\0';
+    while (n > 0 && isspace((unsigned char)buf[n - 1]))
+        buf[--n] = '\0';
+    size_t lead = strspn(buf, " \t\n");
+    if (lead)
+        memmove(buf, buf + lead, n - lead + 1);
+    if (more || !buf[0]) {
+        errno = EINVAL;
+        return -1;
+    }
+    return 0;
+}
+
+static char *trim(char *s)
+{
+    while (isspace((unsigned char)*s)) s++;
+    size_t n = strlen(s);
+    while (n > 0 && isspace((unsigned char)s[n - 1]))
+        s[--n] = '\0';
+    return s;
+}
+
+/* Alias term value: "0x"-prefixed hex or decimal, as perf parses them.
+ * Rejects signs, empty strings, trailing text and "?" placeholders. */
+static int parse_term_value(const char *s, uint64_t *v)
+{
+    int base = 10;
+    if (s[0] == '0' && (s[1] == 'x' || s[1] == 'X')) {
+        base = 16;
+        s += 2;
+    }
+    size_t len = strlen(s);
+    if (len == 0 || strspn(s, base == 16 ? "0123456789abcdefABCDEF"
+                                         : "0123456789") != len)
+        return -1;
+    char *end;
+    errno = 0;
+    unsigned long long x = strtoull(s, &end, base);
+    if (errno || *end) return -1;
+    *v = (uint64_t)x;
+    return 0;
+}
+
+/* Index of a config word name ("config", "config1", "config2") of length
+ * len, or -1. */
+static int config_word(const char *name, size_t len)
+{
+    if (len == 6 && strncmp(name, "config", 6) == 0)  return 0;
+    if (len == 7 && strncmp(name, "config1", 7) == 0) return 1;
+    if (len == 7 && strncmp(name, "config2", 7) == 0) return 2;
+    return -1;
+}
+
+/* Place value into the bit ranges of a format/ entry ("config:0-7",
+ * "config1:8-15,32-35", "config:18"). The low value bits fill the first
+ * range, as perf does. Returns 0, or -1 on a malformed entry or a value
+ * wider than the field. */
+static int format_place(const char *spec, uint64_t value, uint64_t config[3])
+{
+    const char *colon = strchr(spec, ':');
+    if (!colon) return -1;
+    int word = config_word(spec, (size_t)(colon - spec));
+    if (word < 0) return -1;
+
+    const char  *p    = colon + 1;
+    unsigned int k    = 0;      /* next value bit to place */
+    uint64_t     bits = 0;
+    do {
+        char *end;
+        if (!isdigit((unsigned char)*p)) return -1;
+        unsigned long lo = strtoul(p, &end, 10);
+        unsigned long hi = lo;
+        if (*end == '-') {
+            if (!isdigit((unsigned char)end[1])) return -1;
+            hi = strtoul(end + 1, &end, 10);
+        }
+        if (lo > 63 || hi > 63 || lo > hi) return -1;
+        for (unsigned long b = lo; b <= hi; b++, k++)
+            if (k < 64 && ((value >> k) & 1))
+                bits |= 1ULL << b;
+        p = end;
+        if (*p == ',')
+            p++;
+        else if (*p)
+            return -1;
+    } while (*p);
+
+    if (k < 64 && (value >> k) != 0) return -1;
+    config[word] |= bits;
+    return 0;
+}
+
+/* Bytes per count from events/<name>.scale and .unit (perf's scaling of
+ * the alias), or 0 when either is missing or the unit is not bytes. */
+static double alias_bytes_per_count(const char *pmu_dir, const char *name)
+{
+    static const struct {
+        const char *unit;
+        double      bytes;
+    } units[] = {
+        { "B",   1.0 },    { "Bytes", 1.0 },       { "bytes", 1.0 },
+        { "KiB", 1024.0 }, { "MiB",   1048576.0 }, { "GiB",   1073741824.0 },
+        { "kB",  1e3 },    { "KB",    1e3 },       { "MB",    1e6 },
+        { "GB",  1e9 },
     };
-    return open_pmus_by_prefix("uncore_imc", configs, 2, fds_out);
+    char path[512];
+    char scale_s[64];
+    char unit_s[32];
+
+    if ((size_t)snprintf(path, sizeof(path), "%s/events/%s.scale",
+                         pmu_dir, name) >= sizeof(path) ||
+        read_sysfs_text(path, scale_s, sizeof(scale_s)) != 0)
+        return 0.0;
+    if ((size_t)snprintf(path, sizeof(path), "%s/events/%s.unit",
+                         pmu_dir, name) >= sizeof(path) ||
+        read_sysfs_text(path, unit_s, sizeof(unit_s)) != 0)
+        return 0.0;
+
+    char  *end;
+    double scale = strtod(scale_s, &end);
+    if (*end || !isfinite(scale) || scale <= 0.0) return 0.0;
+    for (size_t i = 0; i < sizeof(units) / sizeof(units[0]); i++) {
+        if (strcmp(unit_s, units[i].unit) == 0) {
+            double b = scale * units[i].bytes;
+            return isfinite(b) ? b : 0.0;
+        }
+    }
+    return 0.0;
+}
+
+int perfev_resolve_alias(const char *pmu_dir, const char *name,
+                         struct perfev_alias *out)
+{
+    char path[512];
+    char text[512];
+    char spec[128];
+
+    if (!pmu_dir || !name || !out) return PERFEV_ALIAS_BAD;
+    memset(out, 0, sizeof(*out));
+    if ((size_t)snprintf(path, sizeof(path), "%s/events/%s",
+                         pmu_dir, name) >= sizeof(path))
+        return PERFEV_ALIAS_BAD;
+    if (read_sysfs_text(path, text, sizeof(text)) != 0)
+        return errno == ENOENT ? PERFEV_ALIAS_ABSENT : PERFEV_ALIAS_BAD;
+
+    int   n_terms = 0;
+    char *save    = NULL;
+    for (char *tok = strtok_r(text, ",", &save); tok;
+         tok = strtok_r(NULL, ",", &save)) {
+        char    *eq = strchr(tok, '=');
+        uint64_t v  = 1;    /* a bare "field" term sets it to 1 */
+        if (eq) {
+            *eq = '\0';
+            if (parse_term_value(trim(eq + 1), &v) != 0)
+                return PERFEV_ALIAS_BAD;
+        }
+        char  *field = trim(tok);
+        size_t len   = strlen(field);
+        if (len == 0 || strspn(field, "abcdefghijklmnopqrstuvwxyz"
+                                      "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+                                      "0123456789_") != len)
+            return PERFEV_ALIAS_BAD;
+        if ((size_t)snprintf(path, sizeof(path), "%s/format/%s",
+                             pmu_dir, field) >= sizeof(path))
+            return PERFEV_ALIAS_BAD;
+        if (read_sysfs_text(path, spec, sizeof(spec)) == 0) {
+            if (format_place(spec, v, out->config) != 0)
+                return PERFEV_ALIAS_BAD;
+        } else {
+            /* perf's built-in raw terms config/config1/config2 set the
+             * whole word when the PMU has no format/ entry of that name. */
+            int w = config_word(field, len);
+            if (errno != ENOENT || w < 0) return PERFEV_ALIAS_BAD;
+            out->config[w] |= v;
+        }
+        n_terms++;
+    }
+    if (n_terms == 0) return PERFEV_ALIAS_BAD;
+    out->bytes_per_count = alias_bytes_per_count(pmu_dir, name);
+    return PERFEV_ALIAS_OK;
+}
+
+/* ---- Intel uncore IMC ---------------------------------------------------- */
+
+/* Resolve the n aliases names[] into ev->ev[]. PERFEV_ALIAS_OK when all
+ * resolve, PERFEV_ALIAS_ABSENT when none exists, PERFEV_ALIAS_BAD when
+ * any is malformed or only some exist. */
+static int imc_resolve_set(const char *pmu_dir, const char *const *names,
+                           int n, struct perfev_imc_events *ev)
+{
+    int ok = 0, absent = 0;
+    for (int i = 0; i < n; i++) {
+        int rc = perfev_resolve_alias(pmu_dir, names[i], &ev->ev[i]);
+        if (rc == PERFEV_ALIAS_OK)          ok++;
+        else if (rc == PERFEV_ALIAS_ABSENT) absent++;
+    }
+    if (ok == n)     return PERFEV_ALIAS_OK;
+    if (absent == n) return PERFEV_ALIAS_ABSENT;
+    return PERFEV_ALIAS_BAD;
+}
+
+/* 1 when events/ holds any cas_count* entry, 0 otherwise (no events/
+ * directory included). */
+static int imc_has_cas_alias(const char *pmu_dir)
+{
+    char path[512];
+    if ((size_t)snprintf(path, sizeof(path), "%s/events", pmu_dir) >=
+        sizeof(path))
+        return 0;
+    DIR *d = opendir(path);
+    if (!d) return 0;
+    struct dirent *e;
+    int found = 0;
+    while (!found && (e = readdir(d)) != NULL)
+        found = strncmp(e->d_name, "cas_count", 9) == 0;
+    closedir(d);
+    return found;
+}
+
+int perfev_imc_events(const char *pmu_dir, struct perfev_imc_events *ev)
+{
+    /* SNB-EP .. Sapphire/Emerald Rapids: one alias per direction. */
+    static const char *const pair[] = { "cas_count_read", "cas_count_write" };
+    /* Granite Rapids, Sierra Forest: one alias per direction and DDR5
+     * sub-channel (event 0x05 for sch0, 0x06 for sch1). */
+    static const char *const sch[] = {
+        "cas_count_read_sch0",  "cas_count_read_sch1",
+        "cas_count_write_sch0", "cas_count_write_sch1",
+    };
+
+    memset(ev, 0, sizeof(*ev));
+    int rc = imc_resolve_set(pmu_dir, pair, 2, ev);
+    ev->n_events = 2;
+    if (rc == PERFEV_ALIAS_ABSENT) {
+        memset(ev, 0, sizeof(*ev));
+        rc = imc_resolve_set(pmu_dir, sch, 4, ev);
+        ev->n_events = 4;
+    }
+    if (rc == PERFEV_ALIAS_ABSENT) {
+        /* A CAS alias of a scheme not known here: do not guess. */
+        if (imc_has_cas_alias(pmu_dir)) return -1;
+        /* Kernels without the aliases: the original Skylake-SP encoding,
+         * CAS_COUNT.RD = event 0x04 umask 0x03, .WR = umask 0x0c. It
+         * equals the kernel aliases on SNB-EP through Skylake-SP only;
+         * Ice Lake-SP uses umask 0x0f/0x30 and DDR5 parts other events. */
+        memset(ev, 0, sizeof(*ev));
+        ev->ev[0].config[0] = 0x04ULL | (0x03ULL << 8);
+        ev->ev[1].config[0] = 0x04ULL | (0x0cULL << 8);
+        ev->n_events        = 2;
+        ev->source          = PERFEV_IMC_FIXED_SKX;
+        ev->bytes_per_count = PERFEV_IMC_LINE_BYTES;
+        return 0;
+    }
+    if (rc != PERFEV_ALIAS_OK) return -1;
+
+    /* The mbw backend sums the counts of all events before scaling, so
+     * every event must have the same bytes per count. */
+    double b0 = 0.0;
+    for (int i = 0; i < ev->n_events; i++) {
+        double b = ev->ev[i].bytes_per_count > 0.0
+                       ? ev->ev[i].bytes_per_count
+                       : PERFEV_IMC_LINE_BYTES;
+        if (i == 0)
+            b0 = b;
+        else if (fabs(b - b0) > 1e-9 * b0)
+            return -1;
+    }
+    ev->source          = PERFEV_IMC_SYSFS_ALIAS;
+    ev->bytes_per_count = b0;
+    return 0;
+}
+
+/* Every uncore_imc* PMU except the free-running pseudo PMUs, each event
+ * opened on CPU 0 as open_pmus_by_prefix() does; the events (2, or 4 with
+ * per-sub-channel aliases) and their configs come from
+ * perfev_imc_events() per PMU. */
+int perfev_open_uncore_imc_intel(int **fds_out,
+                                 struct perfev_imc_encoding *enc)
+{
+    struct perfev_imc_encoding local;
+    if (!enc) enc = &local;
+    memset(enc, 0, sizeof(*enc));
+    enc->source = PERFEV_IMC_SYSFS_ALIAS;
+    *fds_out = NULL;
+
+    DIR *d = opendir("/sys/devices");
+    if (!d) return -1;
+
+    int  cap = 16;
+    int *fds = malloc(sizeof(int) * (size_t)cap);
+    if (!fds) { closedir(d); return -1; }
+    int n = 0, bad = 0;
+
+    struct dirent *e;
+    while (!bad && (e = readdir(d)) != NULL) {
+        if (strncmp(e->d_name, "uncore_imc", 10) != 0 ||
+            strstr(e->d_name, "free_running"))
+            continue;
+        int t = pmu_type(e->d_name);
+        if (t < 0) continue;
+
+        char dir[300];
+        struct perfev_imc_events ev;
+        snprintf(dir, sizeof(dir), "/sys/devices/%s", e->d_name);
+        if (perfev_imc_events(dir, &ev) != 0 ||
+            (enc->bytes_per_count > 0.0 &&
+             fabs(enc->bytes_per_count - ev.bytes_per_count) >
+                 1e-9 * ev.bytes_per_count)) {
+            snprintf(enc->bad_pmu, sizeof(enc->bad_pmu), "%.63s", e->d_name);
+            bad = 1;
+            break;
+        }
+        enc->bytes_per_count = ev.bytes_per_count;
+        if (ev.source == PERFEV_IMC_FIXED_SKX)
+            enc->source = PERFEV_IMC_FIXED_SKX;
+
+        for (int k = 0; k < ev.n_events; k++) {
+            int fd = perfev_open_uncore_cfg((uint32_t)t, ev.ev[k].config, 0);
+            if (fd < 0) continue;
+            if (n == cap) {
+                cap *= 2;
+                int *nfds = realloc(fds, sizeof(int) * (size_t)cap);
+                if (!nfds) { close(fd); break; }
+                fds = nfds;
+            }
+            fds[n++] = fd;
+        }
+    }
+    closedir(d);
+    if (bad) {
+        for (int i = 0; i < n; i++) close(fds[i]);
+        free(fds);
+        errno = EINVAL;
+        return -1;
+    }
+    if (n == 0) {
+        free(fds);
+        return -1;
+    }
+    *fds_out = fds;
+    return n;
 }
 
 int perfev_open_amd_df(int **fds_out)
