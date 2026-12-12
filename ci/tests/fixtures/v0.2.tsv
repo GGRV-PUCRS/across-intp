@@ -1,0 +1,4 @@
+# variant=v0.2 probe=stress-ng pid=1
+ts	netp	nets	blk	mbw	llcmr	llcocc	cpu
+1779385478.191025233	00	00	00	26	99	96	24
+1779385479.197708747	00	00	00	26	99	86	25

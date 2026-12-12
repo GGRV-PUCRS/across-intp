@@ -1,0 +1,6 @@
+# variant=v3.2 scope=system-wide
+# v3.2 ebpf-aggregate -- netp:tracepoint nets:softirq blk:tracepoint cpu:sched_switch llcmr:perf_event mbw:resctrl llcocc:resctrl
+# kernel 6.8 env=bare-metal
+netp	nets	blk	mbw	llcmr	llcocc	cpu
+1779472166.460441837	00	00	00	00	96	98	01
+1779472167.460441837	--	00	12	57	96	98	03

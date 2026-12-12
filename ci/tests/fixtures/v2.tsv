@@ -1,0 +1,5 @@
+# variant=v2 scope=system-wide
+# v2 backends: netp=sysfs nets=procfs_softirq blk=diskstats mbw=perf_uncore_imc llcmr=perf_hwcache llcocc=resctrl cpu=procfs_pid
+netp	nets	blk	mbw	llcmr	llcocc	cpu
+1779092927.966328139	0	0	0	21	97	94	25
+1779092928.966253378	0	0	0	20	97	96	25
