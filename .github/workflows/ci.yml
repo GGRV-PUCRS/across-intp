@@ -1,0 +1,160 @@
+name: CI
+
+# What GitHub-hosted runners can check: every variant builds with its own
+# build scheme, unit tests, BPF programs load and attach, scripts parse, the
+# bench harness plans every variant, and the data tooling reads every
+# profiler.tsv format. Metric values need RDT, uncore IMC PMUs and real
+# disks, which these runners lack; that stays a manual gate on the RDT host.
+
+on:
+  push:
+    branches: [main, 'ci/**']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  guards:
+    name: Guards
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: v0-stap-2022 is unchanged
+        run: bash ci/check-v0-frozen.sh
+
+      - name: No private host names or addresses
+        env:
+          PRIVATE_NAME_PATTERNS: ${{ secrets.PRIVATE_NAME_PATTERNS }}
+        run: bash ci/check-private-names.sh
+
+      - name: Shell syntax (bash -n)
+        run: |
+          git ls-files '*.sh' ':!variants/v0-stap-2022' | while read -r f; do
+            bash -n "$f" || { echo "syntax error: $f"; exit 1; }
+          done
+
+      - name: ShellCheck (errors)
+        run: git ls-files -z '*.sh' ':!variants/v0-stap-2022' | xargs -0 shellcheck -s bash -S error
+
+  c-variants:
+    name: C variants • ${{ matrix.os }} • ${{ matrix.cc }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, ubuntu-24.04]
+        cc: [gcc, clang]
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends make gcc clang
+
+      # The repository tracks some built binaries; clean first so make
+      # never mistakes a checked-out binary for an up-to-date build.
+      - name: v2 (c-abi) build and tests
+        run: |
+          make -C variants/v2-c-abi clean
+          make -C variants/v2-c-abi CC=${{ matrix.cc }} all run-tests
+
+      - name: v2.1 (c-abi-cgroup) build and tests
+        run: |
+          make -C variants/v2.1-c-abi-cgroup clean
+          make -C variants/v2.1-c-abi-cgroup CC=${{ matrix.cc }} all run-tests
+
+      - name: v0.2 SystemTap helper build
+        run: |
+          make -C variants/v0.2-legacy-intp-baseline clean
+          make -C variants/v0.2-legacy-intp-baseline CC=${{ matrix.cc }}
+
+      - name: v1.1 SystemTap helper build
+        run: |
+          make -C variants/v1.1-stap-modern clean
+          make -C variants/v1.1-stap-modern CC=${{ matrix.cc }}
+
+  ebpf-variants:
+    # Ubuntu 24.04 only: the eBPF variants ran there (kernel 6.8) and need a
+    # newer libbpf than 22.04 ships.
+    name: eBPF variants • ubuntu-24.04
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            make gcc clang llvm libbpf-dev libelf-dev zlib1g-dev \
+            linux-tools-common linux-tools-generic
+          uname -r
+          ls /sys/kernel/btf/vmlinux
+
+      - name: Build v3, v3.2, v3.3 (CO-RE, vmlinux.h from the runner's BTF)
+        run: |
+          for v in v3-ebpf-ring v3.2-ebpf-core v3.3-ebpf-core-cgroup; do
+            echo "::group::$v"
+            make -C "variants/$v" clean
+            make -C "variants/$v"
+            echo "::endgroup::"
+          done
+
+      - name: Unit tests (v3.2, v3.3)
+        run: |
+          make -C variants/v3.2-ebpf-core test-unit
+          make -C variants/v3.3-ebpf-core-cgroup test-unit
+
+      # Loads every program through the verifier on the runner's kernel,
+      # attaches, runs a few seconds and checks nothing leaks.
+      - name: Load and attach (v3, v3.2, v3.3)
+        run: |
+          for v in v3-ebpf-ring v3.2-ebpf-core v3.3-ebpf-core-cgroup; do
+            echo "::group::$v"
+            sudo make -C "variants/$v" test
+            echo "::endgroup::"
+          done
+
+  scripts:
+    name: SystemTap and bpftrace scripts
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install SystemTap and bpftrace
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends systemtap bpftrace python3
+
+      - name: Parse every .stp (pass 1, no debuginfo needed)
+        run: bash ci/stap-parse.sh
+
+      - name: v3.1 bpftrace scripts compile (dry run)
+        run: sudo make -C variants/v3.1-bpftrace validate
+
+      - name: v3.1 output format
+        run: make -C variants/v3.1-bpftrace test-format
+
+  harness:
+    name: Harness and data tooling
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Bench harness plans every variant (dry run)
+        run: bash ci/harness-dry-run.sh
+
+      - name: Install Python test dependencies
+        run: |
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install -q -r ci/requirements.txt
+
+      - name: Harness ceiling and profiler.tsv readers
+        run: '"$RUNNER_TEMP/venv/bin/python" -m pytest -q -rxX ci/tests'
