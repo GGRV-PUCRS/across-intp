@@ -863,15 +863,25 @@ Not ported:
    0.62 to 0.69 (2/3 = 0.67). Magnitudes and point differences of v2.1
    `mbw` grow by 1.5; a per-metric correlation and the sign of each delta
    do not change, while a correlation over fingerprints that mix metrics
-   does. No JSA row reads `mbw` from
-   `perf_uncore_imc`, so D25 item 1 does not compound with this factor
-   there. C39, C41 and the R3 audit (`r3-mbw-audit.md`) said v2.1
-   self-detected, or every rule gave, 281 600 MB/s on the testbed; they
-   counted 8 PMUs and missed the free-running ones. The testbed is no
-   longer available, so the factor rests on the code, the archive and the
-   validation below, not on a recount there. Since v0.2.2 the harness passes its ceiling to v2.1
-   (C39) and since v0.2.3 to every binary variant, so harness runs did not
-   depend on this; runs of the binaries alone did. The analyzers do not
+   does. No JSA row reads `mbw` from `perf_uncore_imc`, so D25 item 1
+   does not compound with this factor there.
+
+   The SBAC-PAD campaign (v0.1.0) let v2 detect its own ceiling too: the
+   harness passed none to v2 before v0.2.3 (#15). Its v2 `mbw` comes from
+   `perf_uncore_imc`, so both factors apply, 1/2 from the encoding and 2/3
+   from the ceiling: banked v2 `mbw` reads 1/3 of the audited share,
+   multiply by 3. The archive agrees: rescaled by 422.4/281.6, v2 matches
+   the v1.1 helper, which has the encoding defect only (app04_streaming
+   84.5 vs 84.5 GB/s, app05_streaming 72.6 vs 72.0 GB/s).
+
+   C39, C41 and the R3 audit (`r3-mbw-audit.md`) said v2.1 self-detected,
+   or every rule gave, 281 600 MB/s on the testbed; they counted 8 PMUs and
+   missed the free-running ones. The factors rest on the code, the archive
+   and the validation below; the testbed was not recounted. Since v0.2.2
+   the harness passes its ceiling to v2.1 (C39), and since v0.2.3 to every
+   binary variant (#15), so later harness runs do not depend on the
+   detected value; earlier v2 runs, the SBAC-PAD ones included, and runs of
+   the binaries alone did. The analyzers do not
    apply the factor in this release, and no figure changes.
 
    *Validation* on a 2x Xeon Silver 4514Y host (Sapphire Rapids, 4 of 16
