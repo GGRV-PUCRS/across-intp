@@ -34,6 +34,9 @@ jobs:
           PRIVATE_NAME_PATTERNS: ${{ secrets.PRIVATE_NAME_PATTERNS }}
         run: bash ci/check-private-names.sh
 
+      - name: No tracked binaries
+        run: bash ci/check-no-binaries.sh
+
       - name: Shell syntax (bash -n)
         run: |
           git ls-files '*.sh' ':!variants/v0-stap-2022' | while read -r f; do

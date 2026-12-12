@@ -1599,6 +1599,11 @@ cells are unchanged; only the BH q-values move, because the family changes.
 the campaign ceiling changes no v2.1 value there. On a host whose IMC PMU count
 differs from its channel count it does change v2.1's scale, which `run.json`
 now records.
+*Corrected by D26 (2026-12-12):* v2.1 counted every `uncore_imc_*` entry,
+the four free-running PMUs of Sapphire Rapids included, and detected
+422 400 MB/s on the testbed, so the banked v2.1 `mbw` reads 2/3 of the
+share on the audited ceiling. Passing the campaign ceiling does change v2.1
+there.
 
 **app07_ordering.** R3 (`r3-mbw-audit.md`, item 4) left the ceiling of its W5
 v3.3 solo cells open. They ran on 2026-06-13 between 13:59 and 15:25 (+02:00),
@@ -1669,8 +1674,10 @@ the old intp rule gave at least 281.6 GB/s there.
 
 Published results are unaffected: the testbed (Xeon Gold 5412U) has one
 socket and eight 32 GB modules on its eight channels, so every rule gives
-281.6 GB/s and CPU 0 sees all memory traffic. The frozen variants are not
-changed. On a multi-socket host the harness still hands them the corrected
+281.6 GB/s and CPU 0 sees all memory traffic. *Corrected by D26
+(2026-12-12):* the v2 and v2.1 rule also counted the four free-running
+PMUs there and gave 422.4 GB/s, which the JSA campaign's v2.1 cells used.
+The frozen variants are not changed. On a multi-socket host the harness still hands them the corrected
 ceiling, but v2 and v2.1 read the uncore counters of socket 0 only; their
 resctrl MBM backend sums every L3 domain. The other variants were not
 audited for this.

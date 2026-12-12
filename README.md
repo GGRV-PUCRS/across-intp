@@ -28,6 +28,26 @@ Figures 5 and 6; renders every figure in the revised manuscript's vocabulary
 (DECISIONS.md D22); and adds the opt-in `--cpu-norm cgroup` to v2.1 and v3.3
 (C40), which no figure uses.
 
+### Defects found after publication
+
+Gating the production profiler `intp` on a second Sapphire Rapids host
+(2x Xeon Silver 4514Y) found three defects that touch the published
+results. The Xeon Gold 5412U testbed of both articles is no longer
+available, so nothing was re-measured: the effects below are derived from
+the archived data, and the second host only reproduces each mechanism.
+Release v0.2.3 fixes the code; no analyzer applies the factors and no
+figure changes.
+
+| Defect | Rows affected | Effect | Record |
+| --- | --- | --- | --- |
+| IMC `CAS_COUNT` encoding of Skylake-SP used on Sapphire Rapids | `mbw` from `perf_uncore_imc`: v2 and the v0.2/v1.1 helpers in the SBAC-PAD tree; no JSA row | reads half: multiply by 2 | DECISIONS.md D25, item 1 |
+| `blk` gated on the task current at request completion (interrupt context) | v3.2 per-PID `blk` (SBAC-PAD) and v3.3 per-cgroup `blk` (JSA) | lower bound; v3.2 reads 0 where the submitter is not current | D25, items 3 and 4 |
+| v2/v2.1 ceiling counted the free-running IMC PMUs as channels | v2.1 `mbw` of the JSA campaign (`resctrl_mbm`) | ceiling 1.5x too high: multiply by 1.5 | D26 |
+
+The `mbw` factors scale magnitudes and point differences. A per-metric
+correlation and the sign of each delta do not change; a correlation over
+fingerprints that mix metrics does, and needs recomputing.
+
 ### SBAC-PAD 2026 paper
 
 DOI: [10.1109/SBAC-PAD70266.2026.00014](https://doi.org/10.1109/SBAC-PAD70266.2026.00014).
@@ -315,6 +335,7 @@ In [docs/READER-MAP.md](docs/READER-MAP.md) every row is tagged **repo:** or
 | [`v0.2.0`](https://github.com/GGRV-PUCRS/across-intp/releases/tag/v0.2.0) | Superseded by v0.2.1 (code fix; same data). The JSA campaigns ran with this release: the container-based interference work (v2.1 and v3.3 per-cgroup profilers, the cross-deployment suite, the IADA simulator campaigns). Campaign results and the frozen campaign archive are attached as release assets. See `docs/DECISIONS-container.md` and DECISIONS.md D15. |
 | [`v0.2.1`](https://github.com/GGRV-PUCRS/across-intp/releases/tag/v0.2.1) | The JSA article's data record (Zenodo 23071202); its code is superseded by v0.2.2. Fixes v2.1 per-thread scheduler metrics (`schedlat`, `psp`) and recursive RDT enrollment (C38); the affected cells are not re-measured. The data assets are the v0.2.0 ones, unchanged; see [provenance/v0.2.0/](provenance/v0.2.0/README.md) and DECISIONS.md D16 to D18. |
 | [`v0.2.2`](https://github.com/GGRV-PUCRS/across-intp/releases/tag/v0.2.2) | The JSA article's code (version DOI 10.5281/zenodo.24507470). Rescales the banked v3.3 `mbw` cells in the analysis (C39), renders the figures in the revised manuscript's vocabulary (D22) and adds the opt-in `--cpu-norm cgroup` (C40); nothing re-measured, data in the v0.2.1 record. See DECISIONS.md D23. |
+| [`v0.2.3`](https://github.com/GGRV-PUCRS/across-intp/releases/tag/v0.2.3) | Code fixes for the [defects found after publication](#defects-found-after-publication): IMC encoding, uncore reads on every socket, request-owner `blk` (D25) and the populated-channel `mbw` ceiling of v2/v2.1 (D26), ported from intp 0.10.0; built binaries removed from the repository (D26). Nothing re-measured; the JSA results stay those of v0.2.2 and the v0.2.1 data record. |
 
 The production profiler built from V2.1 and V3.3 is `intp`, packaged for
 Ubuntu in [`ppa:norohim/intp`](https://launchpad.net/~norohim/+archive/ubuntu/intp);

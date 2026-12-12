@@ -59,6 +59,9 @@ v2.1 profiler (variants/v2.1-c-abi-cgroup):
   which on this host (8 uncore_imc PMUs, DDR 4400 MT/s) yields 281.6e9 B/s =
   the audited 281600 MB/s. The w5 v2.1 solo cells are byte copies of the
   post-C34 re-run cells, so both v2.1 arms sit on the audited ceiling.
+  *Corrected by DECISIONS.md D26 (2026-12-12):* the count also takes the
+  four `uncore_imc_free_running_*` PMUs (12 entries), so v2.1 detected
+  422.4e9 B/s and both v2.1 arms sit on that ceiling, not the audited one.
 
 ## Data findings
 
