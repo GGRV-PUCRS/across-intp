@@ -98,7 +98,7 @@ work's owner. That asymmetry is the whole story of v3.3.
 | metric | mechanism in v3.3 | context | continuous? |
 |--------|-------------------|---------|-------------|
 | cpu    | on-cpu ns at `sched_switch`, keyed by ancestor-cgroup-id of the switching task | task | yes |
-| blk    | svctm from `block_rq_issue`->`complete`; cgroup from the **bio's blkcg** (`bio->bi_blkg`) so writeback is attributed to the owning cgroup, not the flusher kworker | mixed | yes |
+| blk    | svctm from `block_rq_issue`->`complete`; cgroup from the **bio's blkcg** (`bio->bi_blkg`, read at issue) so writeback is attributed to the owning cgroup, not the flusher kworker; when the target has no io css of its own, the submitter stamped at `block_rq_insert` decides (D25) | mixed | yes |
 | llcmr  | LL$ loads/misses; per-cgroup via `perf_event_open` **cgroup mode** fds (one pair per CPU, as v2.1) OR BPF perf-overflow tagged by current-cgroup-id | task/PMU | yes |
 | netp   | physical NIC bytes; **DECISION (§8.1)** -- keep device-level (as v3.2) or attribute per-cgroup via `cgroup/skb` | softirq | n/a |
 | nets   | softirq CPU time in NET_TX/NET_RX; **per-cgroup via skb cgroup id + a cost model (§5)** -- the headline capability | softirq | yes |

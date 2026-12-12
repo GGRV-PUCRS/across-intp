@@ -66,8 +66,10 @@ stap reads).
 ### 1. Uncore IMC (memory bandwidth)
 
 For each IMC channel exposed as a uncore PMU type (e.g. on Sapphire
-Rapids: types 73..80 with configs 0x0304 = `UNC_M_CAS_COUNT.RD` and
-0x0c04 = `UNC_M_CAS_COUNT.WR`; the range is a parameter,
+Rapids: types 73..80; the CAS_COUNT read and write configs come from each
+PMU's `events/cas_count_*` aliases, with 0x0304/0x0c04, the Skylake-SP
+encoding, only as the fallback for kernels without them (D25); the range
+is a parameter,
 `INTP_HELPER_IMC_PMU_TYPE_{FIRST,LAST}`, filled by the bench harness from
 `shared/intp-detect.sh`), the helper:
 

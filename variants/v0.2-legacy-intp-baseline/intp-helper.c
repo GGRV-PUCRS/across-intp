@@ -47,6 +47,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <inttypes.h>
+#include <math.h>
 #include <signal.h>
 #include <stdarg.h>
 #include <stdint.h>
@@ -73,7 +74,8 @@
 #define IMC_CONFIG_WR       0x0c04u
 #define IMC_CACHE_LINE_BYTES    64u
 #define IMC_MAX_TYPES           64u
-#define IMC_MAX_EVENTS         (IMC_MAX_TYPES * 2u)
+#define IMC_MAX_CPUS_PER_PMU    8u
+#define IMC_MAX_EVENTS         (IMC_MAX_TYPES * 4u * IMC_MAX_CPUS_PER_PMU)
 
 #define RESCTRL_ROOT     "/sys/fs/resctrl"
 
@@ -162,39 +164,371 @@ static long perf_event_open(struct perf_event_attr *attr, pid_t pid, int cpu,
 
 /* ---- IMC perf events -------------------------------------------------- */
 
+/* The CAS_COUNT encoding comes from the kernel's events/cas_count_* aliases
+ * of each PMU, resolved through its format/ directory, as in v2/v2.1
+ * (DECISIONS.md D25). The fixed Skylake-SP encoding (event 0x04, umask
+ * 0x03/0x0c) matches those aliases on SNB-EP through Skylake-SP only: on
+ * Sapphire Rapids it counts one of the two DDR5 sub-channels, on Ice Lake-SP
+ * it misses writes. It stays as the fallback for kernels without aliases.
+ * Each event is opened on every CPU of the PMU's cpumask (one per socket or
+ * die): a PMU opened on CPU 0 alone counts the first socket only. */
+
+struct imc_alias {
+	uint64_t config[3];      /* attr.config, attr.config1, attr.config2 */
+	double   bytes_per_count; /* from events/<name>.scale x .unit, or 0 */
+};
+
+#define IMC_ALIAS_OK       0
+#define IMC_ALIAS_ABSENT   1
+#define IMC_ALIAS_BAD    (-1)
+
+/* Read a small sysfs text file, surrounding whitespace stripped. Returns 0,
+ * or -1 with errno ENOENT when absent, EINVAL when empty or too long. */
+static int read_sysfs_text(const char *path, char *buf, size_t len) {
+	FILE *f = fopen(path, "r");
+	if (!f) return -1;
+	size_t n = fread(buf, 1, len - 1, f);
+	int more = fgetc(f) != EOF;
+	fclose(f);
+	buf[n] = '\0';
+	while (n > 0 && isspace((unsigned char)buf[n - 1]))
+		buf[--n] = '\0';
+	size_t lead = strspn(buf, " \t\n");
+	if (lead)
+		memmove(buf, buf + lead, n - lead + 1);
+	if (more || !buf[0]) {
+		errno = EINVAL;
+		return -1;
+	}
+	return 0;
+}
+
+static char *trim(char *s) {
+	while (isspace((unsigned char)*s)) s++;
+	size_t n = strlen(s);
+	while (n > 0 && isspace((unsigned char)s[n - 1]))
+		s[--n] = '\0';
+	return s;
+}
+
+/* "0x"-prefixed hex or decimal; rejects signs, "?" and trailing text. */
+static int parse_term_value(const char *s, uint64_t *v) {
+	int base = 10;
+	if (s[0] == '0' && (s[1] == 'x' || s[1] == 'X')) {
+		base = 16;
+		s += 2;
+	}
+	size_t len = strlen(s);
+	if (len == 0 || strspn(s, base == 16 ? "0123456789abcdefABCDEF"
+	                                     : "0123456789") != len)
+		return -1;
+	char *end;
+	errno = 0;
+	unsigned long long x = strtoull(s, &end, base);
+	if (errno || *end) return -1;
+	*v = (uint64_t)x;
+	return 0;
+}
+
+static int config_word(const char *name, size_t len) {
+	if (len == 6 && strncmp(name, "config", 6) == 0)  return 0;
+	if (len == 7 && strncmp(name, "config1", 7) == 0) return 1;
+	if (len == 7 && strncmp(name, "config2", 7) == 0) return 2;
+	return -1;
+}
+
+/* Place value into the bit ranges of a format/ entry ("config:0-7",
+ * "config1:8-15,32-35"), low value bits first, as perf does. */
+static int format_place(const char *spec, uint64_t value, uint64_t config[3]) {
+	const char *colon = strchr(spec, ':');
+	if (!colon) return -1;
+	int word = config_word(spec, (size_t)(colon - spec));
+	if (word < 0) return -1;
+	const char *p = colon + 1;
+	unsigned k = 0;
+	uint64_t bits = 0;
+	do {
+		char *end;
+		if (!isdigit((unsigned char)*p)) return -1;
+		unsigned long lo = strtoul(p, &end, 10), hi = lo;
+		if (*end == '-') {
+			if (!isdigit((unsigned char)end[1])) return -1;
+			hi = strtoul(end + 1, &end, 10);
+		}
+		if (lo > 63 || hi > 63 || lo > hi) return -1;
+		for (unsigned long b = lo; b <= hi; b++, k++)
+			if (k < 64 && ((value >> k) & 1))
+				bits |= 1ULL << b;
+		p = end;
+		if (*p == ',')
+			p++;
+		else if (*p)
+			return -1;
+	} while (*p);
+	if (k < 64 && (value >> k) != 0) return -1;
+	config[word] |= bits;
+	return 0;
+}
+
+/* Bytes per count from events/<name>.scale and .unit, or 0. */
+static double alias_bytes_per_count(const char *pmu_dir, const char *name) {
+	static const struct { const char *unit; double bytes; } units[] = {
+		{ "B", 1.0 }, { "Bytes", 1.0 }, { "bytes", 1.0 },
+		{ "KiB", 1024.0 }, { "MiB", 1048576.0 }, { "GiB", 1073741824.0 },
+		{ "kB", 1e3 }, { "KB", 1e3 }, { "MB", 1e6 }, { "GB", 1e9 },
+	};
+	char path[512], scale_s[64], unit_s[32];
+	if ((size_t)snprintf(path, sizeof(path), "%s/events/%s.scale",
+	                     pmu_dir, name) >= sizeof(path) ||
+	    read_sysfs_text(path, scale_s, sizeof(scale_s)) != 0)
+		return 0.0;
+	if ((size_t)snprintf(path, sizeof(path), "%s/events/%s.unit",
+	                     pmu_dir, name) >= sizeof(path) ||
+	    read_sysfs_text(path, unit_s, sizeof(unit_s)) != 0)
+		return 0.0;
+	char *end;
+	double scale = strtod(scale_s, &end);
+	if (*end || !isfinite(scale) || scale <= 0.0) return 0.0;
+	for (size_t i = 0; i < sizeof(units) / sizeof(units[0]); i++)
+		if (strcmp(unit_s, units[i].unit) == 0) {
+			double b = scale * units[i].bytes;
+			return isfinite(b) ? b : 0.0;
+		}
+	return 0.0;
+}
+
+static int imc_resolve_alias(const char *pmu_dir, const char *name,
+                             struct imc_alias *out) {
+	char path[512], text[512], spec[128];
+	memset(out, 0, sizeof(*out));
+	if ((size_t)snprintf(path, sizeof(path), "%s/events/%s",
+	                     pmu_dir, name) >= sizeof(path))
+		return IMC_ALIAS_BAD;
+	if (read_sysfs_text(path, text, sizeof(text)) != 0)
+		return errno == ENOENT ? IMC_ALIAS_ABSENT : IMC_ALIAS_BAD;
+	int n_terms = 0;
+	char *save = NULL;
+	for (char *tok = strtok_r(text, ",", &save); tok;
+	     tok = strtok_r(NULL, ",", &save)) {
+		char *eq = strchr(tok, '=');
+		uint64_t v = 1;    /* a bare "field" term sets it to 1 */
+		if (eq) {
+			*eq = '\0';
+			if (parse_term_value(trim(eq + 1), &v) != 0)
+				return IMC_ALIAS_BAD;
+		}
+		char *field = trim(tok);
+		size_t len = strlen(field);
+		if (len == 0 || strspn(field, "abcdefghijklmnopqrstuvwxyz"
+		                              "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+		                              "0123456789_") != len)
+			return IMC_ALIAS_BAD;
+		if ((size_t)snprintf(path, sizeof(path), "%s/format/%s",
+		                     pmu_dir, field) >= sizeof(path))
+			return IMC_ALIAS_BAD;
+		if (read_sysfs_text(path, spec, sizeof(spec)) == 0) {
+			if (format_place(spec, v, out->config) != 0)
+				return IMC_ALIAS_BAD;
+		} else {
+			/* raw config/config1/config2 terms without a format/ entry */
+			int w = config_word(field, len);
+			if (errno != ENOENT || w < 0) return IMC_ALIAS_BAD;
+			out->config[w] |= v;
+		}
+		n_terms++;
+	}
+	if (n_terms == 0) return IMC_ALIAS_BAD;
+	out->bytes_per_count = alias_bytes_per_count(pmu_dir, name);
+	return IMC_ALIAS_OK;
+}
+
+/* Resolve names[0..n) into ev[]: OK when all resolve, ABSENT when none
+ * exists, BAD when any is malformed or only some exist. */
+static int imc_resolve_set(const char *pmu_dir, const char *const *names,
+                           int n, struct imc_alias *ev) {
+	int ok = 0, absent = 0;
+	for (int i = 0; i < n; i++) {
+		int rc = imc_resolve_alias(pmu_dir, names[i], &ev[i]);
+		if (rc == IMC_ALIAS_OK) ok++;
+		else if (rc == IMC_ALIAS_ABSENT) absent++;
+	}
+	if (ok == n) return IMC_ALIAS_OK;
+	if (absent == n) return IMC_ALIAS_ABSENT;
+	return IMC_ALIAS_BAD;
+}
+
+static int imc_has_cas_alias(const char *pmu_dir) {
+	char path[512];
+	if ((size_t)snprintf(path, sizeof(path), "%s/events", pmu_dir) >= sizeof(path))
+		return 0;
+	DIR *d = opendir(path);
+	if (!d) return 0;
+	struct dirent *e;
+	int found = 0;
+	while (!found && (e = readdir(d)) != NULL)
+		found = strncmp(e->d_name, "cas_count", 9) == 0;
+	closedir(d);
+	return found;
+}
+
+/* CAS_COUNT read/write configs of one IMC PMU: cas_count_{read,write}
+ * (SNB-EP .. SPR/EMR, 2 events), else cas_count_{read,write}_sch{0,1}
+ * (GNR/SRF, 4 events), else no cas_count* alias at all: the fixed
+ * Skylake-SP encoding (*fixed = 1). Returns the event count, or -1 when a
+ * set is incomplete or malformed, the scales disagree, or the PMU has
+ * cas_count* aliases of another scheme. */
+static int imc_pmu_events(const char *pmu_dir, struct imc_alias ev[4],
+                          double *bytes_per_count, int *fixed) {
+	static const char *const pair[] = { "cas_count_read", "cas_count_write" };
+	static const char *const sch[] = {
+		"cas_count_read_sch0", "cas_count_read_sch1",
+		"cas_count_write_sch0", "cas_count_write_sch1",
+	};
+	int n = 2;
+	int rc = imc_resolve_set(pmu_dir, pair, 2, ev);
+	if (rc == IMC_ALIAS_ABSENT) {
+		n = 4;
+		rc = imc_resolve_set(pmu_dir, sch, 4, ev);
+	}
+	*fixed = 0;
+	if (rc == IMC_ALIAS_ABSENT) {
+		if (imc_has_cas_alias(pmu_dir)) return -1;
+		memset(ev, 0, 2 * sizeof(ev[0]));
+		ev[0].config[0] = IMC_CONFIG_RD;
+		ev[1].config[0] = IMC_CONFIG_WR;
+		*bytes_per_count = IMC_CACHE_LINE_BYTES;
+		*fixed = 1;
+		return 2;
+	}
+	if (rc != IMC_ALIAS_OK) return -1;
+	double b0 = 0.0;
+	for (int i = 0; i < n; i++) {
+		double b = ev[i].bytes_per_count > 0.0 ? ev[i].bytes_per_count
+		                                      : IMC_CACHE_LINE_BYTES;
+		if (i == 0)
+			b0 = b;
+		else if (b - b0 > 1e-9 * b0 || b0 - b > 1e-9 * b0)
+			return -1;
+	}
+	*bytes_per_count = b0;
+	return n;
+}
+
+/* sysfs directory of the PMU whose type is `type`, or -1. Free-running
+ * pseudo PMUs are skipped: their event encoding differs. */
+static int imc_pmu_dir(unsigned type, char *dir, size_t len) {
+	DIR *d = opendir("/sys/bus/event_source/devices");
+	if (!d) return -1;
+	struct dirent *e;
+	int found = -1;
+	while (found < 0 && (e = readdir(d)) != NULL) {
+		if (e->d_name[0] == '.' || strstr(e->d_name, "free_running"))
+			continue;
+		char path[512], buf[32];
+		snprintf(path, sizeof(path), "/sys/bus/event_source/devices/%s/type",
+		         e->d_name);
+		if (read_sysfs_text(path, buf, sizeof(buf)) != 0) continue;
+		if (strtoul(buf, NULL, 10) != type) continue;
+		if ((size_t)snprintf(dir, len, "/sys/bus/event_source/devices/%s",
+		                     e->d_name) < len)
+			found = 0;
+	}
+	closedir(d);
+	return found;
+}
+
+/* CPUs in <pmu_dir>/cpumask (one per socket or die); CPU 0 if missing. */
+static int imc_pmu_cpus(const char *pmu_dir, int *cpus, int max) {
+	char path[528], buf[1024]; /* pmu_dir (< 512) + "/cpumask" */
+	int n = 0;
+	snprintf(path, sizeof(path), "%s/cpumask", pmu_dir);
+	if (read_sysfs_text(path, buf, sizeof(buf)) == 0) {
+		const char *p = buf;
+		while (*p && n < max) {
+			char *end;
+			long a = strtol(p, &end, 10);
+			if (end == p) break;
+			long b = a;
+			if (*end == '-') b = strtol(end + 1, &end, 10);
+			for (long c = a; c <= b && n < max; c++) cpus[n++] = (int)c;
+			p = end;
+			if (*p == ',') p++;
+		}
+	}
+	if (n == 0) cpus[n++] = 0;
+	return n;
+}
+
 struct imc_events {
 	int fds[IMC_MAX_EVENTS];
 	int count;
 	unsigned type_first;
 	unsigned type_last;
+	double bytes_per_count;  /* common to every opened event */
+	int fixed;               /* some PMU used the fixed Skylake-SP encoding */
 };
 
-static int imc_open_one(int type, uint64_t config) {
+static int imc_open_one(int type, const uint64_t config[3], int cpu) {
 	struct perf_event_attr pe;
 	memset(&pe, 0, sizeof(pe));
 	pe.type = type;
 	pe.size = sizeof(pe);
-	pe.config = config;
+	pe.config = config[0];
+	pe.config1 = config[1];
+	pe.config2 = config[2];
 	pe.disabled = 0;
 	pe.inherit = 0;
-	return (int)perf_event_open(&pe, -1, 0, -1, 0);
+	return (int)perf_event_open(&pe, -1, cpu, -1, 0);
+}
+
+static void imc_close_all(struct imc_events *ev) {
+	for (int i = 0; i < ev->count; i++) close(ev->fds[i]);
+	ev->count = 0;
 }
 
 static int imc_open_all(struct imc_events *ev) {
 	ev->count = 0;
-	for (unsigned t = ev->type_first; t <= ev->type_last && t < ev->type_first + IMC_MAX_TYPES; t++) {
-		int fd_rd = imc_open_one((int)t, IMC_CONFIG_RD);
-		int fd_wr = imc_open_one((int)t, IMC_CONFIG_WR);
-		if (fd_rd >= 0) ev->fds[ev->count++] = fd_rd;
-		if (fd_wr >= 0) ev->fds[ev->count++] = fd_wr;
+	ev->bytes_per_count = 0.0;
+	ev->fixed = 0;
+	for (unsigned t = ev->type_first;
+	     t <= ev->type_last && t < ev->type_first + IMC_MAX_TYPES; t++) {
+		char dir[512];
+		struct imc_alias al[4];
+		double bpc;
+		int fixed;
+		if (imc_pmu_dir(t, dir, sizeof(dir)) != 0) continue;
+		int n_ev = imc_pmu_events(dir, al, &bpc, &fixed);
+		if (n_ev < 0 ||
+		    (ev->bytes_per_count > 0.0 &&
+		     (bpc - ev->bytes_per_count > 1e-9 * bpc ||
+		      ev->bytes_per_count - bpc > 1e-9 * bpc))) {
+			/* Unusable aliases, or PMUs that disagree on bytes per
+			 * count: counting them with a guessed encoding would
+			 * report a wrong mbw, so report none. */
+			log_warn("IMC PMU type %u (%s): unusable cas_count aliases; "
+			         "mbw will report 0", t, dir);
+			imc_close_all(ev);
+			return -1;
+		}
+		ev->bytes_per_count = bpc;
+		ev->fixed |= fixed;
+		int cpus[IMC_MAX_CPUS_PER_PMU];
+		int n_cpus = imc_pmu_cpus(dir, cpus, IMC_MAX_CPUS_PER_PMU);
+		for (int i = 0; i < n_ev * n_cpus && ev->count < (int)IMC_MAX_EVENTS; i++) {
+			int fd = imc_open_one((int)t, al[i % n_ev].config,
+			                      cpus[i / n_ev]);
+			if (fd >= 0) ev->fds[ev->count++] = fd;
+		}
 	}
 	if (ev->count == 0) {
 		log_warn("no IMC events opened (uncore types %u..%u unavailable); "
 		         "mbw will report 0", ev->type_first, ev->type_last);
 		return -1;
 	}
-	log_info("opened %d uncore IMC events (types %u..%u)",
-	         ev->count, ev->type_first, ev->type_last);
+	log_info("opened %d uncore IMC events (types %u..%u, %s encoding, "
+	         "%.0f B/count)", ev->count, ev->type_first, ev->type_last,
+	         ev->fixed ? "fixed Skylake-SP" : "sysfs alias",
+	         ev->bytes_per_count);
 	return 0;
 }
 
@@ -206,11 +540,6 @@ static uint64_t imc_read_sum_cas(const struct imc_events *ev) {
 		if (n == sizeof(v)) total += v;
 	}
 	return total;
-}
-
-static void imc_close_all(struct imc_events *ev) {
-	for (int i = 0; i < ev->count; i++) close(ev->fds[i]);
-	ev->count = 0;
 }
 
 /* ---- resctrl mon_group ------------------------------------------------ */
@@ -483,7 +812,7 @@ int main(int argc, char **argv) {
 			uint64_t now_cas = imc_read_sum_cas(&imc);
 			uint64_t delta_cas = (now_cas >= prev_cas) ? (now_cas - prev_cas) : 0;
 			prev_cas = now_cas;
-			uint64_t bps = delta_cas * IMC_CACHE_LINE_BYTES / cfg.interval_s;
+			uint64_t bps = (uint64_t)((double)delta_cas * imc.bytes_per_count) / cfg.interval_s;
 			if (bytes_per_s_full)
 				mbw_pct = (unsigned)((bps * 100ull) / bytes_per_s_full);
 			if (mbw_pct >= 100) mbw_pct = 99;

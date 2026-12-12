@@ -113,6 +113,23 @@ backend skips loop / ram / zram / dm-* virtual devices and partitions.
 Normalised by `--mem-bw-max-bps` or `detect_memory_bandwidth_max_bps()`
 (dmidecode if root, else DDR4-3200 dual-channel default).
 
+`perf_uncore_imc` encodes CAS_COUNT from the kernel's sysfs aliases of each
+`uncore_imc_*` PMU (free-running pseudo PMUs skipped):
+`events/cas_count_read` + `cas_count_write`, or the four
+`cas_count_{read,write}_sch{0,1}` on Granite Rapids / Sierra Forest, placed
+through `format/` (multi-range fields such as `config:8-15,32-55`
+included); bytes per count come from the alias `.scale` x `.unit`, else
+64. The fixed Skylake-SP encoding (event 0x04, umask 0x03/0x0c) equals the
+aliases only on SNB-EP through Skylake-SP: on Ice Lake-SP it counts no
+writes, on Sapphire/Emerald Rapids one of the two DDR5 sub-channels (half
+the traffic), and on Granite Rapids event 0x04 is not CAS_COUNT. It is used
+only when a PMU has no `cas_count*` alias at all (stderr warning, samples
+carry note `imc_fixed_encoding`). Incomplete, malformed or unknown
+`cas_count*` aliases, or scales that disagree, fail the backend's init so
+selection falls through to the next mbw backend. Unit test:
+`tests/test-perfev-alias.c` on the fake trees in
+`tests/fixtures/sysfs/uncore_imc/`.
+
 What we lose vs V0 SystemTap: nothing if MBM/uncore PMU is available;
 fewer Intel SKUs are accurate (per Sohal et al. RTNS 2022 and Intel errata
 SKX99/BDF102, MBM may report up to 2x theoretical bandwidth on affected

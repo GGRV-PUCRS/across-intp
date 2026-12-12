@@ -30,7 +30,8 @@ SRCS = \
 OBJS = $(SRCS:.c=.o)
 
 TEST_SRCS = tests/test-detect.c tests/test-procutil.c \
-            tests/test-backend-registry.c tests/test-target.c
+            tests/test-backend-registry.c tests/test-target.c \
+            tests/test-perfev-alias.c
 TEST_BINS = $(TEST_SRCS:.c=)
 
 .PHONY: all clean tests run-tests integration-tests deb help
@@ -62,6 +63,10 @@ tests/test-backend-registry: tests/test-backend-registry.c $(TEST_DEPS_FULL)
 	$(CC) $(CFLAGS) -o $@ $^ $(LDFLAGS) $(LDLIBS)
 
 tests/test-target: tests/test-target.c $(TEST_DEPS_FULL)
+	$(CC) $(CFLAGS) -o $@ $^ $(LDFLAGS) $(LDLIBS)
+
+# IMC CAS_COUNT alias resolution on the fake sysfs trees in tests/fixtures.
+tests/test-perfev-alias: tests/test-perfev-alias.c src/perfev.o
 	$(CC) $(CFLAGS) -o $@ $^ $(LDFLAGS) $(LDLIBS)
 
 run-tests: tests

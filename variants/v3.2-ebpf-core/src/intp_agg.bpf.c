@@ -69,13 +69,32 @@ struct {
     __type(value, struct intp_counters);
 } agg_zero SEC(".maps");
 
-/* Per-request issue timestamp, keyed by (dev<<32)|sector for block
- * svctm. Same shape as V3. */
+/* Per-request state for block svctm, keyed by the struct request pointer
+ * (stable from insert to completion). block_rq_insert stamps the submitter
+ * (tgid and whether it passes the PID filter) with state RQ_INSERTED;
+ * block_rq_issue sets the issue timestamp and moves to RQ_ISSUED;
+ * block_rq_requeue moves to RQ_REQUEUED so a re-insert or re-issue keeps the
+ * original submitter; block_rq_complete and block_rq_merge (the request
+ * merged away is freed without completing) delete the entry. Request
+ * pointers come from preallocated tag sets, so an entry that still leaks is
+ * overwritten by the next insert or issue of the same pointer. Same state
+ * machine as v3.3 (DECISIONS.md D25). */
+#define RQ_INSERTED  1
+#define RQ_ISSUED    2
+#define RQ_REQUEUED  3
+
+struct rq_issue {
+    __u64 ts;
+    __u32 tgid;      /* submitter */
+    __u16 match;     /* 1 = submitter passes the PID filter */
+    __u16 state;
+};
+
 struct {
     __uint(type, BPF_MAP_TYPE_HASH);
     __uint(max_entries, 16384);
     __type(key, __u64);
-    __type(value, __u64);
+    __type(value, struct rq_issue);
 } rq_start SEC(".maps");
 
 /* Per-task on-CPU start timestamp, keyed by tid. */
@@ -258,54 +277,128 @@ int tp_netif_receive_skb(struct trace_event_raw_net_dev_template *ctx)
 }
 
 /* =====================================================================
- * blk -- block I/O utilization
+ * blk -- block I/O utilization, attributed to the submitting process
  *
- * issue stashes the start ts keyed by (dev<<32)|sector; complete looks
- * it up and increments svctm_sum / blk_ops / blk_bytes. Same probe sites
- * and same in-flight key as V3 -- only the destination of the closed
- * event changes.
+ * issue stashes the start ts keyed by the request pointer; complete looks
+ * it up and increments svctm_sum / blk_ops / blk_bytes. Canonical blk stays
+ * %-of-interval svctm. Under --pids, whether a request is the target's is
+ * decided by its submitter, not by the task current at completion:
+ * completion runs in interrupt context, and block_rq_issue fires wherever
+ * the hardware queue is run (another process, a kblockd worker) once an I/O
+ * scheduler or a busy queue defers dispatch. The submitter is current at
+ * block_rq_insert (submission or plug flush, in the submitting task), or at
+ * block_rq_issue for requests that bypass insert on the direct-issue path.
+ * Writeback is submitted by a kernel worker and stays unattributed per PID,
+ * as is the per-queue flush request issued from kblockd. System-wide runs
+ * count every completed request, as before. DECISIONS.md D25.
  * ===================================================================== */
 
-SEC("tracepoint/block/block_rq_issue")
-int tp_block_rq_issue(struct trace_event_raw_block_rq *ctx)
+static __always_inline void stamp_submitter(struct rq_issue *v)
 {
-    __u64 dev_sec = ((__u64)BPF_CORE_READ(ctx, dev) << 32)
-                   | BPF_CORE_READ(ctx, sector);
-    __u64 ts = bpf_ktime_get_ns();
-    bpf_map_update_elem(&rq_start, &dev_sec, &ts, BPF_ANY);
+    v->tgid = bpf_get_current_pid_tgid() >> 32;
+    v->match = should_monitor_current() ? 1 : 0;
+}
+
+/* Submission context: stamp the submitter. A request requeued by the driver
+ * is re-inserted from a kblockd worker; keep the original stamp then. */
+SEC("tp_btf/block_rq_insert")
+int BPF_PROG(tp_block_rq_insert, struct request *rq)
+{
+    if (is_system_wide()) return 0;
+
+    __u64 key = (__u64)rq;
+    struct rq_issue *old = bpf_map_lookup_elem(&rq_start, &key);
+    if (old && old->state == RQ_REQUEUED) {
+        old->state = RQ_INSERTED;
+        return 0;
+    }
+
+    struct rq_issue v = { .state = RQ_INSERTED };
+    stamp_submitter(&v);
+    bpf_map_update_elem(&rq_start, &key, &v, BPF_ANY);
     return 0;
 }
 
-SEC("tracepoint/block/block_rq_complete")
-int tp_block_rq_complete(struct trace_event_raw_block_rq_completion *ctx)
+SEC("tp_btf/block_rq_issue")
+int BPF_PROG(tp_block_rq_issue, struct request *rq)
 {
-    if (!should_monitor_current()) return 0;
+    __u64 key = (__u64)rq;
+    struct rq_issue v = {
+        .ts = bpf_ktime_get_ns(),
+        .state = RQ_ISSUED,
+    };
 
-    __u64 dev_sec = ((__u64)BPF_CORE_READ(ctx, dev) << 32)
-                   | BPF_CORE_READ(ctx, sector);
+    if (!is_system_wide()) {
+        /* An RQ_ISSUED entry here is a leak from an earlier life of this
+         * request pointer, not a stamp for this one. */
+        struct rq_issue *old = bpf_map_lookup_elem(&rq_start, &key);
+        if (old && old->state != RQ_ISSUED) {
+            v.tgid = old->tgid;
+            v.match = old->match;
+        } else {
+            stamp_submitter(&v);   /* bypassed insert: direct issue */
+        }
+    }
+    bpf_map_update_elem(&rq_start, &key, &v, BPF_ANY);
+    return 0;
+}
+
+/* Driver requeue (busy device, partial dispatch): the request is re-inserted
+ * or re-issued later from another context, keeping its submitter. */
+SEC("tp_btf/block_rq_requeue")
+int BPF_PROG(tp_block_rq_requeue, struct request *rq)
+{
+    __u64 key = (__u64)rq;
+    struct rq_issue *old = bpf_map_lookup_elem(&rq_start, &key);
+    if (old)
+        old->state = RQ_REQUEUED;
+    return 0;
+}
+
+/* The request merged into another one is freed without completing. */
+SEC("tp_btf/block_rq_merge")
+int BPF_PROG(tp_block_rq_merge, struct request *rq)
+{
+    __u64 key = (__u64)rq;
+    bpf_map_delete_elem(&rq_start, &key);
+    return 0;
+}
+
+SEC("tp_btf/block_rq_complete")
+int BPF_PROG(tp_block_rq_complete, struct request *rq, blk_status_t error,
+             unsigned int nr_bytes)
+{
+    __u64 key = (__u64)rq;
     __u64 now = bpf_ktime_get_ns();
     __u64 svctm = 0;
-    __u64 *start_ts = bpf_map_lookup_elem(&rq_start, &dev_sec);
-    if (start_ts) {
-        svctm = now - *start_ts;
-        bpf_map_delete_elem(&rq_start, &dev_sec);
+    __u32 tgid = 0, match = 0;
+    struct rq_issue *v = bpf_map_lookup_elem(&rq_start, &key);
+    if (v) {
+        /* Only an issued request has a start time; one inserted and ended
+         * without issue, or requeued before its first issue, adds none. */
+        if (v->state == RQ_ISSUED) {
+            svctm = now - v->ts;
+            tgid = v->tgid;
+            match = v->match;
+        }
+        bpf_map_delete_elem(&rq_start, &key);
     }
 
-    __u32 bytes = BPF_CORE_READ(ctx, nr_sector) * 512;
+    int sw = is_system_wide();
+    if (!sw && !match) return 0;
 
     struct intp_counters *g = agg_global_slot();
     if (!g) return 0;
     __sync_fetch_and_add(&g->blk_svctm_ns_sum, svctm);
     __sync_fetch_and_add(&g->blk_ops, 1);
-    __sync_fetch_and_add(&g->blk_bytes, bytes);
+    __sync_fetch_and_add(&g->blk_bytes, nr_bytes);
 
-    if (!is_system_wide()) {
-        __u32 tgid = bpf_get_current_pid_tgid() >> 32;
+    if (!sw) {
         struct intp_counters *p = agg_per_pid_slot(tgid);
         if (p) {
             __sync_fetch_and_add(&p->blk_svctm_ns_sum, svctm);
             __sync_fetch_and_add(&p->blk_ops, 1);
-            __sync_fetch_and_add(&p->blk_bytes, bytes);
+            __sync_fetch_and_add(&p->blk_bytes, nr_bytes);
         }
     }
     return 0;
