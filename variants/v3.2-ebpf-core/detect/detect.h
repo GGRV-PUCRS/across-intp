@@ -63,6 +63,7 @@ typedef struct {
     cpu_vendor_t vendor;
     char         cpu_model[128];
     int          num_sockets;
+    int          llc_size_is_total;  /* 1 when --llc-size-bytes set llc_size_bytes */
     int          num_cores;
 
     int has_rdt_cmt;
