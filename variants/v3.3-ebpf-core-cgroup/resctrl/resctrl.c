@@ -9,6 +9,7 @@
  */
 
 #include "resctrl.h"
+#include "idset.h"
 
 #include <dirent.h>
 #include <errno.h>
@@ -96,6 +97,30 @@ int resctrl_assign_pids(resctrl_group_t *g,
         fclose(f);
     }
     return accepted > 0 ? 0 : -1;
+}
+
+int resctrl_add_missing_tids(resctrl_group_t *g, const pid_t *tids, size_t n)
+{
+    if (!g || g->is_root || !tids || n == 0) return 0;
+    enum { CAP = 8192 };
+    pid_t *have = calloc(CAP, sizeof(pid_t));
+    pid_t *miss = calloc(CAP, sizeof(pid_t));
+    int written = 0;
+    if (have && miss) {
+        char tasks[RESCTRL_PATH_MAX + 16];
+        snprintf(tasks, sizeof(tasks), "%s/tasks", g->dir);
+        int nh = idset_read_file(tasks, have, CAP);
+        size_t nm = idset_missing(have, (size_t)nh, tids, n, miss, CAP);
+        for (size_t i = 0; i < nm; i++) {
+            FILE *f = fopen(tasks, "w");   /* one TID per open */
+            if (!f) continue;
+            if (fprintf(f, "%d\n", (int)miss[i]) > 0) written++;
+            fclose(f);
+        }
+    }
+    free(have);
+    free(miss);
+    return written;
 }
 
 /* Walk /proc/<pid>/task/<tid>/children breadth-first, collecting every

@@ -192,6 +192,30 @@ static int test_cpu_capacity(void)
     return 0;
 }
 
+/* D27 item 9: the resctrl rescan writes only the cgroup TIDs the group lacks. */
+static int test_ids_missing(void)
+{
+    char path[] = "/tmp/intp-tasks-XXXXXX";
+    int fd = mkstemp(path);
+    ASSERT(fd >= 0);
+    close(fd);
+    FILE *f = fopen(path, "w");
+    ASSERT(f);
+    fputs("3007\n3001\n3005\n", f);
+    fclose(f);
+    pid_t have[8], miss[8];
+    ASSERT(procutil_read_id_file(path, have, 8) == 3);
+    unlink(path);
+    ASSERT(procutil_read_id_file("/nonexistent/tasks", have, 8) == 0);
+    pid_t held[] = {3007, 3001, 3005};
+    const pid_t want[] = {3001, 3002, 3005, 3009};
+    ASSERT(procutil_ids_missing(held, 3, want, 4, miss, 8) == 2);
+    ASSERT(miss[0] == 3002 && miss[1] == 3009);
+    ASSERT(procutil_ids_missing(NULL, 0, want, 4, miss, 8) == 4);
+    ASSERT(procutil_ids_missing(held, 3, want, 4, miss, 1) == 1 && miss[0] == 3002);
+    return 0;
+}
+
 int main(void)
 {
     char buf[128];
@@ -225,8 +249,9 @@ int main(void)
     ASSERT(test_cgroup_threads_recursion() == 0);
     ASSERT(test_proc_tasks() == 0);
     ASSERT(test_cpu_capacity() == 0);
+    ASSERT(test_ids_missing() == 0);
 
-    printf("test-procutil: OK (disks=%d ifaces=%d total_jiffies=%lu, cgroup-recursion, threads, tasks, cpu-capacity)\n",
+    printf("test-procutil: OK (disks=%d ifaces=%d total_jiffies=%lu, cgroup-recursion, threads, tasks, cpu-capacity, ids-missing)\n",
            nd, nn, total);
     return 0;
 }

@@ -996,6 +996,18 @@ published row beyond what item 4 states.
    selected no pair, and the stage logged `done` without running anything.
    A victim's name now selects its pair, and a pair stage that selects
    nothing warns.
+9. **Resctrl rescan of a cgroup target (v2.1, v3.3; fixed, port of
+   intp 0.10.0).** A task forked inside the monitoring group inherits its
+   RMID; one that enters the cgroup from outside (an exec into a
+   container, a shell that writes `cgroup.procs`) does not. The rescan
+   re-assigned the member set on the first five samples and then every
+   fifth, so such a task was counted in `mbw` and `llcocc` up to five
+   samples late. On a DuckDB query loop of 1.4 s processes, `mbw` read
+   0.5 GB/s while the cgroup's LL-cache demand misses alone came to
+   1.6 GB/s. Every sample now writes the cgroup's TIDs that the group
+   lacks. The archived campaigns ran long-lived stress-ng workers forked
+   inside the cgroup and are not affected. v2, v3 and v3.2 enroll the
+   target only at startup; they stay as they are.
 
 *Validation.* The five variants build with their Makefiles and pass their
 unit tests on kernel 7.0. On the host the defects were measured with the

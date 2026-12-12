@@ -95,4 +95,14 @@ int procutil_read_cgroup_threads_rec(const char *cgroup_path, pid_t *out, size_t
  * Returns the count; 0 if the process is gone. */
 int procutil_read_proc_tasks(pid_t pid, pid_t *out, size_t max);
 
+/* Read whitespace-separated IDs from <path> (a resctrl group's tasks file)
+ * into out[] (up to max). Returns the count; 0 when the file cannot be
+ * opened. (D27 item 9, port of intp 0.10.0.) */
+int procutil_read_id_file(const char *path, pid_t *out, size_t max);
+
+/* IDs of want[] that are not in have[], written to out[] (up to max) in the
+ * order of want[]. Sorts have[] in place. Returns the count. */
+size_t procutil_ids_missing(pid_t *have, size_t n_have, const pid_t *want,
+                            size_t n_want, pid_t *out, size_t max);
+
 #endif /* INTP_PROCUTIL_H */

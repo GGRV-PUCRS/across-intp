@@ -17,6 +17,7 @@ tests/unit/*.o
 intp-ebpf-core-cgroup
 tests/unit/test-counter-snapshot
 tests/unit/test-cgroup-cap
+tests/unit/test-idset
 
 # Editor scratch
 *~

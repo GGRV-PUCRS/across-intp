@@ -290,25 +290,43 @@ int resctrl_rmids_in_use(void)
     return count;
 }
 
-/* Re-scan cadence: every sample for the first RESCAN_EAGER (catch an app's
- * initial fork storm at startup), then every RESCAN_EVERY samples. */
-#define RESCAN_EAGER     5
-#define RESCAN_EVERY     5
-#define RESCAN_MAX_PIDS  1024
+/* Every call writes to the group the TIDs of the cgroup subtree that it does
+ * not hold yet (D27 item 9, port of intp 0.10.0). A task forked inside the
+ * group inherits its RMID, but one that enters the cgroup from outside (an
+ * exec into a container, a shell that writes cgroup.procs) does not, and the
+ * old cadence (first 5 calls, then every 5th) missed most of a loop of
+ * short-lived processes. Reads two files per call; writes only new TIDs. */
+#define RESCAN_MAX_TIDS 8192
 
 int resctrl_rescan_cgroup(const char *name, const char *cgroup_path, int sample_idx)
 {
-    if (!name || !cgroup_path) return 0;
-    if (sample_idx >= RESCAN_EAGER && (sample_idx % RESCAN_EVERY) != 0) return 0;
-    pid_t pids[RESCAN_MAX_PIDS];
-    /* Recursive (C38): a compose suite targets a parent systemd slice whose own
-     * cgroup.procs is empty under the cgroup v2 no-internal-processes rule, so
-     * a non-recursive read enrolled nothing and mbw/llcocc read 0. */
-    int n = procutil_read_cgroup_procs_rec(cgroup_path, pids, RESCAN_MAX_PIDS);
-    if (n <= 0) return 0;
-    /* resctrl_assign_pids skips the root group and re-expands descendants;
-     * re-assigning already-tracked PIDs is a harmless no-op. */
-    return resctrl_assign_pids(name, pids, (size_t)n);
+    (void)sample_idx;
+    if (!name || !cgroup_path || is_root_group(name)) return 0;
+    pid_t *want = calloc(RESCAN_MAX_TIDS, sizeof(pid_t));
+    pid_t *have = calloc(RESCAN_MAX_TIDS, sizeof(pid_t));
+    pid_t *miss = calloc(RESCAN_MAX_TIDS, sizeof(pid_t));
+    int rc = 0;
+    if (!want || !have || !miss) { rc = -1; goto out; }
+
+    int n_want = procutil_read_cgroup_threads_rec(cgroup_path, want, RESCAN_MAX_TIDS);
+    if (n_want <= 0) goto out;
+
+    char tasks[RESCTRL_PATH_MAX];
+    snprintf(tasks, sizeof(tasks), "%s/mon_groups/%s/tasks", RESCTRL_ROOT, name);
+    int n_have = procutil_read_id_file(tasks, have, RESCAN_MAX_TIDS);
+    size_t n_miss = procutil_ids_missing(have, (size_t)n_have, want, (size_t)n_want,
+                                         miss, RESCAN_MAX_TIDS);
+    for (size_t i = 0; i < n_miss; i++) {
+        FILE *f = fopen(tasks, "w");   /* one TID per open */
+        if (!f) continue;
+        fprintf(f, "%d\n", (int)miss[i]);
+        fclose(f);
+    }
+out:
+    free(want);
+    free(have);
+    free(miss);
+    return rc;
 }
 
 
