@@ -43,10 +43,20 @@ figure changes.
 | IMC `CAS_COUNT` encoding of Skylake-SP used on Sapphire Rapids | `mbw` from `perf_uncore_imc`: v2 and the v0.2/v1.1 helpers in the SBAC-PAD tree; no JSA row | reads half: multiply by 2 (SBAC-PAD v2: by 3, with the ceiling below) | DECISIONS.md D25, item 1 |
 | `blk` gated on the task current at request completion (interrupt context) | v3.2 per-PID `blk` (SBAC-PAD) and v3.3 per-cgroup `blk` (JSA) | lower bound; v3.2 reads 0 where the submitter is not current | D25, items 3 and 4 |
 | v2/v2.1 ceiling counted the free-running IMC PMUs as channels | variants left to detect their own ceiling: v2 `mbw` of the SBAC-PAD campaign, v2.1 `mbw` of the JSA campaign (`resctrl_mbm`) | ceiling 1.5x too high: multiply by 1.5 | D26 |
+| `netp` denominator from an unrecorded interface, and the `nets` proxy counting bridge traffic more than once | JSA real-application class counts (`max(netp, nets) >= 10`) | worst case: web-search in containers activates 4 classes instead of 3; no other count changes | D27, items 3, 4 and 6 |
 
 The `mbw` factors scale magnitudes and point differences. A per-metric
 correlation and the sign of each delta do not change; a correlation over
 fingerprints that mix metrics does, and needs recomputing.
+
+A later audit on the same host (D27) fixed three more defects that leave
+the published rows unchanged: system-wide LL-cache events opened on CPU 0
+only (v2, v2.1; every banked metric row used a cgroup or PID target), the
+v3.x `llcocc` denominator on multi-socket hosts (the testbed has one
+socket), and the `netp` interface choice (row above). It also records
+that the eBPF `cpu` of v3.x under-counts tasks that are rarely switched
+out on kernels with lazy preemption; the archive (kernel 6.17) shows no
+such gap on bare metal.
 
 ### SBAC-PAD 2026 paper
 

@@ -905,3 +905,89 @@ Not ported:
    `.gitignore` covers every variant's build outputs, and CI fails when a
    tracked file is an ELF object. Build each variant from source
    (`make -C variants/<variant>`).
+
+## D27 - Audit on the two-socket host: per-CPU LL-cache events, llcocc denominator, netp interface; eBPF cpu and nets limits recorded (2026-12-12)
+
+An audit of v2, v2.1, v3.x and the harness on the 2x Xeon Silver 4514Y
+host (Emerald Rapids, kernel 7.3.8, two L3 domains) found three defects
+fixed here and two limits recorded without a code change. None changes a
+published row beyond what item 4 states.
+
+1. **System-wide LL-cache events on CPU 0 only (v2, v2.1).**
+   `perfev_open_llc_cache()` opened a system-wide event pair with
+   `cpu = 0`, so system-wide `llcmr` (`perf_hwcache`, `perf_raw`) and
+   `membw_est` counted CPU 0 alone. On the host, with the load on the odd
+   CPUs, `perf stat -a` read an LLC miss ratio of 34.6 % and
+   `perf stat -C 0` 20.0 %; v2 read 22.5 % and v2.1 13.3 %. The callers
+   now open one pair per online CPU (`/sys/devices/system/cpu/online`)
+   and sum them, as intp 0.10.0 does (`fix(perfev): open system-wide
+   LL-cache events on every online CPU`); a CPU that goes offline in
+   between is skipped, any other failure rejects the backend.
+   *Effect on the banked data:* cgroup and PID targets were not affected,
+   and every banked metric row used one: the harness passes the workload
+   cgroup, whose PIDs v2 reads at start, and v2.1 opens cgroup-mode
+   events per CPU. Only the SBAC-PAD overhead runs of v2
+   (`overhead/bare/v2`, 36 runs) were system-wide; their cost covers one
+   event pair instead of one per CPU.
+
+2. **llcocc denominator on multi-socket hosts (v3, v3.2, v3.3).**
+   `resctrl_read_llcocc()` divided the occupancy summed over every L3
+   domain by the L3 size of CPU 0, so a two-socket host read twice the
+   share until the clamp at 100. On the host a load pinned to node 0 read
+   62 % in v3.3 and 32 % in v2.1, which divides by L3 x sockets. The
+   denominator is now the L3 of CPU 0 times the socket count, as in v2.1
+   and intp; an `--llc-size-bytes` override stays the whole denominator.
+   The single-socket testbed of both articles is not affected.
+
+3. **netp interface (v2, v2.1, v3, v3.2, v3.3, harness).** The `netp`
+   denominator is the speed of the default interface. The variants took
+   the first interface that was up in `/sys/class/net` readdir order,
+   which the kernel sets, and `shared/intp-detect.sh` the first that was
+   up by name. Neither is the route, and they need not agree: the JSA
+   campaigns recorded `INTP_NIC_IFACE=cni0` (the k3s bridge, 10 Gbit/s),
+   while the profilers' choice was not recorded. All now take the
+   interface of the IPv4 default route with the lowest metric, then the
+   first physical interface that is up, by name (ported from intp
+   0.10.0), and the harness passes `INTP_NIC_SPEED_MBPS` to every variant
+   as `--nic-speed-bps` (override: `INTP_BENCH_NIC_SPEED_BPS`), so the
+   recorded speed is the one used.
+
+4. **Effect of item 3 and of the nets proxy on the JSA class counts.**
+   `netp` enters the JSA in absolute terms only in the real-application
+   class counts (`bench/analyze-tierb.py`, network class when
+   `max(netp, nets) >= 10`). Recounting `04-tier-b-realapps` with `netp`
+   ten times higher (a 1 GbE denominator instead of 10 Gbit/s), with
+   per-cgroup `nets` three times higher (the docker-bridge triple count of
+   item 6), or with both, changes one cell: app20 web-search in the
+   container environment, both variants, gains the network class (3 to 4
+   classes). Bare metal, the VM and the other applications do not change,
+   and every application still activates at least two classes.
+
+5. **eBPF cpu credits on-CPU time at switch-out (v3, v3.2, v3.3; not
+   changed).** The BPF programs start a task's clock when it is switched
+   in and credit the time when it is switched out. A CPU-bound task that
+   is rarely switched out is under-counted, and a thread already on a CPU
+   when the programs attach is not counted until its next switch. On the
+   host (kernel 7.3, lazy preemption) four `stress-ng --cpu` workers in a
+   container pinned to four CPUs read 26 % of the cgroup capacity in v3.3
+   (v2.1: 100 %), and four threads spinning before the profiler started
+   read 0 % in v3, v3.2 and v3.3 (v2.1: 6.0 % of 64 CPUs, expected
+   6.25 %). The JSA archive (kernel 6.17) shows no such gap on bare metal
+   (v2.1/v3.3 `cpu` medians 18.5/19.0, 25/25, 33/33, 33/33, 3/2), and the
+   JSA already reports the in-guest case (section 6.1.2). intp 0.10.0
+   prefers `cpu.stat` and `/proc/stat` over the eBPF backend under
+   `--engine=auto`. The variants keep their reading, so results stay
+   comparable with the archive; a fix inside the BPF programs (for
+   example from `sched_stat_runtime`) is future work.
+
+6. **Per-cgroup nets proxy (v3.3; not changed).** `nets` is
+   `nets_sys x bytes(cgroup) / bytes(every non-loopback device)` (C2).
+   Traffic that crosses a veth pair or a bridge counts more than once in
+   the denominator: on the host, a single traffic source behind a veth
+   pair read 0.51 of its share and one behind the docker bridge 0.33.
+   Item 4 bounds the effect on the JSA counts.
+
+*Validation.* The five variants build with their Makefiles and pass their
+unit tests on kernel 7.0. On the host the defects were measured with the
+v0.2.3 binaries; the patched ones are checked against `perf stat -a`, the
+two L3 domains and the route there before the next release.
