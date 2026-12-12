@@ -32,17 +32,17 @@ Figures 5 and 6; renders every figure in the revised manuscript's vocabulary
 
 Gating the production profiler `intp` on a second Sapphire Rapids host
 (2x Xeon Silver 4514Y) found three defects that touch the published
-results. The Xeon Gold 5412U testbed of both articles is no longer
-available, so nothing was re-measured: the effects below are derived from
-the archived data, and the second host only reproduces each mechanism.
+results. Nothing was re-measured on the Xeon Gold 5412U testbed of both
+articles: the effects below are derived from the archived data, and the
+second host reproduces each mechanism.
 Release v0.2.3 fixes the code; no analyzer applies the factors and no
 figure changes.
 
 | Defect | Rows affected | Effect | Record |
 | --- | --- | --- | --- |
-| IMC `CAS_COUNT` encoding of Skylake-SP used on Sapphire Rapids | `mbw` from `perf_uncore_imc`: v2 and the v0.2/v1.1 helpers in the SBAC-PAD tree; no JSA row | reads half: multiply by 2 | DECISIONS.md D25, item 1 |
+| IMC `CAS_COUNT` encoding of Skylake-SP used on Sapphire Rapids | `mbw` from `perf_uncore_imc`: v2 and the v0.2/v1.1 helpers in the SBAC-PAD tree; no JSA row | reads half: multiply by 2 (SBAC-PAD v2: by 3, with the ceiling below) | DECISIONS.md D25, item 1 |
 | `blk` gated on the task current at request completion (interrupt context) | v3.2 per-PID `blk` (SBAC-PAD) and v3.3 per-cgroup `blk` (JSA) | lower bound; v3.2 reads 0 where the submitter is not current | D25, items 3 and 4 |
-| v2/v2.1 ceiling counted the free-running IMC PMUs as channels | v2.1 `mbw` of the JSA campaign (`resctrl_mbm`) | ceiling 1.5x too high: multiply by 1.5 | D26 |
+| v2/v2.1 ceiling counted the free-running IMC PMUs as channels | variants left to detect their own ceiling: v2 `mbw` of the SBAC-PAD campaign, v2.1 `mbw` of the JSA campaign (`resctrl_mbm`) | ceiling 1.5x too high: multiply by 1.5 | D26 |
 
 The `mbw` factors scale magnitudes and point differences. A per-metric
 correlation and the sign of each delta do not change; a correlation over
