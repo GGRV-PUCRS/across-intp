@@ -986,6 +986,11 @@ published row beyond what item 4 states.
    the denominator: on the host, a single traffic source behind a veth
    pair read 0.51 of its share and one behind the docker bridge 0.33.
    Item 4 bounds the effect on the JSA counts.
+7. **Harness cpusets (bench; fixed).** With `INTP_CPUSET_C` set,
+   `_compute_cpusets` returned the status of its last `[ -z ]` test, and
+   `set -e` ended the run before it printed anything. No archived campaign
+   set that variable; the Kubernetes run on the host did, and produced no
+   data until the function returned 0.
 
 *Validation.* The five variants build with their Makefiles and pass their
 unit tests on kernel 7.0. On the host the defects were measured with the

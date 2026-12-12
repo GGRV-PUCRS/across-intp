@@ -713,6 +713,7 @@ _compute_cpusets() {
     [ -z "$CPUSET_A" ] && CPUSET_A="0-$((k-1))"
     [ -z "$CPUSET_B" ] && CPUSET_B="$((k))-$((2*k-1))"
     [ -z "$CPUSET_C" ] && CPUSET_C="$((2*k))-$((n-1))"
+    return 0   # an operator-set INTP_CPUSET_C would otherwise end the run silently under set -e
 }
 
 # Resolve the core-set for the CURRENT instance: pairwise aggressor launches set
