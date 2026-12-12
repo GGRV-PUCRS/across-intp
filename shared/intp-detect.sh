@@ -21,30 +21,31 @@
 set -euo pipefail
 
 # -- NIC speed detection ------------------------------------------------------
-# Find first non-loopback interface and read its speed from sysfs.
+# The default-route interface (else a physical one that is up) and its speed.
 
 detect_nic() {
-    local iface speed
+    local iface="" speed name
 
-    # Find first non-lo interface that is UP
-    for iface_path in /sys/class/net/*/operstate; do
-        iface=$(basename "$(dirname "$iface_path")")
-        [ "$iface" = "lo" ] && continue
-        local state
-        state=$(cat "$iface_path" 2>/dev/null) || continue
-        if [ "$state" = "up" ]; then
-            break
-        fi
-        iface=""
-    done
+    # The interface of the IPv4 default route with the lowest metric, as the
+    # variants and intp choose it. Globbing /sys/class/net took the first
+    # interface that was up by name, which on a k3s host is the cni0 bridge.
+    iface=$(awk 'NR > 1 && $2 == "00000000" && $8 == "00000000" &&
+                 substr($4, length($4), 1) ~ /[13579bBdDfF]/ { if (b == "" || $7 + 0 < m) { b = $1; m = $7 + 0 } }
+                 END { print b }' /proc/net/route 2>/dev/null || true)
 
-    # Fallback: first non-lo interface regardless of state
-    if [ -z "${iface:-}" ]; then
+    # Without one: the first physical interface that is up, by name, then the
+    # first that is up, then the first non-lo interface.
+    if [ -z "$iface" ]; then
+        local up="" any=""
         for iface_path in /sys/class/net/*/; do
-            iface=$(basename "$iface_path")
-            [ "$iface" = "lo" ] && continue
-            break
+            name=$(basename "$iface_path")
+            [ "$name" = "lo" ] && continue
+            [ -z "$any" ] && any=$name
+            [ "$(cat "/sys/class/net/$name/operstate" 2>/dev/null)" = "up" ] || continue
+            [ -z "$up" ] && up=$name
+            if [ -e "/sys/class/net/$name/device" ]; then iface=$name; break; fi
         done
+        [ -z "$iface" ] && iface=${up:-$any}
     fi
 
     if [ -z "${iface:-}" ]; then

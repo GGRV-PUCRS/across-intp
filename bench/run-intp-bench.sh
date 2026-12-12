@@ -260,6 +260,7 @@ SYSTEMTAP_READ_TIMEOUT_S="${INTP_BENCH_SYSTEMTAP_READ_TIMEOUT_S:-2}"
 # NOT convert units: --mem-bw-max-bps is bytes/sec while intp-detect.sh reports
 # INTP_MEM_BW_MBPS in MB/s, so the ×1e6 conversion is done here, in the script.
 MEM_BW_MAX_BPS="${INTP_BENCH_MEM_BW_MAX_BPS:-}"
+NIC_SPEED_BPS="${INTP_BENCH_NIC_SPEED_BPS:-}"
 _MEM_BW_MAX_BPS_RESOLVED=""
 _MEM_BW_SOURCE=""
 # Set to 1 to accept intp-detect.sh's placeholder ceiling (INTP_MEM_BW_FALLBACK=1)
@@ -3538,6 +3539,8 @@ run_profiler_v2() {
     # normalized mbw by about 1.5x the harness ceiling on the SBAC-PAD 2026 host.
     local mbw_bps; mbw_bps="$(resolve_mem_bw_max_bps)"
     [ -n "$mbw_bps" ] && args+=( --mem-bw-max-bps "$mbw_bps" )
+    local nic_bps; nic_bps="$(resolve_nic_speed_bps)"
+    [ -n "$nic_bps" ] && args+=( --nic-speed-bps "$nic_bps" )
     # Prefix every line with a wallclock timestamp via awk so all profilers
     # share the same (ts, metrics...) layout in their TSVs.
     {
@@ -3613,6 +3616,8 @@ run_profiler_v2_1() {
     # variants never normalize mbw against different scales (C34).
     local mbw_bps; mbw_bps="$(resolve_mem_bw_max_bps)"
     [ -n "$mbw_bps" ] && args+=( --mem-bw-max-bps "$mbw_bps" )
+    local nic_bps; nic_bps="$(resolve_nic_speed_bps)"
+    [ -n "$nic_bps" ] && args+=( --nic-speed-bps "$nic_bps" )
     [ "$CPU_NORM" != "online" ] && args+=( --cpu-norm "$CPU_NORM" )
     {
         printf '# variant=v2.1 scope=%s\n' "$scope"
@@ -3636,6 +3641,8 @@ run_profiler_v3_1() {
     # aggregator instead of detecting one.
     local mbw_bps; mbw_bps="$(resolve_mem_bw_max_bps)"
     [ -n "$mbw_bps" ] && args+=( --mem-bw-max-bps "$mbw_bps" )
+    local nic_bps; nic_bps="$(resolve_nic_speed_bps)"
+    [ -n "$nic_bps" ] && args+=( --nic-speed-bps "$nic_bps" )
     {
         printf '# variant=v3.1 pid=%s\n' "$pid"
         "$V3_1_RUNNER" "${args[@]}" 2>"${outfile%.tsv}.v3.1.log" \
@@ -3651,6 +3658,24 @@ run_profiler_v3_1() {
 #   3. a direct shared/intp-detect.sh invocation.
 # Cases 2/3 report MB/s, so they are multiplied by 1e6 -- the binaries
 # expect bytes/sec and do NOT convert. Echoes the value (empty if undetermined).
+# NIC speed (bytes/s) that every variant normalizes netp by, so the value in
+# capabilities.env is the one the profilers used. Left to detect it, each
+# variant took the first interface that was up in readdir order, which was
+# not recorded and could differ from the interface intp-detect.sh reported
+# (cni0 at 10 Gbit/s in the JSA campaigns). Precedence: INTP_BENCH_NIC_SPEED_BPS,
+# then INTP_NIC_SPEED_MBPS from capabilities.env. Empty when neither is set.
+resolve_nic_speed_bps() {
+    if [ -n "$NIC_SPEED_BPS" ]; then printf '%s\n' "$NIC_SPEED_BPS"; return 0; fi
+    local mbps=""
+    if [ -n "${OUTPUT_DIR:-}" ] && [ -f "$OUTPUT_DIR/capabilities.env" ]; then
+        mbps=$(awk -F= '/^INTP_NIC_SPEED_MBPS=/{v=$2} END{print v}' "$OUTPUT_DIR/capabilities.env" 2>/dev/null || true)
+    fi
+    case "$mbps" in
+        ''|*[!0-9]*|0) return 0 ;;
+        *) printf '%s\n' "$(( mbps * 125000 ))" ;;   # Mbit/s -> bytes/s
+    esac
+}
+
 resolve_mem_bw_max_bps() {
     if [ -n "$_MEM_BW_MAX_BPS_RESOLVED" ]; then
         printf '%s\n' "$_MEM_BW_MAX_BPS_RESOLVED"; return 0
@@ -3732,6 +3757,8 @@ run_profiler_v3() {
     fi
     local mbw_bps; mbw_bps="$(resolve_mem_bw_max_bps)"
     [ -n "$mbw_bps" ] && args+=( --mem-bw-max-bps "$mbw_bps" )
+    local nic_bps; nic_bps="$(resolve_nic_speed_bps)"
+    [ -n "$nic_bps" ] && args+=( --nic-speed-bps "$nic_bps" )
     {
         printf '# variant=v3 scope=%s\n' "$scope"
         "$V3_BIN" "${args[@]}" 2>"${outfile%.tsv}.v3.log" \
@@ -3771,6 +3798,8 @@ run_profiler_v3_2() {
     fi
     local mbw_bps; mbw_bps="$(resolve_mem_bw_max_bps)"
     [ -n "$mbw_bps" ] && args+=( --mem-bw-max-bps "$mbw_bps" )
+    local nic_bps; nic_bps="$(resolve_nic_speed_bps)"
+    [ -n "$nic_bps" ] && args+=( --nic-speed-bps "$nic_bps" )
     {
         printf '# variant=v3.2 scope=%s\n' "$scope"
         "$V3_2_BIN" "${args[@]}" 2>"${outfile%.tsv}.v3.2.log" \
@@ -3852,6 +3881,8 @@ run_profiler_v3_3() {
     fi
     local mbw_bps; mbw_bps="$(resolve_mem_bw_max_bps)"
     [ -n "$mbw_bps" ] && args+=( --mem-bw-max-bps "$mbw_bps" )
+    local nic_bps; nic_bps="$(resolve_nic_speed_bps)"
+    [ -n "$nic_bps" ] && args+=( --nic-speed-bps "$nic_bps" )
     [ "$CPU_NORM" != "online" ] && args+=( --cpu-norm "$CPU_NORM" )
     {
         printf '# variant=v3.3 scope=%s\n' "$scope"
