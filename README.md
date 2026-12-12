@@ -30,11 +30,11 @@ Figures 5 and 6; renders every figure in the revised manuscript's vocabulary
 
 ### Defects found after publication
 
-Gating the production profiler `intp` on a second Sapphire Rapids host
-(2x Xeon Silver 4514Y) found three defects that touch the published
-results. Nothing was re-measured on the Xeon Gold 5412U testbed of both
-articles: the effects below are derived from the archived data, and the
-second host reproduces each mechanism.
+Gating the production profiler `intp` on a second host, a 2x Xeon Silver
+4514Y (Emerald Rapids, same uncore driver as Sapphire Rapids), found three
+defects that touch the published results. Nothing was re-measured on the
+Xeon Gold 5412U testbed of both articles: the effects below are derived
+from the archived data, and the second host reproduces each mechanism.
 Release v0.2.3 fixes the code; no analyzer applies the factors and no
 figure changes.
 

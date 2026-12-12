@@ -760,7 +760,8 @@ stays the citation for the data; README.md's "What to cite" gives both.
 ## D25 - IMC CAS_COUNT encoding, uncore socket coverage and eBPF blk attribution, ported from intp 0.10.0 (2026-12-12)
 
 Defects found while gating intp 0.10.0 on a 2x Xeon Silver 4514Y
-host (Sapphire Rapids, DDR5, kernel 7.3.8). intp fixed them
+host (Emerald Rapids, DDR5, kernel 7.3.8; same uncore driver as Sapphire
+Rapids). intp fixed them
 (ADR-0015, ADR-0016 and its every-socket uncore fix). intp and across-intp
 are kept in mutual sync, which replaces the "fix only in intp, record here"
 SYNC wording: each fix is ported into every affected variant, except
@@ -884,7 +885,7 @@ Not ported:
    the binaries alone did. The analyzers do not
    apply the factor in this release, and no figure changes.
 
-   *Validation* on a 2x Xeon Silver 4514Y host (Sapphire Rapids, 4 of 16
+   *Validation* on a 2x Xeon Silver 4514Y host (Emerald Rapids, 4 of 16
    channels populated, DDR5 at 4400 MT/s; 8 `uncore_imc` boxes and 4
    free-running PMUs), `stress-ng --stream 4` in one cgroup, one variant at
    a time, `mbw` from `resctrl_mbm` as in the JSA rows: v3.3 with a
