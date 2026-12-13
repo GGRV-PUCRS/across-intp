@@ -2361,8 +2361,11 @@ EOF
 _lxc_instance_name() {
     local n
     n=$(printf '%s' "$1" | tr -c 'a-zA-Z0-9-' '-' | tr -s '-' | tail -c 63)
-    case "$n" in [!a-zA-Z]*) n="x$n" ;; esac
-    printf '%s' "$n"
+    # Drop leading non-letters rather than prefixing one: a cut that starts at a
+    # '-' plus an 'x' came to 64 chars, and incus refused every W5 pair whose id
+    # cut there (app01, app10), so those pairs were skipped.
+    n=$(printf '%s' "$n" | sed -E 's/^[^a-zA-Z]+//; s/-+$//')
+    printf '%s' "${n:-x}"
 }
 
 # Workload in an LXC/LXD (Incus) system container; the profiler stays on the
