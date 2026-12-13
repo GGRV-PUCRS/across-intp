@@ -56,7 +56,11 @@ v3.x `llcocc` denominator on multi-socket hosts (the testbed has one
 socket), and the `netp` interface choice (row above). It also records
 that the eBPF `cpu` of v3.x under-counts tasks that are rarely switched
 out on kernels with lazy preemption; the archive (kernel 6.17) shows no
-such gap on bare metal.
+such gap on bare metal. The harness also passed the memory limit to
+Kubernetes pods as written ("83G"), which Kubernetes reads in decimal
+units, so the Kubernetes pods of the JSA campaigns had 77.3 GiB instead of
+83 GiB. No Tier-A workload comes near either limit (the largest, app05,
+holds 64 GiB), and the limit is now passed in bytes (C43).
 
 ### SBAC-PAD 2026 paper
 
