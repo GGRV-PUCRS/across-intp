@@ -118,6 +118,8 @@ def scan_cells(base: Path):
     cells: dict[tuple, list[dict]] = {}
     for f in glob.glob(str(base / "*/v*/solo/*/rep*/portable.tsv")):
         p = Path(f)
+        if M.excluded_rule(str(p.parent)):        # provenance/excluded-runs.tsv
+            continue
         env, var, wl = p.parts[-6], p.parts[-5], p.parts[-3]
         cells.setdefault((env, var, wl), []).append(load_capture(p))
     return cells
@@ -132,7 +134,7 @@ def scan_backend_status(base: Path):
     for f in sorted(glob.glob(str(base / "*/v*/solo/*/rep*/portable.tsv"))):
         p = Path(f)
         env, var = p.parts[-6], p.parts[-5]
-        if (env, var) in status:
+        if (env, var) in status or M.excluded_rule(str(p.parent)):
             continue
         status[(env, var)] = M.parse_backend_status(f)
     return status
@@ -405,7 +407,7 @@ def fig_membw(base: Path, cells, out: Path) -> None:
         for f in glob.glob(str(base / "*/v*/solo/*/rep*/portable.tsv")):
             p = Path(f)
             env, v, wl = p.parts[-6], p.parts[-5], p.parts[-3]
-            if v != var or env == "vm-guest":
+            if v != var or env == "vm-guest" or M.excluded_rule(str(p.parent)):
                 continue
             cap = load_capture(p)
             gt = gt_llc_miss(p.parent)

@@ -56,6 +56,8 @@ def _cell_backend_status(base, env, var, stage, wl):
     merged = {}
     disagreements = []
     for rep in sorted(glob.glob(f"{base}/{env}/{var}/{stage}/{wl}/rep*")):
+        if M.excluded_rule(rep):
+            continue
         for fn in ("portable.tsv", "profiler.tsv"):
             p = os.path.join(rep, fn)
             if os.path.exists(p):

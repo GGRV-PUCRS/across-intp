@@ -26,6 +26,9 @@ from pathlib import Path
 
 import pandas as pd
 
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+import intp_metrics as M  # noqa: E402
+
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__,
@@ -41,6 +44,8 @@ def main() -> int:
     for cap in caps:
         # <campaign>/<env>/<variant>/<stage>/<workload>/<rep>/portable.tsv
         rep_dir, workload, stage, variant, env = (p.name for p in cap.parents[:5])
+        if M.excluded_rule(str(cap.parent)):        # provenance/excluded-runs.tsv
+            continue
         try:
             df = pd.read_csv(cap, sep="\t", comment="#", index_col=0,
                              na_values=["--"])

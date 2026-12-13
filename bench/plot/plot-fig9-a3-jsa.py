@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import argparse
 import importlib.util
+import os
 import sys
 from pathlib import Path
 
@@ -52,7 +53,10 @@ TARGETS = {"v2.1": "Figure_9.pdf", "v3.3": "Figure_A3.pdf"}
 #: and metric. Used as an aggregation-drift check only: if the recomputed
 #: omnibus disagrees, the redraw would change a printed number and the ground
 #: rule says stop, not emit.
-BANKED_P = {
+#: These are the titles with every run (INTP_ALL_RUNS=1). Without the runs in
+#: provenance/excluded-runs.tsv (C42: v2.1 app10 reps 1 and 4 and v3.3 app10
+#: rep 11 of the Incus cell), the titles are BANKED_P_EXCLUDED.
+BANKED_P_ALL_RUNS = {
     "v2.1": {"netp": 0.406, "nets": 0.416, "blk": 1.71e-12,
              "mbw": None, "llcmr": 4.96e-08, "llcocc": 4.45e-10,
              "cpu": 3.77e-13},
@@ -60,6 +64,15 @@ BANKED_P = {
              "mbw": None, "llcmr": 7.26e-09, "llcocc": 6.08e-05,
              "cpu": 1.21e-09},
 }
+BANKED_P_EXCLUDED = {
+    "v2.1": {"netp": 0.429, "nets": 0.437, "blk": 4.11e-12,
+             "mbw": None, "llcmr": 5.44e-10, "llcocc": 1.77e-09,
+             "cpu": 1.05e-12},
+    "v3.3": {"netp": None, "nets": None, "blk": 1.49e-13,
+             "mbw": None, "llcmr": 1.80e-09, "llcocc": 8.85e-05,
+             "cpu": 2.46e-09},
+}
+BANKED_P = BANKED_P_ALL_RUNS if os.environ.get("INTP_ALL_RUNS") == "1" else BANKED_P_EXCLUDED
 
 
 def check_against_banked(variant: str, stats_df) -> list[str]:
