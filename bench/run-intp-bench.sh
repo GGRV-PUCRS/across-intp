@@ -2444,6 +2444,10 @@ launch_workload_container_lxc() {
     if [ "$USE_CGROUP_TARGETING" = "1" ]; then
         local cgrel
         cgrel=$(awk -F: '/^0::/{print $3; exit}' "/proc/$initpid/cgroup" 2>/dev/null)
+        # systemd moves itself into <payload>/init.scope while the container boots,
+        # so a late read targeted init alone (15 of 168 LXC reps in the JSA archive,
+        # where every metric read the idle init). Keep the container's top cgroup.
+        cgrel=$(printf '%s' "$cgrel" | sed -E 's#(/lxc\.payload\.[^/]+).*#\1#; s#/init\.scope$##')
         if [ -n "$cgrel" ] && [ -d "/sys/fs/cgroup$cgrel" ]; then
             CURRENT_WORKLOAD_CGROUP="/sys/fs/cgroup$cgrel"
         else
