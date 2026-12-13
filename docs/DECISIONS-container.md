@@ -1804,7 +1804,6 @@ and whose data partition is ext4 (D27).
 
 - Kubernetes swap is node configuration: the kubelet's default `NoSwap`
   gives pods none. The harness records the pod's limit but does not set it.
-  The Kubernetes path of this change has not run yet.
 - VM guests write to their own disk image, so the work directory does not
   reach them.
 - The host's swap device bounds every limit: 16 GiB on the test host, 8 GiB
@@ -1851,6 +1850,21 @@ CPUs, 41 GiB limit, 16 GiB swap device):
   rsyslogd 160, then networkd, resolved, udevd and dbus; each stress-ng
   worker made about 20. Without the swap limit (D27's runs), Incus read
   340 MB/s to 1.7 GB/s from the start.
+- Kubernetes (k3s 1.37, containerd 2.3, its data on the ext4 partition). The
+  pod mounted the run's directory as a `hostPath`, and app13 read `blk`
+  100 %. In `engine` mode it also read 100 %, and `run.json` recorded
+  `overlay on ext4`: the pod's own storage was on ext4 there. The pod
+  recorded `memory.swap.max` = 0, the kubelet's `NoSwap`. app07 was flagged
+  `workload_not_running` in both runs, because the kubelet's
+  `memory.oom.group` kills the whole pod at its first OOM, before the warmup
+  ends.
+- The first Kubernetes run also found that the pod's memory limit was 7 %
+  smaller than the other engines'. The harness passed `--bench-mem` as
+  written ("41G"). Kubernetes reads G as 10^9 bytes, while docker, podman,
+  Incus and qemu read it as 2^30, so the pod got 38.2 GiB instead of 41 GiB.
+  The limit is now passed in bytes. In the JSA campaigns the Kubernetes pods
+  had 77.3 GiB instead of 83 GiB. No Tier-A workload comes near that (the
+  largest, app05, holds 64 GiB), so no archived cell changes.
 
 **For anyone configuring their own runs, or measuring with intp.**
 
