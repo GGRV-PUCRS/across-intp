@@ -1737,3 +1737,137 @@ Of the 994 rows of `cross-deployment.tsv`, 48 change their significance label
 or Cliff's magnitude. The 37 label changes: 16 n.s. to n/a, 18 stronger, 2
 weaker and still significant, 1 newly significant (v2.1 app10 llcmr, n.s. to
 **); none loses significance.
+
+### C43: one work directory on ext4 and the same swap limit in every engine (2026-12-13)
+
+**What was found.** Two settings that the harness left to each engine changed
+what the profilers read. Both surfaced on a 2x Xeon Silver 4514Y host whose
+root, where docker, podman and the Incus pool keep their storage, is btrfs,
+and whose data partition is ext4 (D27).
+
+- *The filesystem under the workload's files.* stress-ng writes its files
+  in its current directory: the harness's directory on bare metal, the
+  engine's storage in a container. app13's `--hdd` stressor opens a file,
+  unlinks it, writes 1 MiB blocks with buffered I/O and truncates the file
+  to zero. On ext4 the truncate arms `auto_da_alloc`, and every close
+  flushes the file's delayed-allocation blocks to disk, although the file is
+  already unlinked (`ext4_alloc_da_blocks`, then `filemap_flush`, traced with
+  bpftrace). btrfs has no such flush, and the data die in the page cache.
+  The same stressor is therefore disk-bound on ext4 and memory-bound on
+  btrfs. Per 60 s run, bare metal on ext4 and docker with an ext4 volume
+  read 1.1k bogo-ops/s and wrote about 36 GB; bare metal on btrfs and docker
+  on its btrfs storage read 20k bogo-ops/s and wrote 0.6 to 6 GB. An ext4
+  mounted `noauto_da_alloc` behaves like btrfs (16k bogo-ops/s, 0.2 GB). In
+  the W5 runs on that host, `blk` read 99 to 100 % on bare metal and 0 in the
+  three containers, and the aggressor cut `mbw` by 17 to 19 points only in
+  the containers. The difference was the filesystem, not the deployment.
+- *Swap.* Docker and podman give a container started with `--memory X` as
+  much swap as memory (`memory.swap.max = X`). Incus 6.0 writes
+  `memory.swap.max = 0`, even with `limits.memory.swap=true`, and the bare
+  cgroup had no swap limit. app07 (`--malloc 8 --malloc-bytes 16G`) reaches
+  the 41 GiB limit. Docker swapped (1 to 4 MB/s of reads), while the Incus
+  container evicted and re-read its own file pages (872k file refaults, 340
+  MB/s to 1.7 GB/s of reads); its solo reps read `blk` 29, 0 and 71 %.
+
+**Decision.**
+
+- Every host environment (bare, docker, podman, Incus, Kubernetes) writes to
+  one host directory, `<output-dir>/.workdir` unless `INTP_BENCH_WORKDIR`
+  names another, with a fresh subdirectory per run. Containers get it
+  bind-mounted at `/intp-work` (a disk device in Incus, a `hostPath` volume
+  in Kubernetes), and stress-ng gets `--temp-path`. `stop_workload` removes
+  the run's subdirectory, and the exit trap removes any that a killed run
+  left.
+- The preflight requires that directory to be on ext4, the filesystem the
+  archived campaigns ran on and the usual one in this research area. On any
+  other filesystem it stops and says how to choose.
+- Other filesystems stay selectable, since how the metrics vary across
+  filesystems is itself a question for intp's defaults.
+  `INTP_BENCH_WORKDIR=<dir>` with `INTP_BENCH_WORKDIR_FS=<type>` (or `any`)
+  measures every engine on that filesystem. `INTP_BENCH_WORKDIR=engine`
+  keeps each engine's own storage, to study the storage drivers. Either way
+  the filesystem becomes a recorded factor instead of an accident of where
+  each engine keeps its files.
+- Every environment gets docker's swap limit, `memory.swap.max =
+  --bench-mem`: the bare cgroup directly, docker and podman through an
+  explicit `--memory-swap`, Incus through `raw.lxc:
+  lxc.cgroup2.memory.swap.max`. `INTP_BENCH_SWAP_PARITY=0` leaves each
+  engine's default.
+- `run.json` records, per run, `workdir`, `workdir_fstype` and
+  `workdir_source` (the device), and `memory_max` and `memory_swap_max` as
+  read from the tenant's cgroup during the run. In `engine` mode
+  `workdir_fstype` names the engine's driver and the filesystem under it
+  (for example `overlay2 on btrfs`). `metadata.txt` records the campaign's
+  work directory, its filesystem and the host's swap size.
+
+**Limits.**
+
+- Kubernetes swap is node configuration: the kubelet's default `NoSwap`
+  gives pods none. The harness records the pod's limit but does not set it.
+  The Kubernetes path of this change has not run yet.
+- VM guests write to their own disk image, so the work directory does not
+  reach them.
+- The host's swap device bounds every limit: 16 GiB on the test host, 8 GiB
+  on the JSA host. Swap parity holds only while that device has room.
+  Beyond memory plus the swap that is left, the engines part ways. A system
+  container (Incus) runs its own init and daemons inside the tenant's limit,
+  and they re-read their executables from disk. An application container
+  (docker, podman) holds no file pages and loses workers to the OOM killer
+  instead. That is a property of the engine, not a setting the harness can
+  match. The preflight warns when the swap device is smaller than the
+  limit. A memory-bound workload should be sized to stay within memory plus
+  swap, or compared across engines with this in mind.
+
+**Archived data.** The JSA host was ext4 throughout. Its containers wrote
+through overlayfs onto ext4, and v3.3 app13 `blk` reads 100 % in every
+container there, so the JSA campaigns measured the disk-bound app13 in every
+environment. app07 is not in Tier A, and the JSA W5 campaign had no Incus
+pairs. app17 (8 x 4 GiB) stays far below the 83 GiB limit of that host. No
+archived result changes.
+
+**Validation.** On the 2x Xeon Silver 4514Y host (kernel 7.3.8, v3.3, 16
+CPUs, 41 GiB limit, 16 GiB swap device):
+
+- app13, one 30 s solo run per engine. With the default work directory
+  (ext4), `blk` read 100 % in bare metal, docker, podman and Incus, and the
+  host wrote 1.95 to 2.10 GB/s in each. With `INTP_BENCH_WORKDIR=engine`,
+  bare metal still read 100 %, while the three containers read `blk` 0,
+  `mbw` 31 % and `cpu` 13 % and wrote 1 to 39 MB/s. Incus ran 20k
+  bogo-ops/s there, against 1.1k on bare metal. `run.json` named each
+  engine's storage (`overlayfs on btrfs`, `overlay on btrfs`,
+  `pool default: btrfs on btrfs`) and the device.
+- With the output directory on the btrfs root, the preflight stopped with
+  its message. No run left a subdirectory behind.
+- app07, three 60 s solo runs per engine. Every engine recorded
+  `memory.swap.max` = 41 GiB. Bare metal and docker read `blk` 6 to 7 % and
+  6 MB/s from disk. Incus read `blk` 42, 15 and 11 % and 162 to 423 MB/s.
+- Sampling the cgroups showed why Incus still differed. With the same swap
+  limit, docker and Incus swapped alike (10 to 16 GB, 2 to 8 MB/s of reads)
+  until the 16 GiB swap device filled, about 55 s into the run. From then
+  on, docker's tenant, which held no file pages, lost workers to the OOM
+  killer (8 kills, against 6 in Incus). The Incus tenant also evicted the
+  pages of its other 28 processes and read them back (574k file refaults,
+  280 MB/s). Over 42 s, systemd made 266 major faults, journald 205,
+  rsyslogd 160, then networkd, resolved, udevd and dbus; each stress-ng
+  worker made about 20. Without the swap limit (D27's runs), Incus read
+  340 MB/s to 1.7 GB/s from the start.
+
+**For anyone configuring their own runs, or measuring with intp.**
+
+1. Put each tenant's scratch files on the same filesystem in every
+   environment you compare, and record which. For a file-writing workload,
+   disk metrics (`blk`, PSI io) and memory metrics (`mbw`, page cache)
+   depend on it more than on the deployment.
+2. Without a mounted volume, a container writes into the engine's storage
+   driver: overlayfs over whatever filesystem holds `/var/lib/docker`, or
+   the Incus storage pool (btrfs, zfs, lvm, dir).
+3. Read `memory.swap.max` in each tenant's cgroup. Docker and podman allow as
+   much swap as memory, Incus none, and the kubelet none by default. At its
+   memory limit, a tenant without swap re-reads its own file pages from
+   disk, which the profilers report as disk and memory-bandwidth load of
+   the application. A system container (Incus, LXC) also runs its own init
+   and daemons inside that limit. Once memory and swap are exhausted, they
+   re-read their executables, which an application container does not.
+4. On ext4, `auto_da_alloc` (on by default) makes truncate-and-rewrite
+   patterns flush at close, and `noauto_da_alloc` turns that off. Know which
+   one the host uses.

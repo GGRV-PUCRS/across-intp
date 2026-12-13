@@ -241,11 +241,50 @@ Re-measuring, as opposed to re-plotting, needs:
   5412U, Sapphire Rapids);
 - cgroup v2;
 - root;
-- the kernel the campaigns ran on, 6.17.0-35-generic (Ubuntu 24.04.4 LTS).
+- the kernel the campaigns ran on, 6.17.0-35-generic (Ubuntu 24.04.4 LTS);
+- an ext4 filesystem for the work directory, where the archived campaigns
+  wrote (see below).
 
 The VM leg also needs KVM with PMU pass-through. Host provisioning, calibration
 and the step-by-step checklist are in
 [bench/setup/REPRODUCTION.md](bench/setup/REPRODUCTION.md).
+
+### Work directory, filesystem and swap
+
+Two settings that each engine would otherwise choose change what the
+profilers read, so the harness fixes them in every environment and records
+them in each run's `run.json` (decision C43 in
+[docs/DECISIONS-container.md](docs/DECISIONS-container.md)):
+
+- **Where the workload writes.** stress-ng writes its files in one host
+  directory, `<output-dir>/.workdir` unless `INTP_BENCH_WORKDIR` names
+  another, bind-mounted into every container. Left to the engine, a
+  container writes into its own storage (overlayfs over the filesystem that
+  holds `/var/lib/docker`, or the Incus storage pool), and the filesystem
+  decides the reading: app13's `--hdd` stressor truncates and rewrites
+  unlinked files, which ext4 flushes to disk at close and btrfs keeps in
+  memory. On one host, the same stressor read `blk` 100 % on ext4 and 0 on
+  btrfs, and moved from disk-bound to memory-bound. The preflight requires
+  ext4. To measure another filesystem, point `INTP_BENCH_WORKDIR` at it and
+  set `INTP_BENCH_WORKDIR_FS` to its type (or `any`); `INTP_BENCH_WORKDIR=engine`
+  keeps each engine's storage, to study the storage drivers.
+- **Swap.** Docker and podman give a container as much swap as memory; Incus
+  gives none, and the kubelet none by default. At its memory limit a tenant
+  without swap evicts and re-reads its own file pages, which the profilers
+  see as disk and memory-bandwidth load. The harness gives bare metal,
+  docker, podman and Incus the same swap limit as `--bench-mem`
+  (`INTP_BENCH_SWAP_PARITY=0` to leave each engine's default). Kubernetes
+  swap is node configuration; `run.json` records what the pod had. Parity
+  holds while the host's swap device has room, and the preflight warns
+  when the device is smaller than the limit. Past memory plus swap, an
+  Incus tenant's own init and daemons re-read their executables from disk,
+  while a docker tenant loses workers to the OOM killer.
+
+Each run records `workdir`, `workdir_fstype`, `workdir_source` (the device),
+`memory_max` and `memory_swap_max`. The same two checks apply to any
+measurement with intp: compare tenants whose scratch files sit on the same
+filesystem, and read each tenant's `memory.swap.max` before reading its disk
+or memory-bandwidth metrics.
 
 <img src="docs/images/across-intp.png" alt="Across-IntP: Linux interference profiler with multi-variant comparison of SystemTap, procfs, bpftrace, and eBPF/CO-RE instrumentation." width="720">
 

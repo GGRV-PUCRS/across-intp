@@ -100,6 +100,12 @@ track the host. See [bench/setup/README.md](README.md) §2 for the full
 per-env build/run recipes. The per-cgroup attribution path these tenants
 exercise is served by c-abi-cgroup (v2.1) and ebpf-core-cgroup (v3.3).
 
+Storage and swap: every tenant writes to one host directory on ext4 and gets
+the same swap limit as `--bench-mem` (C43 in
+[docs/DECISIONS-container.md](../../docs/DECISIONS-container.md)). Put the
+output directory, or `INTP_BENCH_WORKDIR`, on an ext4 filesystem, and size
+the host's swap device: it bounds every tenant's swap limit.
+
 ---
 
 ## 3. Bootstrap — `bench/setup/setup-host.sh`
