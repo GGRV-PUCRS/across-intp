@@ -1681,3 +1681,59 @@ The frozen variants are not changed. On a multi-socket host the harness still ha
 ceiling, but v2 and v2.1 read the uncore counters of socket 0 only; their
 resctrl MBM backend sums every L3 domain. The other variants were not
 audited for this.
+
+### C42: 15 Incus runs profiled the container's init.scope; excluded by a checked provenance table (2026-12-13)
+
+**What happened.** The `container-lxc` launcher read the target cgroup from
+`/proc/<init pid>/cgroup`. In a system container, systemd moves itself into
+`init.scope` at boot, so a launcher that read the path late got
+`lxc.payload.<name>/init.scope` instead of the container's top cgroup, and the
+profiler watched systemd rather than the workload. The workload ran, and the
+host reference (`groundtruth.tsv`) is valid; only the profiler's capture is
+of the wrong target. The capture header records it
+(`scope=cgroup=.../init.scope`). Fixed in the harness by da82136, which strips
+the suffix, and by 5d82fe9, which redoes a resumed rep whose workload never
+ran.
+
+**Affected data.** 15 of the 168 Incus solo runs of the JSA campaign
+`01-tier-a-cross-deployment` (v2.1: 7, v3.3: 8; 1 or 2 of 12 reps in 11
+cells). Campaign `02-w5-colocation` carries copies of the same 15 runs as solo
+baselines; it has no Incus pairs. No other campaign has an Incus run. In these
+runs every metric reads about 0. They are also the runs that broke the
+one-status-per-(variant, environment) invariant of the backend status:
+`analyze-cross-deployment.py` reports 23 disagreements with them and none
+without them.
+
+**Correction.** `provenance/excluded-runs.tsv` lists the 15 runs by their
+`run.json` identity (env, variant, stage, workload, rep, start_iso), which also
+covers the copies, with the rule that identifies them
+(`target-init-scope`). `bench/intp_metrics.py` drops them in `rep_summary`,
+and the scripts that read captures directly (`plot-fig2-3-4-6-8-jsa.py`,
+`make-aggregate-means.py`, the backend-status union in
+`analyze-cross-deployment.py`) skip them. `bench/check-excluded-runs.py`
+evaluates each rule on the data and fails if a run matches a rule but is not
+listed, or a listed run does not match. The archive is not modified, and
+`INTP_ALL_RUNS=1` keeps the runs.
+
+**Effect on the JSA** (the archive rendered with and without the table):
+
+- Section 6.1.1: the profiler cpu against the reference over the 60 host
+  combinations above 5 % goes from 0.92 to 0.99 to 0.91 to 0.99 (Incus v2.1
+  app01: 0.923 to 0.914); the llcmr rho over the 70 host combinations stays
+  0.85 (0.846 to 0.847). Both from `bench/analyze-host-agreement.py`.
+- Figure 2: Incus v2.1 app13 ratio 0.83 to 1.00; Incus v2.1 app01 interval
+  [0.842, 1.0] to [0.865, 1.0].
+- Figure 4: six values of the Incus column (C: +535 to +540, +62 to +64; eBPF:
+  +994 to +1.1k, +20k to +21k, +68 to +70, +695 to +705); no significance
+  mark changes.
+- Figure 9: eBPF `schedlat` in Docker and Incus, from */** to ***.
+- Figure S2: the ten Kruskal-Wallis p-values in the panel titles (no
+  significance level changes) and the Incus boxes of app10;
+  `plot-fig9-a3-jsa.py` checks the titles against both banked sets.
+- Unchanged: Figures 1, 3, 5, 6, 7, 8, S1, S3 and S4 (pixel-identical); the
+  container cpu range 0.92 to 1.03 and the `membw_est` rho of 0.81.
+
+Of the 994 rows of `cross-deployment.tsv`, 48 change their significance label
+or Cliff's magnitude. The 37 label changes: 16 n.s. to n/a, 18 stronger, 2
+weaker and still significant, 1 newly significant (v2.1 app10 llcmr, n.s. to
+**); none loses significance.
