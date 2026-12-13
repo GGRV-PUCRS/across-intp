@@ -4170,6 +4170,12 @@ run_one() {
     elif [ -f "$_prof_check" ]; then
         _samples_check=$(awk '/^[0-9]/{n++}END{print n+0}' "$_prof_check" 2>/dev/null || echo 0)
     fi
+    # A rep whose workload never ran still has a full capture (of an idle
+    # tenant); resuming must redo it, not count it as done.
+    if [ "$_samples_check" -gt 0 ] && grep -q '"notes": *"[^"]*workload_not_running' "$_outdir_check/run.json" 2>/dev/null; then
+        log "  redo [$env/$variant/$stage/$wl_id rep=$rep]: earlier capture had no workload"
+        _samples_check=0
+    fi
     if [ "$_samples_check" -gt 0 ]; then
         log "  skip [$env/$variant/$stage/$wl_id rep=$rep]: already_done (samples=$_samples_check)"
         return 0
