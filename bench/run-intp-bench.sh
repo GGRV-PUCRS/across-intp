@@ -2237,8 +2237,7 @@ _vmg_publish_state() {
 #                   VM is already the instance third)
 _vmg_start_workload() {
     local tmpdir="$1" sshport="$2" guest_cg="$3" args="$4" duration="$5"
-    local _ssh=(ssh -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null
-                -i "$tmpdir/key" -p "$sshport" intp@127.0.0.1)
+    local _ssh=(ssh "${VMG_SSH_OPTS[@]}" -i "$tmpdir/key" -p "$sshport" intp@127.0.0.1)
     local pid_wait=10
 
     if [[ "$args" == REDIS:* ]]; then
@@ -2460,6 +2459,26 @@ _vm_cleanup_tmpdirs() {
         [ -n "$d" ] && [ -d "$d" ] && rm -rf "$d" 2>/dev/null
     done
     VM_TMPDIRS=()
+}
+
+# The VM launchers run inside $(...), so the VM_TMPDIRS entry they add never
+# reaches this shell and the EXIT trap removed nothing: every VM run left its
+# overlay (up to several GB) behind. On a tmpfs /tmp that ate host RAM and then
+# filled the filesystem, and qemu paused the next guests on ENOSPC. stop_workload
+# now reaps a VM's tmpdir, found from the overlay on its qemu command line.
+_vm_tmpdir_of_pid() {
+    local pid="$1"
+    case "$pid" in ''|0|*[!0-9]*) return 0 ;; esac
+    [ -r "/proc/$pid/cmdline" ] || return 0
+    tr '\0' '\n' < "/proc/$pid/cmdline" 2>/dev/null \
+        | sed -n 's#^.*file=\(.*/intp-vm[gf]\{0,1\}-[^/,]*\)/overlay\.qcow2.*$#\1#p' | head -1
+}
+
+_vm_reap_tmpdir() {
+    local d="$1"
+    case "$d" in */intp-vm-*|*/intp-vmg-*|*/intp-vmf-*) ;; *) return 0 ;; esac
+    [ -d "$d" ] && rm -rf "$d" 2>/dev/null
+    return 0
 }
 
 _vm_forget_host_pid() {
@@ -2704,6 +2723,12 @@ EOF
     VM_HOST_PIDS+=("$qpid")
     echo "$qpid"
 }
+
+# Options for every SSH/SCP into a guest. A guest that stops answering (qemu
+# pauses it when its overlay cannot grow) fails the call instead of hanging
+# the run: ConnectTimeout also bounds the banner exchange.
+VMG_SSH_OPTS=(-o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null
+              -o ConnectTimeout=10 -o ServerAliveInterval=15 -o ServerAliveCountMax=4)
 
 # Tracks ephemeral SSH keys + per-VM ports for vm-guest cleanup.
 VM_GUEST_KEYS=()
@@ -3004,7 +3029,7 @@ EOF
     # Launch workload+profiler via the baked-in entrypoint, results land in
     # /opt/results inside guest; we scp profiler.tsv back via run_profiler
     # (vm-full reuses the vm-guest profiler-fetch path).
-    ssh -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
+    ssh "${VMG_SSH_OPTS[@]}" \
         -i "$tmpdir/key" -p "$sshport" intp@127.0.0.1 \
         "sudo bash -lc 'INTP_DURATION=$duration INTP_INTERVAL=$INTERVAL \
             intp-entrypoint run-stressng $CURRENT_VARIANT $args > /tmp/wl.log 2>&1 &'" \
@@ -3081,10 +3106,13 @@ stop_workload() {
             "$LXC_BIN" delete --force "$(_lxc_instance_name "$name")" >/dev/null 2>&1 || true
             ;;
         vm|vm-full)
+            local _vmdir; _vmdir="$(_vm_tmpdir_of_pid "$pid")"
             terminate_pid_gracefully "$pid" "stop_workload/$env/$name"
             _vm_forget_host_pid "$pid"
+            _vm_reap_tmpdir "$_vmdir"
             ;;
         vm-guest)
+            local _vmgdir; _vmgdir="$(_vm_tmpdir_of_pid "$pid")"
             # Best-effort guest-side cleanup before host-side qemu kill.
             if [ -n "${INTP_VMG_TMPDIR:-}" ] && [ -d "$INTP_VMG_TMPDIR" ]; then
                 local sshport="${INTP_VMG_SSHPORT:-}"
@@ -3098,6 +3126,7 @@ stop_workload() {
             sleep 2
             terminate_pid_gracefully "$pid" "stop_workload/vm-guest/$name"
             _vm_forget_host_pid "$pid"
+            _vm_reap_tmpdir "$_vmgdir"
             ;;
     esac
 }
@@ -3965,11 +3994,10 @@ run_profiler_inguest_vm() {
         return 1
     fi
     # Stage IntP checkout into guest if not already present.
-    ssh -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
+    ssh "${VMG_SSH_OPTS[@]}" \
         -i "$tmpdir/key" -p "$sshport" intp@127.0.0.1 \
         'test -d /home/intp/intp || mkdir -p /home/intp/intp' || true
-    rsync -az --delete -e "ssh -o BatchMode=yes -o StrictHostKeyChecking=no \
-        -o UserKnownHostsFile=/dev/null -i $tmpdir/key -p $sshport" \
+    rsync -az --delete -e "ssh ${VMG_SSH_OPTS[*]} -i $tmpdir/key -p $sshport" \
         --exclude='.git' --exclude='results' --exclude='*.o' \
         "$REPO_ROOT/" intp@127.0.0.1:/home/intp/intp/ 2>/dev/null || \
         warn "rsync of IntP checkout into vm-guest failed"
@@ -3987,12 +4015,12 @@ run_profiler_inguest_vm() {
     cmd=$(_inguest_profiler_cmd "$variant" "$gpid" "$duration" "$INTERVAL" "/home/intp/intp" "$gcg")
     [ -z "$cmd" ] && { warn "no in-guest cmd for variant=$variant"; return 1; }
     log "    [in-guest vm] $cmd  (guest cgroup=${gcg:-none} pid=$gpid)"
-    ssh -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
+    ssh "${VMG_SSH_OPTS[@]}" \
         -i "$tmpdir/key" -p "$sshport" intp@127.0.0.1 \
         "sudo bash -lc '$cmd > /tmp/profiler.tsv 2>&1'" &
     local prof_pid=$!
     wait_pid_timeout "$prof_pid" $((duration + 60)) "in-guest-vm/$variant" || true
-    scp -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
+    scp "${VMG_SSH_OPTS[@]}" \
         -i "$tmpdir/key" -P "$sshport" \
         intp@127.0.0.1:/tmp/profiler.tsv "$outfile" 2>/dev/null \
         || warn "scp of profiler.tsv from vm-guest failed"
@@ -4040,7 +4068,7 @@ run_profiler() {
             [ -z "$tmpdir" ] || [ -z "$sshport" ] && { warn "vm-full state missing"; echo 0 > "$outfile.samples"; return 1; }
             sleep "$duration"
             sleep 5  # allow profiler to flush
-            scp -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
+            scp "${VMG_SSH_OPTS[@]}" \
                 -i "$tmpdir/key" -P "$sshport" \
                 intp@127.0.0.1:/opt/results/profiler.tsv "$outfile" 2>/dev/null \
                 || warn "scp profiler.tsv from vm-full failed"
