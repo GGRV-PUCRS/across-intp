@@ -1898,11 +1898,12 @@ _cgroup_limits() {
     printf '%s %s' "$(cat "$cg/memory.max" 2>/dev/null)" "$(cat "$cg/memory.swap.max" 2>/dev/null)"
 }
 
-# _workdir_of_run ENV NAME: "path<TAB>fstype<TAB>source" of where the run's
-# stressors write. With INTP_BENCH_WORKDIR=engine it describes the engine's
-# own storage (driver and the filesystem under it); VM guests use their disk.
+# _workdir_of_run ENV NAME [PID]: "path<TAB>fstype<TAB>source" of where the
+# run's stressors write. With INTP_BENCH_WORKDIR=engine it describes the
+# engine's own storage (driver and the filesystem under it; the driver falls
+# back to the type of the workload's root mount); VM guests use their disk.
 _workdir_of_run() {
-    local env="$1" name="$2"
+    local env="$1" name="$2" pid="${3:-}"
     case "$env" in
         bare|container|container-podman|container-lxc|container-k8s) ;;
         *) printf 'guest\t\t'; return 0 ;;
@@ -1926,7 +1927,14 @@ _workdir_of_run() {
                 drv="pool $pool: $("$LXC_BIN" storage show "$pool" 2>/dev/null | awk '/^driver:/{print $2}')"
                 dir=$("$LXC_BIN" storage get "$pool" source 2>/dev/null)
             fi ;;
+        container-k8s)
+            local ci; ci=$("$CRICTL" info 2>/dev/null)
+            dir=$(printf '%s' "$ci" | grep -oE '"containerdRootDir": *"[^"]*"' | head -1 | sed -E 's/.*"([^"]*)"$/\1/')
+            drv=$(printf '%s' "$ci" | grep -oE '"snapshotter": *"[^"]*"' | head -1 | sed -E 's/.*"([^"]*)"$/\1/') ;;
     esac
+    if [ -z "$drv" ] && [ "$env" != "bare" ] && [ -n "$pid" ] && [ "$pid" != "0" ]; then
+        drv=$(findmnt -N "$pid" -no FSTYPE / 2>/dev/null)
+    fi
     local fs="" src=""
     if [ -n "$dir" ] && [ -e "$dir" ]; then
         fs=$(findmnt -no FSTYPE -T "$dir" 2>/dev/null)
@@ -4541,7 +4549,7 @@ run_one() {
     if [ "$DRY_RUN" -eq 0 ]; then
         read -r _mem_max _swap_max <<< "$(_cgroup_limits "$wl_cgroup" "$wl_pid")"
     fi
-    IFS=$'\t' read -r _wd_path _wd_fstype _wd_source <<< "$(_workdir_of_run "$env" "$cname")"
+    IFS=$'\t' read -r _wd_path _wd_fstype _wd_source <<< "$(_workdir_of_run "$env" "$cname" "$wl_pid")"
 
     # Propagate env / variant / outdir / container name so launch_workload and
     # run_profiler can dispatch to in-guest / full deployments without changing
