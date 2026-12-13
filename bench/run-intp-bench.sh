@@ -2290,8 +2290,10 @@ launch_workload_container_k8s() {
         limits:"
         [ -n "$BENCH_CPUS" ] && limits_yaml="$limits_yaml
           cpu: \"$BENCH_CPUS\""
+        # In bytes: Kubernetes reads "41G" as 41e9 (G = 10^9), where docker,
+        # podman, Incus and qemu read 41 GiB; the pod got 7 % less memory.
         [ -n "$BENCH_MEM" ]  && limits_yaml="$limits_yaml
-          memory: \"$BENCH_MEM\""
+          memory: \"$(numfmt --from=iec "$BENCH_MEM")\""
     fi
 
     # In-pod command mirrors the docker on-the-fly install: try stress-ng, else
