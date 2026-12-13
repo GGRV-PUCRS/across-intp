@@ -3,7 +3,13 @@
 # figure PDFs from the consolidated data archive.
 #
 # Usage:
-#   bench/render-jsa-paper-figures.sh [DATA_ROOT] [OUT_DIR]
+#   bench/render-jsa-paper-figures.sh [--all-runs] [DATA_ROOT] [OUT_DIR]
+#
+# The runs listed in provenance/excluded-runs.tsv (profiler attached to the
+# wrong target) are left out of every analysis; the archive itself is not
+# modified. The list is checked against the data first, and the render stops
+# if they disagree. --all-runs keeps those runs (INTP_ALL_RUNS=1), which
+# reproduces the figures of the manuscript before that correction.
 #
 # Defaults:
 #   DATA_ROOT = $HOME/IntP-JSA-consolidated-data
@@ -20,6 +26,12 @@
 
 set -euo pipefail
 
+ALL_RUNS=0
+if [[ "${1:-}" == "--all-runs" ]]; then
+    ALL_RUNS=1; shift
+fi
+if [[ $ALL_RUNS -eq 1 ]]; then export INTP_ALL_RUNS=1; else unset INTP_ALL_RUNS; fi
+
 DATA="${1:-$HOME/IntP-JSA-consolidated-data}"
 OUT="${2:-$HOME/paper/figs}"
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -29,6 +41,11 @@ FARM1=/tmp/jsa-camp-01                   # 01-tier-a-cross-deployment
 FARM2=/tmp/jsa-camp-02                   # 02-w5-colocation
 
 cd "$REPO"
+echo "== excluded runs (provenance/excluded-runs.tsv)"
+python3 bench/check-excluded-runs.py "$DATA/final/01-tier-a-cross-deployment" "$DATA/final/02-w5-colocation"
+if [[ $ALL_RUNS -eq 1 ]]; then
+    echo "--all-runs: the listed runs are KEPT (manuscript version before the correction)"
+fi
 rm -rf "$WORK" "$FARM1" "$FARM2"
 mkdir -p "$WORK" "$OUT"
 cp -rs "$DATA/final/01-tier-a-cross-deployment" "$FARM1"
@@ -49,7 +66,13 @@ diff_check() { # diff_check <fresh> <reference> <label>
     fi
 }
 
-echo "== [1/9] derived TSVs: cross-deployment tagged (camp 01)"
+echo "== [1/9] derived TSVs: cross-deployment plain + tagged (camp 01)"
+# Figure 2 reads cross-deployment.tsv. The archive's copy predates the
+# app16/app17 rows and the exclusions, so it is regenerated in the farm; the
+# symlink is removed first so the write cannot reach the archive.
+rm -f "$FARM1/cross-deployment.tsv"
+python3 bench/analyze-cross-deployment.py "$FARM1" \
+    --out "$WORK/cross-deployment-plain.md" >/dev/null
 python3 bench/analyze-cross-deployment.py "$FARM1" --tag-status \
     --out "$WORK/cross-deployment-report.md" >/dev/null
 diff_check "$FARM1/cross-deployment-tagged.tsv" \
@@ -68,15 +91,13 @@ cp "$WORK/figset1/Figure_14.pdf" "$WORK/fig_preempt.pdf"
 echo "== [3/9] fig_arch (no data)"
 python3 bench/plot/plot-fig-arch.py --out "$WORK/fig_arch.pdf"
 
-echo "== [4/9] fig_cadence (merged three-row: pooled + per-env + sensitivity)"
+echo "== [4/9] fig_cadence (merged: pooled + sensitivity)"
 # --out must be passed explicitly: its default mkdir trips over the repo's
-# dangling 'results' symlink. --by-env-tsv adds the R2 per-environment
-# deviation row (banked by-env TSV reproduced exactly by
-# analyze-cadence.py --by-env; see s16 R2 in DECISIONS-sim-experiments.md).
+# dangling 'results' symlink. No --by-env-tsv: the manuscript's figure has no
+# per-environment row, and the archive does not carry that TSV.
 python3 bench/plot/plot-cadence-curves.py \
     "$DATA/final/03-cadence-sweep/cadence-fidelity.tsv" \
-    --out "$WORK/cadence-scratch" --jsa-merged "$WORK/fig_cadence.pdf" \
-    --by-env-tsv "$DATA/final/03-cadence-sweep/cadence-fidelity-by-env.tsv"
+    --out "$WORK/cadence-scratch" --jsa-merged "$WORK/fig_cadence.pdf"
 
 echo "== [5/9] fig_overhead (F9 JSA style; all side outputs redirected)"
 python3 bench/analyze-cadence-overhead.py "$DATA/final/06-cadence-overhead-F9" \
@@ -225,6 +246,13 @@ print(f"  fig_truthscore Y5/Y6 IASA means + EVEN lines: {'OK' if ok else 'MISSIN
 t = pymupdf.open(f"{out}/fig_idi_decomp.pdf")[0].get_text()
 ok = all(s in t for s in ("8371", "3348", "6074", "4957", "3378", "3466"))
 print(f"  fig_idi_decomp closed-form + final-interval values: {'OK' if ok else 'MISSING -- CHECK'}")
+import os
+# Incus values that differ with and without provenance/excluded-runs.tsv.
+t = pymupdf.open(f"{out}/fig_preempt.pdf")[0].get_text().split()
+kept, dropped = ("+535", "+994", "+20k", "+695"), ("+540", "+21k", "+705")
+want, other = (kept, dropped) if os.environ.get("INTP_ALL_RUNS") == "1" else (dropped, kept)
+ok = all(s in t for s in want) and not any(s in t for s in other)
+print(f"  fig_preempt Incus column {want}: {'OK' if ok else 'MISSING -- CHECK'}")
 for name, want in (("fig_fingerprint_v33", ("v3.3", "unavailable")),
                    ("fig_fingerprint_v21_prefix", ("v2.1", "pre-fix, not interpreted"))):
     t = pymupdf.open(f"{out}/{name}.pdf")[0].get_text()
