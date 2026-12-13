@@ -437,11 +437,24 @@ def mbw_scale(rundir):
     return 1.0
 
 
+def _run_notes(rundir):
+    """The harness's ';'-separated notes for a run (run.json), or ''."""
+    try:
+        with open(os.path.join(rundir, "run.json")) as fh:
+            return str(json.load(fh).get("notes") or "")
+    except (OSError, ValueError):
+        return ""
+
+
 def rep_summary(rundir):
     """Per-run medians for whichever metrics the capture carries (prefers
     portable.tsv's 13-metric superset, else profiler.tsv's 7), plus the GT keys
-    and gt_llcmr, plus avail_<metric> flags. Reused by every adjudicator."""
+    and gt_llcmr, plus avail_<metric> flags. Reused by every adjudicator.
+    A run the harness flagged workload_not_running (its workload never started
+    or died before the measurement) summarizes to {}, like a run with no files."""
     out = {}
+    if "workload_not_running" in _run_notes(rundir):
+        return out
     cap = None
     for fn in ("portable.tsv", "profiler.tsv"):
         p = os.path.join(rundir, fn)

@@ -1772,6 +1772,15 @@ launch_workload_bare() {
     echo $!
 }
 
+# Prefix for a container command: install PKG from the distro mirror only when
+# the image lacks BIN. The bench image (bench/setup/Dockerfile.bench) already
+# ships stress-ng and iperf3; on a host that could not reach a mirror the
+# unconditional `apt-get update` never returned and the workload never started.
+_ensure_cmd() {
+    local bin="$1" pkg="${2:-$1}"
+    printf 'command -v %s >/dev/null 2>&1 || { apt-get update -qq && apt-get install -y -qq %s >/dev/null; } && ' "$bin" "$pkg"
+}
+
 launch_workload_container() {
     local logfile="$1" duration="$2" args="$3" name="$4"
     CURRENT_WORKLOAD_CGROUP=""
@@ -1828,7 +1837,7 @@ launch_workload_container() {
         fi
         docker run --rm -d --name "$name" --pid=host --network host \
             "$CONTAINER_IMAGE" \
-            bash -c "apt-get update -qq && apt-get install -y -qq iperf3 >/dev/null && iperf3 -c $guest_ip -p $port -t $duration -B $host_ip $proto_flag -i 0 --connect-timeout 2000 $extra" \
+            bash -c "$(_ensure_cmd iperf3)iperf3 -c $guest_ip -p $port -t $duration -B $host_ip $proto_flag -i 0 --connect-timeout 2000 $extra" \
             > "$logfile" 2>&1 \
             || { warn "container veth: docker run (iperf3 client) failed"; echo 0; return 1; }
         _publish_caps_applied "$logfile" "n/a"
@@ -1881,7 +1890,7 @@ launch_workload_container() {
         fi
         docker run --rm -d --name "$name" --pid=host --network host \
             "${parity_args[@]}" "${extra_caps[@]}" "$CONTAINER_IMAGE" \
-            bash -c "apt-get update -qq && apt-get install -y -qq redis-server >/dev/null && exec redis-server --port $rport --save '' --appendonly no --protected-mode no --maxmemory 2gb --maxmemory-policy allkeys-lru" \
+            bash -c "$(_ensure_cmd redis-server)exec redis-server --port $rport --save '' --appendonly no --protected-mode no --maxmemory 2gb --maxmemory-policy allkeys-lru" \
             > "$logfile" 2>&1 \
             || { warn "container redis: docker run failed"; echo 0; return 1; }
         _publish_caps_applied "$logfile" "$caps_status"
@@ -1908,7 +1917,7 @@ launch_workload_container() {
         "${parity_args[@]}" \
         "${extra_caps[@]}" \
         "$CONTAINER_IMAGE" \
-        bash -c "apt-get update -qq && apt-get install -y -qq stress-ng >/dev/null && stress-ng $args --timeout ${duration}s --metrics-brief" \
+        bash -c "$(_ensure_cmd stress-ng)stress-ng $args --timeout ${duration}s --metrics-brief" \
         > "$logfile" 2>&1 \
         || {
             warn "[parity/container] docker run with --cpus/--memory failed; retrying without parity caps"
@@ -1918,7 +1927,7 @@ launch_workload_container() {
                 --network host \
                 "${extra_caps[@]}" \
                 "$CONTAINER_IMAGE" \
-                bash -c "apt-get update -qq && apt-get install -y -qq stress-ng >/dev/null && stress-ng $args --timeout ${duration}s --metrics-brief" \
+                bash -c "$(_ensure_cmd stress-ng)stress-ng $args --timeout ${duration}s --metrics-brief" \
                 > "$logfile" 2>&1
         }
     _publish_caps_applied "$logfile" "$caps_status"
@@ -1998,7 +2007,7 @@ launch_workload_container_podman() {
         "${parity_args[@]}" \
         "${extra_caps[@]}" \
         "$PODMAN_IMAGE" \
-        bash -c "apt-get update -qq && apt-get install -y -qq stress-ng >/dev/null && stress-ng $args --timeout ${duration}s --metrics-brief" \
+        bash -c "$(_ensure_cmd stress-ng)stress-ng $args --timeout ${duration}s --metrics-brief" \
         > "$logfile" 2>&1 \
         || {
             warn "[parity/container-podman] $PODMAN_BIN run with --cpus/--memory failed; retrying without parity caps"
@@ -2008,7 +2017,7 @@ launch_workload_container_podman() {
                 --network host \
                 "${extra_caps[@]}" \
                 "$PODMAN_IMAGE" \
-                bash -c "apt-get update -qq && apt-get install -y -qq stress-ng >/dev/null && stress-ng $args --timeout ${duration}s --metrics-brief" \
+                bash -c "$(_ensure_cmd stress-ng)stress-ng $args --timeout ${duration}s --metrics-brief" \
                 > "$logfile" 2>&1
         }
     _publish_caps_applied "$logfile" "$caps_status"
@@ -2038,6 +2047,21 @@ launch_workload_container_podman() {
 # for non-k8s campaigns it is heavy idle interference and MUST be stopped
 # (host-services.sh quiesce), and a container-k8s campaign keeps it
 # (run-big-batch.sh keep-set).
+# k8s object names must be RFC 1123 labels (lowercase alnum + '-', <=63 chars,
+# start/end alnum). The bench run name contains '_' (app10_search) and '.'
+# (v2.1) which are invalid, so sanitize: lowercase, map any non-[a-z0-9-] to
+# '-', collapse/trim dashes, and cap length keeping the unique tail. The
+# launcher and stop_workload must both use this, or the delete misses the pod.
+_k8s_pod_name() {
+    local pod
+    pod=$(printf 'intp-k8s-%s' "$1" | tr '[:upper:]' '[:lower:]' \
+            | tr -c 'a-z0-9-' '-' | sed -E 's/-+/-/g; s/^-+//; s/-+$//')
+    # Cap to the 63-char RFC 1123 limit (keep the unique tail) ONLY if over.
+    # Avoid bash "${x: -n}", which empties strings shorter than n on bash 5.2.
+    [ "${#pod}" -gt 63 ] && pod=$(printf '%s' "$pod" | tail -c 63 | sed -E 's/^-+//')
+    printf '%s\n' "$pod"
+}
+
 launch_workload_container_k8s() {
     local logfile="$1" duration="$2" args="$3" name="$4"
     CURRENT_WORKLOAD_CGROUP=""
@@ -2046,16 +2070,8 @@ launch_workload_container_k8s() {
         warn "compose suites unsupported in container-k8s (3-class coverage: bare/container/vm-guest)"
         echo 0; return 1
     fi
-    # k8s object names must be RFC 1123 labels (lowercase alnum + '-', <=63 chars,
-    # start/end alnum). The bench run name contains '_' (app10_search) and '.'
-    # (v2.1) which are invalid, so sanitize: lowercase, map any non-[a-z0-9-] to
-    # '-', collapse/trim dashes, and cap length keeping the unique tail.
     local pod
-    pod=$(printf 'intp-k8s-%s' "$name" | tr '[:upper:]' '[:lower:]' \
-            | tr -c 'a-z0-9-' '-' | sed -E 's/-+/-/g; s/^-+//; s/-+$//')
-    # Cap to the 63-char RFC 1123 limit (keep the unique tail) ONLY if over.
-    # Avoid bash "${x: -n}", which empties strings shorter than n on bash 5.2.
-    [ "${#pod}" -gt 63 ] && pod=$(printf '%s' "$pod" | tail -c 63 | sed -E 's/^-+//')
+    pod="$(_k8s_pod_name "$name")"
     if [ "$DRY_RUN" -eq 1 ]; then
         log "DRY: $KUBECTL apply -f - (Pod/$pod ns=$K8S_NS image=$K8S_IMAGE) stress-ng $args --timeout ${duration}s"
         log "DRY:   resolve host PID via $CRICTL inspect (.info.pid)"
@@ -3096,7 +3112,7 @@ stop_workload() {
             # Mirrors the docker/podman arm: force-delete the pod (and its
             # containerd scope cgroup) whether finished or still Running.
             # restartPolicy Never means it won't relaunch. Best-effort.
-            "$KUBECTL" delete pod "intp-k8s-$name" -n "$K8S_NS" \
+            "$KUBECTL" delete pod "$(_k8s_pod_name "$name")" -n "$K8S_NS" \
                 --force --grace-period=0 >/dev/null 2>&1 || true
             ;;
         container-lxc)
@@ -3848,6 +3864,38 @@ resolve_pid_cgroup() {
     [ -n "$cgrel" ] && [ -d "/sys/fs/cgroup$cgrel" ] && printf '%s\n' "/sys/fs/cgroup$cgrel"
 }
 
+# Container launchers return once the engine reports a PID, before the command
+# inside reaches the workload, and a container whose workload never started
+# (an install that hung, a pod OOM-killed whole) read as an idle tenant. True
+# when a workload process lives in the workload's cgroup tree.
+_workload_running() {
+    local pid="$1" cg="${2:-}" p comm
+    [ -n "$cg" ] || cg="$(resolve_pid_cgroup "$pid")"
+    [ -n "$cg" ] && [ -d "$cg" ] || return 1
+    while read -r p; do
+        comm=$(cat "/proc/$p/comm" 2>/dev/null) || continue
+        case "$comm" in stress-ng*|iperf3|redis-server) return 0 ;; esac
+    done < <(find "$cg" -name cgroup.procs -exec cat {} + 2>/dev/null)
+    return 1
+}
+
+# Best-effort copy of a container's own output into the run's workload log:
+# docker and podman run detached with --rm, so their log is otherwise lost.
+_save_container_log() {
+    local env="$1" name="$2" logfile="$3"
+    {
+        echo "--- engine log at $(date -Iseconds) ---"
+        case "$env" in
+            container) docker logs "$name" ;;
+            container-podman) "$PODMAN_BIN" logs "$name" ;;
+            container-k8s) "$KUBECTL" logs "$(_k8s_pod_name "$name")" -n "$K8S_NS"
+                           "$KUBECTL" get pod "$(_k8s_pod_name "$name")" -n "$K8S_NS" \
+                               -o jsonpath='{.status.containerStatuses[0].state}{"\n"}' ;;
+            container-lxc) "$LXC_BIN" info "$(_lxc_instance_name "$name")" ;;
+        esac
+    } >> "$logfile" 2>&1 || true
+}
+
 run_profiler_v3_3() {
     # V3.3 (eBPF c-abi-cgroup). Cloned verbatim from run_profiler_v3_2 but
     # invokes V3_3_BIN and passes --no-diag-cols EXACTLY where v3.2 passes
@@ -4236,6 +4284,20 @@ run_one() {
 
     [ "$DRY_RUN" -eq 0 ] && sleep "$WARMUP"
 
+    # The run still goes ahead (same timing for the campaign), but it carries the
+    # note, rc=1, and intp_metrics.rep_summary leaves it out of every analysis.
+    case "$env" in
+        container|container-podman|container-lxc|container-k8s)
+            if [ "$DRY_RUN" -eq 0 ] && [[ "$wl_args" != COMPOSE:* ]] \
+               && ! _workload_running "$wl_pid" "$wl_cgroup"; then
+                warn "$env/$variant/$stage/$wl_id rep=$rep: no workload process after the ${WARMUP}s warmup (see $wl_log)"
+                _save_container_log "$env" "$cname" "$wl_log"
+                notes="${notes:+$notes;}workload_not_running"
+                run_rc=1
+            fi
+            ;;
+    esac
+
     # Propagate env / variant / outdir / container name so launch_workload and
     # run_profiler can dispatch to in-guest / full deployments without changing
     # the existing caller signatures.
@@ -4247,6 +4309,13 @@ run_one() {
     start_groundtruth "$outdir" "$duration" "$wl_pid"
     run_profiler "$variant" "$prof" "$duration" "$wl_pid" "$wl_cgroup" || true
     stop_groundtruth "$outdir"
+
+    # The profilers resolve a container's cgroup from its PID themselves, after
+    # target_scope was set above; take the scope they actually used from the
+    # capture's "# variant=... scope=..." header when there is one.
+    local _hdr_scope
+    _hdr_scope=$(sed -n '1s/^# variant=[^ ]* scope=\([^ ]*\).*/\1/p' "$prof" 2>/dev/null)
+    [ -n "$_hdr_scope" ] && target_scope="${_hdr_scope/#cgroup=/cgroup:}"
 
     [ "$DRY_RUN" -eq 0 ] && sleep "$COOLDOWN"
     local stop_rc=0
