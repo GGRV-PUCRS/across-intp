@@ -70,8 +70,9 @@ Running `intp` inside a KVM guest (D29) found that the `llcocc` proxy of
 v2 and v2.1, which stands in for resctrl, measured only the microseconds
 between two reads instead of repeating `llcmr`. No SBAC-PAD row uses it.
 In the JSA campaign it is the v2.1 `llcocc` of the KVM guest; the
-corrected value is the `llcmr` of the same row, so it can be rebuilt from
-the archived data. D29 also records two guest effects that bear on
+corrected value is the `llcmr` of the same row, and the analysis rebuilds
+it from the archived data (D31, `llcocc-proxy` in the figure map below).
+D29 also records two guest effects that bear on
 in-guest LLC readings: v3.3 counts the guest's cache events in steps of
 100 000 per CPU, and the bench's LLC workloads size their buffer from the
 16 MiB L3 that QEMU advertises to the guest.
@@ -130,28 +131,29 @@ Scripts live under `bench/`; inputs are paths inside
 `IntP-JSA-consolidated-data/final/`. "Output" names the file the script
 writes when it differs from the manuscript's file name.
 
-| Manuscript | File | Script | Input | Output | Provenance tables |
+| Manuscript | File | Script | Input | Output | Corrections |
 | --- | --- | --- | --- | --- | --- |
 | Figure 1, attribution path | `fig_arch.pdf` | `plot/plot-fig-arch.py --attribution-only` | none (schematic) | | none |
 | Figure 2, faithfulness | `fig_faithfulness.pdf` | `plot/plot-fig6-v2-jsa.py` | `01-tier-a-cross-deployment/cross-deployment.tsv` (regenerated, see below) and `docs/reports/W4-faithfulness-r2.md` (repository) | `Figure_6_v2.pdf` | excluded-runs, mbw-ceiling |
 | Figure 3, `membw_est` | `fig_membwproxy.pdf` | `plot/plot-fig2-3-4-6-8-jsa.py --tag-status` | `01-tier-a-cross-deployment/` | `Figure_4.pdf` | excluded-runs |
 | Figure 4, preemption | `fig_preempt.pdf` | `plot/plot-fig2-3-4-6-8-jsa.py --tag-status` | `01-tier-a-cross-deployment/` | `Figure_14.pdf` | excluded-runs, mbw-ceiling |
-| Figure 5, victim delta | `fig_victim.pdf` | `plot/plot-fig11-fig12-jsa.py` | `02-w5-colocation/w5-victim-delta-tagged.tsv` (regenerated, see below; C39) | `Figure_11.pdf` | excluded-runs, mbw-ceiling |
-| Figure 6, in-guest metrics | `fig_vmproxy.pdf` | `plot/plot-fig11-fig12-jsa.py` | `02-w5-colocation/w5-victim-delta-tagged.tsv` (regenerated, see below; C39) | `Figure_12.pdf` | excluded-runs, mbw-ceiling |
+| Figure 5, victim delta | `fig_victim.pdf` | `plot/plot-fig11-fig12-jsa.py` | `02-w5-colocation/w5-victim-delta-tagged.tsv` (regenerated, see below; C39) | `Figure_11.pdf` | excluded-runs, mbw-ceiling, llcocc-proxy |
+| Figure 6, in-guest metrics | `fig_vmproxy.pdf` | `plot/plot-fig11-fig12-jsa.py` | `02-w5-colocation/w5-victim-delta-tagged.tsv` (regenerated, see below; C39) | `Figure_12.pdf` | excluded-runs, mbw-ceiling, llcocc-proxy |
 | Figure 7, overhead | `fig_overhead.pdf` | `analyze-cadence-overhead.py --jsa-style` | `06-cadence-overhead-F9/` | | none |
-| Figure 8, sampling interval | `fig_cadence.pdf` | `plot/plot-cadence-curves.py --jsa-merged` | `03-cadence-sweep/cadence-fidelity.tsv` | | none |
-| Figure 9, reliability levels | `fig_claimclass.pdf` | `plot/plot-fig2-3-4-6-8-jsa.py --tag-status` | `01-tier-a-cross-deployment/` | `Figure_8.pdf` | excluded-runs, mbw-ceiling |
+| Figure 8, sampling interval | `fig_cadence.pdf` | `plot/plot-cadence-curves.py --jsa-merged` | `cadence-fidelity.tsv` from `analyze-cadence.py 03-cadence-sweep/` (regenerated, see below; D31) | | llcocc-proxy |
+| Figure 9, reliability levels | `fig_claimclass.pdf` | `plot/plot-fig2-3-4-6-8-jsa.py --tag-status` | `01-tier-a-cross-deployment/` | `Figure_8.pdf` | excluded-runs, mbw-ceiling, llcocc-proxy |
 | Figure 10, decision procedure | | none: TikZ in the manuscript | none | | none |
 | Figure S1, pipeline | `fig_pipeline.pdf` | `plot/plot-fig-pipeline.py` | none (schematic) | | none |
-| Figure S2, anomaly | `fig_anomaly.pdf`, `figA_anomaly_v33.pdf` | `plot/plot-fig9-a3-jsa.py` | `01-tier-a-cross-deployment/aggregate-means.tsv` (from `plot/make-aggregate-means.py`) | `Figure_9.pdf`, `Figure_A3.pdf` | excluded-runs |
+| Figure S2, anomaly | `fig_anomaly.pdf`, `figA_anomaly_v33.pdf` | `plot/plot-fig9-a3-jsa.py` | `01-tier-a-cross-deployment/aggregate-means.tsv` (from `plot/make-aggregate-means.py`) | `Figure_9.pdf`, `Figure_A3.pdf` | excluded-runs, llcocc-proxy |
 | Figure S3, real applications | `fig_fingerprint_v33.pdf` | `plot/plot-tierb-fingerprint.py --variants v3.3` | `04-tier-b-realapps/` and `05-tier-c-dsb/` via `analyze-tierb.py --tag-status` | | none |
 | Figure S4, availability | `fig_availability.pdf` | `plot/plot-fig2-3-4-6-8-jsa.py --tag-status` | `01-tier-a-cross-deployment/` | `Figure_2.pdf` | excluded-runs |
 
-"Provenance tables" names the corrections, kept under
-[provenance/](provenance/), that reach the figure through its input; the
-archive itself is never modified. `bench/intp_metrics.py` applies both, in the
-per-run summary every analysis shares, and the scripts that read captures
-directly skip the excluded runs too:
+"Corrections" names what the analysis applies to the archived data on the way
+to the figure; the archive itself is never modified. The first two are tables
+under [provenance/](provenance/), and the third is read from each capture's
+own header. `bench/intp_metrics.py` applies all three in the code every
+analysis shares, and the scripts that read captures directly follow the same
+rules:
 
 - `mbw-ceiling.tsv` rescales the banked v3.3 `mbw` cells measured against a
   placeholder ceiling (C39). `INTP_MBW_RAW=1` undoes it.
@@ -165,6 +167,15 @@ directly skip the excluded runs too:
   darker) and Figure S2 (the panel titles' p-values), and the cpu range of
   Section 6.1.1 (from `bench/analyze-host-agreement.py`); the other figures are
   pixel-identical.
+- `llcocc-proxy`: where a capture's header declares the miss-ratio proxy as
+  its `llcocc` backend (v2.1 in the KVM guest, 372 captures), `llcocc` is
+  rebuilt as the `llcmr` of the same row, clamped at 99 (D31). That is what
+  the proxy returns since its fix; the archived readings came from a window
+  of microseconds (D29). `INTP_LLCOCC_RAW=1` keeps the archived readings. It
+  changes Figure 8 (the pooled `llcocc` of the C variant on the streaming
+  workload deviates by up to 9 % instead of 10 %) and Figure S2 (the KVM
+  guest box of the C variant's `llcocc` panel, from above bare metal to below
+  it); Figures 5, 6 and 9 take the rebuilt cells and are pixel-identical.
 
 The sequence below also renders `fig_psi.pdf`, `fig_fingerprint_v21_prefix.pdf`
 and the graphical abstract, which are not in the revised manuscript.
@@ -201,7 +212,8 @@ D=../jsa-data/IntP-JSA-consolidated-data/final
 OUT=../jsa-figs; mkdir -p "$OUT"
 
 # Excluded runs (provenance/excluded-runs.tsv) against the data; prefix every
-# command below with INTP_ALL_RUNS=1 to keep them (pre-correction figures).
+# command below with INTP_ALL_RUNS=1 to keep them, and with INTP_LLCOCC_RAW=1
+# to keep the archived llcocc proxy readings (pre-correction figures).
 python3 bench/check-excluded-runs.py $D/01-tier-a-cross-deployment $D/02-w5-colocation
 
 # Derived tables. The first call rewrites the archive's cross-deployment.tsv,
@@ -215,11 +227,12 @@ python3 bench/plot/make-aggregate-means.py $D/01-tier-a-cross-deployment \
 python3 bench/analyze-tierb.py $D/04-tier-b-realapps --tag-status --tsv $OUT/fp-tierb.tsv --out $OUT/tierb.md
 python3 bench/analyze-tierb.py $D/05-tier-c-dsb --tag-status --tsv $OUT/fp-tierc.tsv --out $OUT/tierc.md
 { cat $OUT/fp-tierb.tsv; tail -n +2 $OUT/fp-tierc.tsv; } > $OUT/fingerprints-tagged.tsv
+python3 bench/analyze-cadence.py $D/03-cadence-sweep --tsv $OUT/cadence-fidelity.tsv --out $OUT/cadence.md
 
 # Figures (file names per the map above)
 python3 bench/plot/plot-fig2-3-4-6-8-jsa.py $D/01-tier-a-cross-deployment --tag-status --out $OUT/set1
 python3 bench/plot/plot-fig-arch.py --attribution-only --out $OUT/fig_arch.pdf
-python3 bench/plot/plot-cadence-curves.py $D/03-cadence-sweep/cadence-fidelity.tsv \
+python3 bench/plot/plot-cadence-curves.py $OUT/cadence-fidelity.tsv \
     --out $OUT/cadence --jsa-merged $OUT/fig_cadence.pdf
 python3 bench/analyze-cadence-overhead.py $D/06-cadence-overhead-F9 --tsv $OUT/overhead.tsv \
     --out $OUT/overhead.md --fig $OUT/overhead --jsa-style $OUT/fig_overhead.pdf
@@ -243,13 +256,15 @@ of Figure 9). The manuscript's Figure S3 printed "isk" for "disk"; the render
 does not. Details in DECISIONS.md D22, item 4. Matplotlib embeds a creation
 date in every PDF, so no file is byte-identical.
 
-`bench/render-jsa-paper-figures.sh [--all-runs] DATA_ROOT OUT_DIR` runs the
-same steps against the extracted archive without writing into it (symlink
-farms under `/tmp`); it regenerates `cross-deployment.tsv` in the farm and
-renders Figure 8 without a per-environment row, as the sequence above does.
-Its simulation figures (`fig_truthscore`, `fig_idi_decomp`, the oracle
-figures) read the IADA results under `bench/iada/results/` and, for
-`fig_idi_decomp`, the S3 work tree, which the data record does not carry.
+`bench/render-jsa-paper-figures.sh [--all-runs] [--raw-llcocc] DATA_ROOT OUT_DIR`
+runs the same steps against the extracted archive without writing into it
+(symlink farms and a staging directory under `/tmp`, or under `JSASTAGE`); it
+regenerates `cross-deployment.tsv` in the farm and renders Figure 8 without a
+per-environment row, as the sequence above does. With both options it renders
+the figures as they were before C42 and D31. Its simulation figures
+(`fig_truthscore`, `fig_idi_decomp`, the oracle figures) read the IADA results
+under `bench/iada/results/`. It ends by checking values printed in the
+figures, through `pymupdf` or, without it, `pdftotext`.
 
 ### Requirements to re-run the campaigns
 

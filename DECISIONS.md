@@ -1249,3 +1249,121 @@ switched once per second itself. intp's copy read 1.004 on a quiet host,
 1.006 with two ssh logins injected into the profiler's window (the sums
 read 1.034), and 1.048 with `SWITCH_FREQ=0` (medians of 145 and 152).
 Nothing in the archives is re-measured.
+
+## D31 - The guest llcocc proxy is rebuilt from the archived llcmr in the analysis (2026-12-14)
+
+D29 left the re-analysis of the archived proxy readings pending. This
+entry does it in the analysis code. Nothing is re-measured and the
+archive is not modified.
+
+*Rule.* A capture whose header names `proxy_from_miss_ratio` as the
+`llcocc` backend (status `PROXY` in `parse_backend_status`) gets its
+`llcocc` replaced, row by row, by the `llcmr` of the same row clamped to
+0 to 99. That is what the fixed proxy returns (D29). Captures with any
+other `llcocc` backend are untouched. `INTP_LLCOCC_RAW=1` keeps the
+archived readings, as `INTP_MBW_RAW=1` does for C39 and `INTP_ALL_RUNS=1`
+for C42.
+
+*Where.* `bench/intp_metrics.py` applies it in `parse_capture`, which
+the analyzers share (`analyze-cross-deployment.py`, `analyze-tierb.py`,
+`analyze-cadence.py`, `analyze-portable.py`, `analyze-faithfulness.py`,
+`analyze-host-agreement.py`). The scripts that read captures on their
+own call the same two helpers, `llcocc_is_reconstructed` and
+`llcocc_from_llcmr`: `plot/make-aggregate-means.py`,
+`plot/plot-p2-15metric.py`, `plot/plot-fig2-3-4-6-8-jsa.py`,
+`iada/scripts/campaign-to-trainsets.py` and `convert-profiler-to-meyer.py`.
+`ci/tests/test_llcocc_reconstruction.py` runs each reader on a guest
+capture of the archive, with and without the variable.
+
+*Affected data.* Of the 3402 captures under `final/`, 372 declare the
+proxy, all of v2.1 in the KVM guest: 84 in campaign 01, 156 in 02, 72 in
+03, 48 in 04 and 12 in 05. They hold 61 116 samples once the first of
+each capture is dropped, as the analysis does. The archived proxy equals
+the clamped `llcmr` in 10 272 of them and differs in 50 844, by a median
+of 5 points (90th percentile 19, maximum 89). No row has one of the two
+metrics without the other, and no `llcmr` exceeds 99. The v3.3 `nets`
+proxy, the other `PROXY` status of the archive, is unrelated.
+
+*Effect on the JSA* (the archive analysed with and without
+`INTP_LLCOCC_RAW=1`; figure numbers of the revised manuscript):
+
+- Sampling interval (Section 6.4.2, Figure 8): the pooled `llcocc` of
+  v2.1 on app05_streaming deviates from its 0.1 s reading by up to 9 %,
+  not 10 %, so the range over variants and workloads is 9 to 16 %. In
+  the guest alone, app16_cpu_oversub reads -29 % at 5 s instead of
+  -31 %. D29 called the -31 % an artifact of the defect. The defect
+  accounts for 2 points of it: the rest is the proxy itself, a miss
+  ratio, which falls with the interval on that workload (guest `llcmr`
+  -29 %) where the occupancy of the host rises.
+- Figure S2, v2.1: the KVM guest box of the `llcocc` panel moves from a
+  median of 10.4 to 2.2, from above bare metal (6.0) to below it. The
+  Kruskal-Wallis statistic of the panel does not change (p = 1.77e-09).
+- Colocation (Section 6.3.2): the guest `llcocc` deltas of the five
+  victims become their `llcmr` deltas. The guest row of the direction
+  summary goes from 4 significant cells, all rising, to 5, with 4
+  rising and 1 falling (app13_query_scan, not testable before). The
+  "16 of 17" of the text counts host cells and does not change. Figures
+  5 and 6 draw the median Cliff's delta over the victims, 1.0 before
+  and after, and are pixel-identical.
+- `cross-deployment.tsv`: the guest `llcocc` medians of five workloads
+  change (app05 86 to 87, app10 10 to 2, app13 0 to 61, app16 25 to 27,
+  app17 96 to 98.5), all still significant against bare metal; app10
+  changes sign. Three Incus rows change their BH q-value only. No
+  figure draws these cells by value: Figure 9 shows their reliability
+  level and Figure S4 their availability, both pixel-identical.
+- Real applications: the v2.1 guest `llcocc` medians of app18 to app22
+  go from 3, 15, 0, 17 and 6 to 1, 15.5, 30, 30 and 9. Figure S3 shows
+  v3.3 and does not change; `fig_fingerprint_v21_prefix.pdf`, which is
+  not in the revised manuscript, changes in those five cells.
+- Unchanged: Figures 1 to 7, 9, S1, S3 and S4 (pixel-identical), and
+  the cpu range and `llcmr` rho of Section 6.1.1, which use host
+  combinations only.
+
+*Reports.* Regenerated under `docs/reports/`, 11 lines in all:
+`p2-cadence-sweep.md` (1), `p2-cadence-sweep-by-env.md` (2),
+`w5-victim-delta.md` (1), `p2-tierb-15metric.md` (5) and
+`p2-tierc-15metric.md` (2). With `INTP_LLCOCC_RAW=1` the analyzers
+reproduce the previous text of all five. `p2-cross-deployment-15metric.md`
+and `p2-portable-15metric.md` were banked before C42 and stay as they
+are; in the second, the rule changes one cell (the guest median of v2.1
+across workloads, 10 to 27). The derived tables archived with the data
+(`cross-deployment.tsv`, `w5-victim-delta.tsv` and `cadence-fidelity.tsv`
+under `final/`, `derived/p2-realapps-combined/fingerprints.tsv`) keep the
+archived readings.
+
+*IADA.* The v2.1 transfer gate of S4
+(`bench/iada/DECISIONS-sim-experiments.md`) trains on bare metal and
+Docker and tests on the guest, so only its test sets carried the
+defective feature. Rebuilt with `INTP_LLCOCC_RAW=1`, the sets reproduce
+the banked `s4-transfer-v21.tsv` and `s4-confusion-v21.tsv` byte for
+byte: accuracy 0.644, 0.489 and 0.879 for T1, A and B. With the rule the
+gate reads 0.619, 0.449 and 0.883. The disk class loses recall in T1
+(0.872 to 0.717) and A (0.773 to 0.573), where 221 and 269 more samples
+of app13_query_scan are classified as memory; its guest `llcocc` is the
+cell that moves most, from 0 to 61. B changes by 45 samples. The three
+accuracies stay above those of v3.3 (0.508, 0.426, 0.780). S4 read the
+v2.1 gate as carrying "a real, if proxy, `llcocc` signal"; what the
+guest carries in that column is `llcmr` a second time. Outputs:
+`bench/iada/results/s4-llcocc-rebuilt-20261214/`. The S16 outputs keep
+their values as the record of that pass. The revised JSA manuscript does
+not report the gate.
+
+*Render.* `bench/render-jsa-paper-figures.sh` regenerates
+`cadence-fidelity.tsv` from the sweep instead of reading the archive's
+copy, takes `--raw-llcocc` next to `--all-runs`, and checks the rule on
+the derived tables: `llcocc` equals `llcmr` in the 84 guest rows of
+`aggregate-means.tsv` (in 11 of them with `--raw-llcocc`, where the
+regenerated cadence table must equal the archive's). With both flags it
+renders the manuscript's figures as they were before C42 and this
+entry: against the manuscript's files, with Matplotlib 3.11.1 at 150
+dpi, Figures 2, 4 to 9 and S1 to S4 are pixel-identical and Figure 3
+differs in one pixel.
+
+The same pass made the script usable away from the testbed, which it was
+not: the staging directories move with `JSASTAGE`; a missing reference
+tree is reported as skipped (it printed "VALIDATION OK"); `fig_idi_decomp`
+reads the tracked `s2-intervals.tsv`; the text checks fall back to
+`pdftotext` when `pymupdf` is missing; Figure 1 is drawn with
+`--attribution-only` (D22), pixel-identical to the manuscript's at 300
+dpi; and the two fingerprint checks look for the labels D22 introduced
+(they reported correct figures as missing).

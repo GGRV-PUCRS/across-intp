@@ -54,6 +54,10 @@ quotes directly; get explicit sign-off before editing those.**
 | `sec:results` cadence paragraph | "rises by 40 to 45%" / "5.5% at 0.1 s to 68% at 5 s" | unchanged, now tool-backed | new `docs/reports/p2-cadence-sweep-by-env.md` (psp +40%/+45%; v3.3 cpu 6→69) | The by-env report is the citable artifact for both guest-specific effects |
 | `sec:w5` direction sentence | "16 of 17 … 16 of 19" | unchanged, now tool-backed | `docs/reports/w5-victim-delta.md` direction summary | Sentence stays host-scoped; the guest's 4 rising llcocc cells (v2.1 proxy reads) are now visible in the same table |
 | `sec:w5` v3.3 victim `mbw`; `fig_victim.pdf`, `fig_vmproxy.pdf` (Figures 5 and 6 of the revised manuscript) | v3.3 victim `mbw` falls under colocation (δ = −1) while v2.1 rises, read as a disagreement between the variants | v3.3 rises for app01_ml_llc (+3.2 bare metal, +1.8 Docker) and app11_sort_net (+3.0, +2.7), falls for app07_ordering (−3.0 in both) and is flat for app13_query_scan on bare metal (+0.2 in Docker, δ = 0.67), the direction v2.1 reports. Direction summary, host `mbw | v3.3`: 7 significant, 2 falling, 5 rising (was 8, 8, 0). The disagreement was a mixed-ceiling artifact | `bench/intp_metrics.py` `mbw_scale`, `provenance/mbw-ceiling.tsv`, regenerated `docs/reports/w5-victim-delta.md`, `w5-victim-delta-tagged.tsv` and both figures | C39. Already changed in the revised manuscript. No other row of the direction summary moves, so the direction sentence above stands |
+| `sec:results` (6.4.2) sampling-interval sentence; Figure 8 | "`llcocc` rises by 10 to 16%" | **"9 to 16%"** | `docs/reports/p2-cadence-sweep.md` (regenerated); `fig_cadence.pdf` from the regenerated `cadence-fidelity.tsv` | D31: the pooled v2.1 curve of app05_streaming includes the guest's proxy; rebuilt from `llcmr`, its largest deviation is 9 %. `INTP_LLCOCC_RAW=1` gives the previous 10 |
+| `sec:results` (6.1.2), guest `llcocc` of the C variant; Supplementary S2 | "from an estimate based on the LLC miss ratio" | "from an estimate, the LLC miss ratio of the same sample", with a pointer to a new item of Supplementary S2, which records the defect of the archived estimates (D29) and that the analysis rebuilds them | DECISIONS.md D29 and D31 | The `sec:w4` row above ("a live reading via the miss-ratio proxy") holds for the rebuilt values only |
+| `sec:w5` direction sentence | "16 of 17 … 16 of 19" | unchanged | `docs/reports/w5-victim-delta.md` (regenerated) | D31: the guest `llcocc` row of v2.1 is now 5 significant cells, 1 falling and 4 rising, the same as its `llcmr` row; it was 4, 0 and 4. Figures 5 and 6 are pixel-identical |
+| Figure S2 (`fig_anomaly.pdf`) | KVM guest box of the `llcocc` panel above bare metal (median 10.4 against 6.0) | below bare metal (2.2); the panel title does not change | `aggregate-means.tsv` (regenerated) | D31 |
 
 ## v0.2.1 (C38 / D16 / D17): v2.1 scheduler metrics and RDT enrollment
 
@@ -155,6 +159,15 @@ release that carries D22.
 
 Figure S1 (`fig_pipeline.pdf`) and Figure 10 (TikZ in the manuscript) do not
 change.
+
+## Guest llcocc rebuilt in the analysis (D31)
+
+The four D31 rows of the first table are the whole change. To do after the
+release that carries D31:
+
+- [ ] Its version DOI in Data availability and in the Supplementary S2 item on the `llcocc` estimate.
+- [ ] Replace `fig_cadence.pdf` (Figure 8, also `submission/figures/Figure_8.pdf`) and `fig_anomaly.pdf` (Figure S2) in the manuscript's `figs/` with the release's renders; the other figures do not change (DECISIONS.md D31).
+- [ ] Recompile the Supplementary Material and replace `submission/Supplementary_Material.pdf`.
 
 ## Not requiring any `.tex` change
 
