@@ -882,6 +882,10 @@ write_metadata() {
         echo "workdir_source=${WORKDIR_SOURCE:-}"
         echo "swap_parity=$SWAP_PARITY"
         echo "swap_total_kb=$(awk '/^SwapTotal:/{print $2}' /proc/meminfo)"
+        echo "host_busy_cores=${HOST_BUSY_CORES}"
+        echo "host_top_cpu=${HOST_TOP_CPU}"
+        echo "host_disk=${HOST_DISK}"
+        echo "host_disk_util_pct=${HOST_DISK_UTIL}"
         echo "stages=$STAGES_CSV"
         echo "variants=$VARIANTS_CSV"
         echo "envs=$ENVS_CSV"
@@ -1878,6 +1882,54 @@ preflight_swap() {
     if [ "$have" -lt "$want" ]; then
         warn "host swap ($(numfmt --to=iec "$have")) is smaller than the per-tenant swap limit ($BENCH_MEM): engines behave alike only until it fills; a memory-bound workload that outgrows memory plus swap reads differently per engine (C43)"
     fi
+}
+
+# preflight_idle: is the host quiet before the campaign? Two seconds of
+# /proc/stat, /proc/<pid>/stat and the work directory's disk in
+# /proc/diskstats: busy cores, the three busiest processes and the disk's
+# utilization go to metadata.txt, with a warning past INTP_BENCH_IDLE_MAX_CORES
+# (default 0.5) or 5 % disk. A daemon left spinning by an earlier test (an
+# NFS client tracker at 0.8 cores and the journal it flooded at 1.5 cores,
+# writing to the same disk) went unnoticed through a day of runs.
+HOST_BUSY_CORES="" HOST_TOP_CPU="" HOST_DISK="" HOST_DISK_UTIL=""
+_proc_ticks() {  # "pid comm ticks" for every process
+    awk '{ c = $0; sub(/^[^(]*\(/, "", c); sub(/\) .*/, "", c); gsub(/ /, "_", c)
+           r = $0; sub(/.*\) /, "", r); split(r, f, " "); print substr(FILENAME, 7, index(substr(FILENAME, 7), "/") - 1), c, f[12] + f[13] }' \
+        /proc/[0-9]*/stat 2>/dev/null
+}
+preflight_idle() {
+    [ "$DRY_RUN" -eq 1 ] && return 0
+    local hz; hz="$(getconf CLK_TCK 2>/dev/null || echo 100)"
+    HOST_DISK=""
+    if [ -n "${WORKDIR_SOURCE:-}" ] && [ -b "$WORKDIR_SOURCE" ]; then
+        HOST_DISK="$(lsblk -no PKNAME "$WORKDIR_SOURCE" 2>/dev/null | head -1)"
+        [ -n "$HOST_DISK" ] || HOST_DISK="$(basename "$WORKDIR_SOURCE")"
+    fi
+    local s0 s1 p0 p1 d0="" d1=""
+    s0="$(head -1 /proc/stat)"; p0="$(_proc_ticks)"
+    [ -n "$HOST_DISK" ] && d0="$(awk -v d="$HOST_DISK" '$3 == d {print $13}' /proc/diskstats)"
+    sleep 2
+    s1="$(head -1 /proc/stat)"; p1="$(_proc_ticks)"
+    [ -n "$HOST_DISK" ] && d1="$(awk -v d="$HOST_DISK" '$3 == d {print $13}' /proc/diskstats)"
+    HOST_BUSY_CORES="$(printf '%s\n%s\n' "$s0" "$s1" | awk -v hz="$hz" \
+        'NR == 1 { for (i = 2; i <= 9; i++) a += $i; ai = $5 + $6 }
+         NR == 2 { for (i = 2; i <= 9; i++) b += $i; bi = $6 + $5
+                   printf "%.2f", ((b - bi) - (a - ai)) / hz / 2 }')"
+    HOST_TOP_CPU="$(awk -v hz="$hz" 'NR == FNR { t[$1] = $3; next }
+        ($1 in t) && $3 > t[$1] { printf "%.2f %s:%s\n", ($3 - t[$1]) / hz / 2, $2, $1 }' \
+        <(printf '%s\n' "$p0") <(printf '%s\n' "$p1") | sort -rn | head -3 \
+        | awk '{ printf "%s%s=%s", (NR > 1 ? "," : ""), $2, $1 }')"
+    if [ -n "$d0" ] && [ -n "$d1" ]; then
+        HOST_DISK_UTIL="$(awk -v a="$d0" -v b="$d1" 'BEGIN { printf "%.1f", (b - a) / 20 }')"
+    fi
+    local max="${INTP_BENCH_IDLE_MAX_CORES:-0.5}"
+    if awk -v b="$HOST_BUSY_CORES" -v m="$max" 'BEGIN { exit !(b > m) }'; then
+        warn "host not idle before the campaign: $HOST_BUSY_CORES cores busy (busiest: $HOST_TOP_CPU); background load reaches every tenant's measurement"
+    fi
+    if [ -n "$HOST_DISK_UTIL" ] && awk -v u="$HOST_DISK_UTIL" 'BEGIN { exit !(u > 5) }'; then
+        warn "work-directory disk $HOST_DISK is ${HOST_DISK_UTIL}% busy before the campaign; its blk and PSI io readings include that load"
+    fi
+    log "host before the campaign: ${HOST_BUSY_CORES} cores busy (${HOST_TOP_CPU:-none}), disk ${HOST_DISK:-?} ${HOST_DISK_UTIL:-?}% busy"
 }
 
 # _swap_bytes: the swap limit next to BENCH_MEM (docker's default: as much swap
@@ -5212,6 +5264,7 @@ main() {
     prepare_output_dir
     preflight_workdir
     preflight_swap
+    preflight_idle
     write_metadata
     preflight_mem_bw_ceiling
 
