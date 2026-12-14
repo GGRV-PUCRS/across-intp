@@ -2720,9 +2720,11 @@ launch_workload_container_lxc() {
     local _swap; _swap="$(_swap_bytes)"
     [ -n "$_swap" ] && parity_args+=( -c "raw.lxc=lxc.cgroup2.memory.swap.max = $_swap" )
 
-    if ! "$LXC_BIN" launch "$LXC_IMAGE" "$name" "${parity_args[@]}" >>"$logfile" 2>&1; then
+    # </dev/null: when stdin is not a terminal, `incus launch` reads instance
+    # YAML from it until EOF, so an open pipe (ssh from a script) hangs it.
+    if ! "$LXC_BIN" launch "$LXC_IMAGE" "$name" "${parity_args[@]}" </dev/null >>"$logfile" 2>&1; then
         warn "[parity/container-lxc] launch with limits failed; retrying without parity caps"
-        "$LXC_BIN" launch "$LXC_IMAGE" "$name" >>"$logfile" 2>&1 \
+        "$LXC_BIN" launch "$LXC_IMAGE" "$name" </dev/null >>"$logfile" 2>&1 \
             || { warn "container-lxc: '$LXC_BIN launch' failed (see $logfile)"; echo 0; return 1; }
     fi
 
