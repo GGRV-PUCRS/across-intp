@@ -24,7 +24,7 @@ fi
 # (pre=111 post=115) while teardown was provably clean (own programs went
 # 0 -> N -> 0). Names from intp_agg.bpf.c, truncated to the kernel's
 # 15-char BPF_OBJ_NAME_LEN where longer.
-INTP_PROG_RE='cg_skb_egress|cg_skb_ingress|tp_net_dev_xmit|tp_netif_receiv|tp_block_rq|tp_block_bio|tp_sched_switch|tp_sched_wakeup|tp_schedlat|tp_softirq_|perf_llc_'
+INTP_PROG_RE='cg_skb_egress|cg_skb_ingress|tp_net_dev_xmit|tp_netif_receiv|tp_block_rq|tp_block_bio|tp_cpu_runtime|tp_sched_wakeup|tp_schedlat|tp_softirq_|perf_llc_'
 
 count_intp_progs() {
     bpftool prog show 2>/dev/null | grep -cE "name ($INTP_PROG_RE)" |

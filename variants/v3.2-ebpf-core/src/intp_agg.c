@@ -396,7 +396,7 @@ static void emit_tsv_header(FILE *out,
 {
     fprintf(out,
         "# v3.2 eBPF-COREregate -- netp:tracepoint nets:softirq blk:tracepoint"
-        " cpu:sched_switch llcmr:%s mbw:%s llcocc:%s\n",
+        " cpu:sched_stat_runtime llcmr:%s mbw:%s llcocc:%s\n",
         no_perf     ? "off" : "perf_event",
         no_resctrl  ? "off" : "resctrl",
         no_resctrl  ? "off" : "resctrl");

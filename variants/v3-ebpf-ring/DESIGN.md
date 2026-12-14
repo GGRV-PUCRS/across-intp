@@ -77,7 +77,7 @@ header that exposes, for the object named `intp.bpf.o`:
 - `int intp_bpf__load(struct intp_bpf *);`
 - `int intp_bpf__attach(struct intp_bpf *);`
 - `void intp_bpf__destroy(struct intp_bpf *);`
-- Named accessors for every program and map: `skel->progs.tp_sched_switch`,
+- Named accessors for every program and map: `skel->progs.tp_cpu_runtime`,
   `skel->maps.events`, etc.
 
 Why use the skeleton instead of raw `bpf()` syscalls:
@@ -123,7 +123,7 @@ code from it. Differences:
 | LLC miss ratio          | direct PERF_TYPE_HW_CACHE refs/misses, sample_period=1000 | identical encoding |
 | LLC occupancy           | not measured                                   | direct RDT `llc_occupancy` |
 | Memory BW metric        | stalled-backend-cycles ratio (Kim 2020 [15])   | direct MBM `mbm_total_bytes` |
-| CPU metric              | run-queue occupancy at `finish_task_switch()`  | on-CPU time at `sched_switch` |
+| CPU metric              | run-queue occupancy at `finish_task_switch()`  | runtime at `sched_stat_runtime` (D27 item 5) |
 | Per-PID attribution     | limited / best-effort (single-app eval)        | in-kernel filter + fork tracking |
 | Skeleton pattern        | cilium/ebpf `bpf2go`-generated (one per metric package) | libbpf skeleton (single object) |
 | Transport               | counter maps polled once at process shutdown   | BPF_MAP_TYPE_RINGBUF + ring_buffer__poll loop |

@@ -694,7 +694,7 @@ static void emit_tsv_header(FILE *out,
     /* Per-metric backend map + nets PROXY provenance (C2). */
     fprintf(out,
         "# v3.3 ebpf-core-cgroup -- netp:%s nets:cost-model[skb-share]PROXY"
-        " blk:tracepoint[bio-blkcg] cpu:sched_switch[cgroup]"
+        " blk:tracepoint[bio-blkcg] cpu:sched_stat_runtime[cgroup]"
         " llcmr:%s mbw:%s llcocc:%s\n",
         vm_mode ? "tap-iface[sysfs]" : "cgroup_skb",
         no_perf     ? "off" : "perf_event[cgroup-mode]",

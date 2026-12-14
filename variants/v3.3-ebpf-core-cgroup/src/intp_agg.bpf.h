@@ -105,9 +105,9 @@ struct intp_config {
  *      (svctm = complete - issue) and request count + bytes, attributed to
  *      the owning cgroup via the bio's blkcg (bio->bi_blkg). blk = svctm /
  *      interval_ns * 100 -- canonical unit unchanged (C7).
- *   cpu_on_ns_sum : aggregate on-CPU ns of the cgroup's tasks at
- *      sched_switch; userspace normalizes against (interval_ns *
- *      num_cores).
+ *   cpu_on_ns_sum : aggregate on-CPU ns of the cgroup's tasks, summed
+ *      from sched_stat_runtime (the kernel's own runtime accounting, D27 item 5);
+ *      userspace normalizes against (interval_ns * num_cores).
  *   llc_refs / llc_misses : already scaled by perf_event sample_period
  *      so the ratio stays correct regardless of the period chosen.
  */
