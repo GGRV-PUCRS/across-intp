@@ -626,10 +626,11 @@ test to be valid:
 sudo make -C variants/v3.2-ebpf-core test-amplification
 ```
 
-This runs `tests/integration/test-no-ctxsw-amplification.sh` against
-the three reference workloads (ref_cpu, ref_disk, ref_stream) and
-fails if the with-profiler / baseline context-switch ratio exceeds
-1.10. If eBPF-CORE is failing this gate, the in-kernel aggregation is still
+This runs `tests/integration/test-no-ctxsw-amplification.sh` under one
+reference workload (`WORKLOAD=cpu`, the default, `disk` or `stream`) plus
+a stress-ng switch pair paced at 500 Hz, and fails if the median
+with-profiler / baseline context-switch ratio of 1 s samples exceeds
+1.10 (D30). If eBPF-CORE is failing this gate, the in-kernel aggregation is still
 feeding a userspace draining loop somewhere -- do not include eBPF-CORE in
 the campaign until the gate is green.
 
