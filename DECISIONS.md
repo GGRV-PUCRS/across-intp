@@ -1123,3 +1123,75 @@ MBM summed over the host misses it. Only the IMC counters (v2's
 system-wide `mbw`) see it. No workload of the archives drives the DSA.
 Kernel users of the accelerators (DSA and IAA, for example compression
 for zswap) need no shared virtual addressing and were not tested.
+
+## D29 - The v2/v2.1 llcocc proxy read a window of microseconds; two guest LLC effects recorded (2026-12-14)
+
+Step 9 of intp's release gate runs intp inside a KVM guest. Its first
+run, after intp 0.10.0, found that the `llcocc` miss-ratio proxy did not
+repeat `llcmr` as documented. The proxy came from v2.1, and v2 has the
+same code. intp 0.10.1 fixes it (intp ADR-0019), and this entry ports
+the fix to v2 and v2.1. v0 is not touched.
+
+*Defect.* `proxy_from_miss_ratio` called `intp_llcmr_last_value()`,
+which read the LL-cache counters again and consumed their deltas.
+`llcmr` is read before `llcocc` in every sample, so the proxy measured
+only the microseconds between the two reads, and its values were ratios
+of a few events. v2.1's own C38 log shows it
+(`variants/v2.1-c-abi-cgroup/tests/logs/c38-local-root-20260930-172435/T2-outputs/new-cg.json`):
+`llcmr` reads 19 to 22 % while the proxy reads 0, 12.5, 7.7, 6.7 and
+6.25 %, which are 1/8, 1/13, 1/15 and 1/16.
+
+*Fix.* `llcmr` keeps the value it returned last, and the helper returns
+that value. The proxy therefore repeats the `llcmr` of the same sample,
+clamped at 99. On the 2x Xeon Silver 4514Y host, inside a guest, intp
+with the same fix reads the proxy equal to `llcmr` in every sample.
+
+*Effect on the archives.* The proxy runs only where resctrl is missing.
+In the archives that is v2.1 in the KVM guest (C36). The SBAC-PAD rows
+took `llcocc` from resctrl and do not change. The JSA campaign uses the
+guest cells in four places:
+
+- Fig. 1 and Fig. 3 (availability and claim class) mark the cells as
+  proxy. That stays true.
+- The W4 section (`sec:w4`, PAPER-SYNC.md) calls the guest `llcocc` "a
+  live reading via the miss-ratio proxy". It was a reading, but not of the interval's miss
+  ratio.
+- Section 4.6 and Fig. 5 (IADA R2) report v2.1 guest `llcocc` on app16 at
+  -31 %, a sign flip against the host environments. That is an artifact
+  of the defect.
+- Section 7.5 gives the v2.1 gate accuracies (0.644, 0.489, 0.879) and
+  reads them as v2.1 carrying "a real, if proxy, `llcocc` signal". The
+  v2.1 training sets carry the defective guest `llcocc` as a feature, so
+  that reading does not hold.
+
+The corrected guest `llcocc` is the `llcmr` of the same row, clamped at
+99, so it can be rebuilt from the archived rows without new runs. That
+re-analysis is pending, and the manuscripts are not changed here.
+
+*Recorded, not changed.*
+
+1. **v3.3 counts the guest's cache events in coarse steps.** In a guest,
+   v3.3 counts the architectural cache events by overflow, one per
+   100 000 events per CPU (C25). The counters start at zero, so a short
+   sample at a low rate reads 0. An idle 8-vCPU guest read `llcmr` 0 in
+   every 1 s sample, while a counting reading of the same events gave 10
+   to 38 %. `membw_est` comes from the same miss counter, so it moves in
+   steps of 100 000 x 64 B per CPU, which is 64 MB/s at a 0.1 s cadence.
+   Under a streaming load the two readings agree. Whether these steps
+   contribute to the guest's cadence drift of `llcmr` and `membw_est`
+   (Section 4.6, 24 to 29 %) was not checked. intp 0.10.1 reads guest
+   `llcmr` from a counting backend.
+2. **The bench's LLC workloads are lighter inside the guest.** The
+   harness launches guests with `-cpu host,pmu=on`, and with it QEMU
+   advertises a 16 MiB L3 to the guest unless `host-cache-info=on` is
+   set. stress-ng sizes `--cache` buffers from that L3. The bench's LLC
+   workloads pass `--cache N --cache-level 3` without `--cache-size`:
+   app01_ml_llc, app02_ml_llc and cpu_v_cache. So they run a 16 MiB
+   buffer inside the guest and the full L3 elsewhere. On the 4514Y host,
+   `stress-ng --cache 4` read a miss ratio of 0.001 in the guest and
+   0.60 on the host; with `--cache-size 64M` the guest also reads 0.60.
+   The testbed's guests were launched the same way, but their advertised
+   L3 was not recorded. Loads larger than the LLC read the same in the
+   guest as on the host: streaming 0.85 against 0.80, random access 0.946
+   against 0.936. So the guest's architectural events follow the load,
+   and C36 stands.
