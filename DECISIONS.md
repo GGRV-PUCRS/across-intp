@@ -1367,3 +1367,33 @@ reads the tracked `s2-intervals.tsv`; the text checks fall back to
 `--attribution-only` (D22), pixel-identical to the manuscript's at 300
 dpi; and the two fingerprint checks look for the labels D22 introduced
 (they reported correct figures as missing).
+
+## D32 - make-aggregate-means dropped the guest's netp column (2026-12-14)
+
+Found while checking D31 on the derived tables.
+
+*Defect.* `bench/plot/make-aggregate-means.py` read every capture with
+its first field as the index, because host captures carry an unlabelled
+timestamp before the 15 metrics. Captures taken inside the guest have no
+timestamp, so their first metric, `netp`, went to the index, and
+`aggregate-means.tsv` had no `netp` for the KVM guest: 168 rows of
+campaign 01, both variants. `intp_metrics.parse_capture`, which the
+analyzers use, aligns the fields with the header and was not affected;
+`cross-deployment.tsv` has the guest's `netp` rows.
+
+*Fix.* The script compares the width of the first data row with the
+header's and takes the first field as the index only when the row has
+one field more. On the archive the table changes in those 168 cells and
+nowhere else, with pandas 3.0.2, 3.0.5 and 3.1.2.
+`ci/tests/test_aggregate_means.py` covers both layouts.
+
+*Effect on the JSA.* `aggregate-means.tsv` feeds Figure S2 only. Its two
+`netp` panels gain the KVM guest box, at 0 for app10_search under both
+variants. The Kruskal-Wallis test in the title of the v2.1 panel now
+runs over six environments instead of five and reads p = 0.437 instead
+of 0.429, not significant either way (0.416 instead of 0.406 with every
+run). The v3.3 title stays n/a. `plot-fig9-a3-jsa.py` checks the titles
+against the new values. The manuscript's text cites none of them. No
+option restores the old panels, so with `--all-runs --raw-llcocc` the
+render of Figure S2 now differs from the manuscript's earlier file in
+its two `netp` panels; the other figures D31 lists stay pixel-identical.

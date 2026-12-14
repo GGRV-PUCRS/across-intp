@@ -177,6 +177,11 @@ rules:
   guest box of the C variant's `llcocc` panel, from above bare metal to below
   it); Figures 5, 6 and 9 take the rebuilt cells and are pixel-identical.
 
+Figure S2 also differs from the renders up to v0.2.6 in its two `netp` panels,
+which lacked the KVM guest: `make-aggregate-means.py` dropped that column of
+the guest's captures (D32). The title of the C variant's panel reads p = 0.437
+where it read 0.429.
+
 The sequence below also renders `fig_psi.pdf`, `fig_fingerprint_v21_prefix.pdf`
 and the graphical abstract, which are not in the revised manuscript.
 
@@ -261,7 +266,8 @@ runs the same steps against the extracted archive without writing into it
 (symlink farms and a staging directory under `/tmp`, or under `JSASTAGE`); it
 regenerates `cross-deployment.tsv` in the farm and renders Figure 8 without a
 per-environment row, as the sequence above does. With both options it renders
-the figures as they were before C42 and D31. Its simulation figures
+the figures as they were before C42 and D31, except the `netp` panels of
+Figure S2 (D32). Its simulation figures
 (`fig_truthscore`, `fig_idi_decomp`, the oracle figures) read the IADA results
 under `bench/iada/results/`. It ends by checking values printed in the
 figures, through `pymupdf` or, without it, `pdftotext`.

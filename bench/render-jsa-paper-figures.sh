@@ -17,7 +17,8 @@
 #     --raw-llcocc keeps the archived readings (INTP_LLCOCC_RAW=1).
 #
 # With both flags the figures are those of the manuscript before the
-# corrections.
+# corrections, except the netp panels of Figure S2, which lacked the KVM
+# guest (DECISIONS.md D32).
 #
 # Defaults:
 #   DATA_ROOT = $HOME/IntP-JSA-consolidated-data

@@ -58,6 +58,7 @@ quotes directly; get explicit sign-off before editing those.**
 | `sec:results` (6.1.2), guest `llcocc` of the C variant; Supplementary S2 | "from an estimate based on the LLC miss ratio" | "from an estimate, the LLC miss ratio of the same sample", with a pointer to a new item of Supplementary S2, which records the defect of the archived estimates (D29) and that the analysis rebuilds them | DECISIONS.md D29 and D31 | The `sec:w4` row above ("a live reading via the miss-ratio proxy") holds for the rebuilt values only |
 | `sec:w5` direction sentence | "16 of 17 … 16 of 19" | unchanged | `docs/reports/w5-victim-delta.md` (regenerated) | D31: the guest `llcocc` row of v2.1 is now 5 significant cells, 1 falling and 4 rising, the same as its `llcmr` row; it was 4, 0 and 4. Figures 5 and 6 are pixel-identical |
 | Figure S2 (`fig_anomaly.pdf`) | KVM guest box of the `llcocc` panel above bare metal (median 10.4 against 6.0) | below bare metal (2.2); the panel title does not change | `aggregate-means.tsv` (regenerated) | D31 |
+| Figure S2 (`fig_anomaly.pdf`, `figA_anomaly_v33.pdf`) | `netp` panels without the KVM guest; title of the C variant's panel "n.s. (p=0.429)" | KVM guest box at 0 in both panels; title "n.s. (p=0.437)" | `aggregate-means.tsv` (regenerated) | D32: the table lacked the guest's `netp`. The eBPF title stays n/a |
 
 ## v0.2.1 (C38 / D16 / D17): v2.1 scheduler metrics and RDT enrollment
 
@@ -160,13 +161,13 @@ release that carries D22.
 Figure S1 (`fig_pipeline.pdf`) and Figure 10 (TikZ in the manuscript) do not
 change.
 
-## Guest llcocc rebuilt in the analysis (D31)
+## Guest llcocc rebuilt in the analysis (D31) and the guest's netp in Figure S2 (D32)
 
-The four D31 rows of the first table are the whole change. To do after the
-release that carries D31:
+The four D31 rows and the D32 row of the first table are the whole change. To
+do after the release that carries them:
 
 - [ ] Its version DOI in Data availability and in the Supplementary S2 item on the `llcocc` estimate.
-- [ ] Replace `fig_cadence.pdf` (Figure 8, also `submission/figures/Figure_8.pdf`) and `fig_anomaly.pdf` (Figure S2) in the manuscript's `figs/` with the release's renders; the other figures do not change (DECISIONS.md D31).
+- [ ] Replace `fig_cadence.pdf` (Figure 8, also `submission/figures/Figure_8.pdf`), `fig_anomaly.pdf` and `figA_anomaly_v33.pdf` (Figure S2) in the manuscript's `figs/` with the release's renders; the other figures do not change (DECISIONS.md D31 and D32).
 - [ ] Recompile the Supplementary Material and replace `submission/Supplementary_Material.pdf`.
 
 ## Not requiring any `.tex` change
