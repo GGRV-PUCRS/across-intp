@@ -114,9 +114,11 @@ eBPF-CORE ships two integration tests on top of the ebpf-ring smoke test:
 
 - `tests/integration/test-no-ctxsw-amplification.sh` (`make test-amplification`)
   -- the structural acceptance test for the paper's §V-B hypothesis.
-  Runs stress-ng under vmstat for 90 s with and without the profiler,
-  computes the ratio of context switches, and fails if the ratio
-  exceeds 1.10. ebpf-ring fails this test at 194-416x.
+  Runs one stress-ng load (8 cpu workers and a switch pair) under
+  vmstat: 90 s with the profiler between two 45 s baseline halves. Fails
+  if the median per-second context-switch rate with the profiler
+  exceeds 1.10 times the baseline's (D30). ebpf-ring amplified 194-416x
+  in the paper's runs.
 - `tests/integration/test-metrics-equivalence.sh` -- runs ebpf-ring and eBPF-CORE
   back-to-back over the same stress-ng workload and verifies each of
   the 7 canonical metric medians agrees within 15% relative tolerance.

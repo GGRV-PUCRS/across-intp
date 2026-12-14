@@ -730,9 +730,10 @@ at runtime; resctrl for hardware metrics).
 **Performance characteristics.** The structural goal is to converge
 with C-ABI on scheduler-perturbation while keeping eBPF portability and
 the 7-metric coverage. The acceptance test enforces this:
-`test-no-ctxsw-amplification.sh` measures vmstat ctxt across a 90s
-window with and without the profiler and fails if the ratio exceeds
-1.10 (ebpf-ring fails this test at 194-416x).
+`test-no-ctxsw-amplification.sh` compares the median vmstat ctxt rate
+over a 90 s window with the profiler against a baseline split around it
+and fails if the ratio exceeds 1.10 (D30; ebpf-ring amplified 194-416x
+in the paper's runs).
 
 **mbw normalization.** eBPF-CORE fixes the silent clip documented in
 `docs/V3-OVERHEAD-FINDINGS.md` §3. The legacy V3 `resctrl_read_mbm_delta()` hard-
