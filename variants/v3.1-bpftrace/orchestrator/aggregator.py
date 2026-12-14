@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import signal
 import sys
 import threading
@@ -51,15 +52,29 @@ class MetricState:
             return dict(value) if value else None
 
 
+# A print() of a scalar aggregation: "@name: N".
+_SUM_LINE = re.compile(r"^@(\w+): (-?\d+)$")
+
+
 def read_bpftrace_stream(pipe_path: Path, metric: str, state: MetricState) -> None:
-    """Reader thread for one bpftrace script's JSON output."""
+    """Reader thread for one bpftrace script's output.
+
+    Each interval a script prints its per-CPU sums with print(), one
+    "@name: N" line each, then a JSON line; the sums are merged into that
+    record. A sum with no events prints nothing and reads as 0.
+    """
     while not state.stop.is_set():
+        sums: dict[str, int] = {}
         try:
             with pipe_path.open("r") as fh:
                 for raw in fh:
                     if state.stop.is_set():
                         break
                     line = raw.strip()
+                    m = _SUM_LINE.match(line)
+                    if m:
+                        sums[m.group(1)] = int(m.group(2))
+                        continue
                     if not line or not line.startswith("{"):
                         continue
                     try:
@@ -68,6 +83,9 @@ def read_bpftrace_stream(pipe_path: Path, metric: str, state: MetricState) -> No
                         continue
                     if payload.get("metric") != metric:
                         continue
+                    if "ts" in payload:
+                        payload = {**sums, **payload}
+                        sums = {}
                     state.update(metric, payload)
         except FileNotFoundError:
             time.sleep(0.1)
@@ -241,7 +259,7 @@ def main() -> int:
         if args.header:
             backends = (
                 "# V3.1 bpftrace -- netp:tracepoint nets:tracepoint "
-                "blk:tracepoint cpu:sched_switch llcmr:hardware_event "
+                "blk:tracepoint cpu:sched_stat_runtime llcmr:hardware_event "
                 f"mbw:{'resctrl' if reader.available else 'unavailable'} "
                 f"llcocc:{'resctrl' if reader.available else 'unavailable'}"
             )

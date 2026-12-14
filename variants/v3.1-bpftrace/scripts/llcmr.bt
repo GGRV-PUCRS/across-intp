@@ -7,10 +7,20 @@
  * does). The ratio converges over 1-second intervals but has more noise
  * than V2's perf_event_open approach.
  *
- * Output format:
+ * Output format, as the orchestrator sees it:
  *   {"metric":"llcmr","ts":<ns>,"refs":<N>,"misses":<N>}
+ *   The sums arrive first, one print() line each ("@name: N", summed
+ *   over CPUs by bpftrace), then the JSON line; the orchestrator merges
+ *   them into that record. bpftrace before 0.21 cannot read an
+ *   aggregation's value in printf.
  *
  * Orchestrator computes: miss_ratio = misses / refs * 100.
+ *
+ * Accumulators are per-CPU aggregations (sum(), count()) read at each
+ * interval. The former `@x = @x + v` was a read-modify-write of one
+ * shared map value, so updates from CPUs firing at the same time were
+ * lost: four busy CPUs read 2.25 s of runtime per second instead of 4.0
+ * (D27 item 10).
  */
 
 BEGIN
@@ -20,18 +30,18 @@ BEGIN
 
 hardware:cache-references:10000
 {
-    @refs = @refs + 10000;
+    @refs = sum(10000);
 }
 
 hardware:cache-misses:10000
 {
-    @misses = @misses + 10000;
+    @misses = sum(10000);
 }
 
 interval:s:1
 {
-    printf("{\"metric\":\"llcmr\",\"ts\":%lld,\"refs\":%llu,\"misses\":%llu}\n",
-           nsecs, @refs, @misses);
+    print(@refs); print(@misses);
+    printf("{\"metric\":\"llcmr\",\"ts\":%lld}\n", nsecs);
     clear(@refs); clear(@misses);
 }
 

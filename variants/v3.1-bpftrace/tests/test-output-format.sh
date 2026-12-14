@@ -37,9 +37,11 @@ done
         >"$WORKDIR/nets.jsonl" &
     printf '{"metric":"blk","ts":1,"ops":0,"total_bytes":0,"svctm_sum_ns":0}\n' \
         >"$WORKDIR/blk.jsonl" &
-    printf '{"metric":"cpu","ts":1,"on_cpu_ns":0,"total_ns":1000000000}\n' \
+    # cpu and llcmr as the scripts write them: per-CPU sums from print(),
+    # then the JSON line they belong to.
+    printf '@on_cpu_ns: 500000000\n{"metric":"cpu","ts":1,"total_ns":1000000000}\n' \
         >"$WORKDIR/cpu.jsonl" &
-    printf '{"metric":"llcmr","ts":1,"refs":0,"misses":0}\n' \
+    printf '@refs: 1000\n\n@misses: 500\n\n{"metric":"llcmr","ts":1}\n' \
         >"$WORKDIR/llcmr.jsonl" &
     wait
 ) &
@@ -73,6 +75,13 @@ while IFS= read -r line; do
 done <"$OUTPUT"
 
 if (( bad )); then
+    exit 1
+fi
+
+# The print() sums reach the record: llcmr 500/1000 = 50 %, cpu above 0.
+if ! awk -F'\t' '$5 == "50" && $7 + 0 > 0 { ok = 1 } END { exit !ok }' "$OUTPUT"; then
+    echo "test-output-format: FAIL -- print() sums not merged into the record"
+    cat "$OUTPUT"
     exit 1
 fi
 
