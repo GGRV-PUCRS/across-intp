@@ -1195,3 +1195,57 @@ re-analysis is pending, and the manuscripts are not changed here.
    guest as on the host: streaming 0.85 against 0.80, random access 0.946
    against 0.936. So the guest's architectural events follow the load,
    and C36 stands.
+
+## D30 - The ctxsw amplification test compares medians of 1 s samples under a switch pair, ported from intp (2026-12-14)
+
+Step 3 of intp's release gate runs intp's copy of v3.3's
+`test-no-ctxsw-amplification.sh`. On 2026-12-14 it failed three times on
+the 2x Xeon Silver 4514Y host, at 1.21 to 1.33, and passed when it ran
+again. intp's ADR-0020 has the analysis:
+
+- 8 cpu workers on 64 CPUs hardly switch, so each 90 s window measured
+  the host's idle background, about 150 switches/s.
+- An ssh login to an Ubuntu host runs `pam_motd`, 1,500 to 4,000
+  switches in 1 to 3 s. Each failure had one login more in the
+  profiler's window than in the baseline's.
+- intp's copy runs intp's default backends. On kernel 6.9 and later a
+  resctrl counter read is a kworker round trip, about 10 switches per
+  1 s sample with 2 L3 domains, 5 to 10 % of that background. The v3.2
+  and v3.3 copies run the profiler with `--no-resctrl --no-perf-events`
+  and do not pay it.
+
+*Change.* Both copies, in `variants/v3.2-ebpf-core` and
+`variants/v3.3-ebpf-core-cgroup`, now:
+
+1. run one stress-ng load for the whole test, with a switch pair paced
+   at `SWITCH_FREQ` Hz (500 by default, about 2,000 switches/s on that
+   host) next to the `WORKLOAD` workers;
+2. split the baseline into `DUR`/2 seconds before the profiler starts
+   and `DUR`/2 seconds after it stops;
+3. take 1 s `vmstat` samples, with the header printed once and the
+   since-boot row dropped, and compare the median with the profiler
+   against the median of both halves, at the same limit of 1.10;
+4. fail as inconclusive when the medians of the two halves differ by
+   more than the limit or the baseline switches less than `SWITCH_FREQ`
+   times per second, and fail when the profiler stopped before the end
+   of its window.
+
+`SWITCH_FREQ=0` restores the paper's reference load. The median ignores
+a burst from outside the test, the split baseline cancels drift, and the
+limit applies to the workload's switch rate instead of the host's idle
+background. A draining loop still fails by far: with intp's copy of the
+test, a bpftrace loop that drains one record per `sched_switch`, run in
+place of the profiler, read 146x.
+
+*Effect on the archives.* None. §V-B's 194-416x for V3 and 1.0x for
+v3.2 come from sums over the raw `vmstat` traces of the auxiliary reruns
+(D14, `bench/plot/plot-aux-rerun.py`), not from this test. Releases up to
+v0.2.5 keep the old test.
+
+*Validation.* On the 2x Xeon Silver 4514Y host (kernel 7.3.8), built
+from `main` with this change: v3.3 read 1.0002 (medians of 2,147.5 and
+2,148 switches/s) and v3.2 read 1.0005 (2,146 and 2,147); each profiler
+switched once per second itself. intp's copy read 1.004 on a quiet host,
+1.006 with two ssh logins injected into the profiler's window (the sums
+read 1.034), and 1.048 with `SWITCH_FREQ=0` (medians of 145 and 152).
+Nothing in the archives is re-measured.
