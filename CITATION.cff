@@ -48,6 +48,9 @@ identifiers:
     value: "10.5281/zenodo.25199861"
     description: "Version DOI of release v0.2.5: the v2/v2.1 llcocc proxy fix (D29)"
   - type: doi
+    value: "10.5281/zenodo.25205568"
+    description: "Version DOI of release v0.2.6: the ctxsw amplification test on medians of 1 s samples (D30)"
+  - type: doi
     value: "10.5281/zenodo.21959350"
     description: "Concept DOI, resolves to the latest release"
 license: MIT
