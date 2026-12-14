@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# render-jsa-paper-figures.sh -- one-shot reproduction of all 19 JSA paper
+# render-jsa-paper-figures.sh -- one-shot reproduction of the JSA paper
 # figure PDFs from the consolidated data archive.
 #
 # Usage:
@@ -17,12 +17,16 @@
 #
 # The archive is treated as read-only: renderers whose inputs must sit inside
 # the campaign directory (tagged TSVs, aggregate-means.tsv) run against
-# symlink farms under /tmp (cp -rs makes real dirs over symlinked files, so
-# derived files land in the farm, not the archive). All other scratch output
-# goes to a staging dir and only the 19 final PDFs are copied into OUT_DIR.
+# symlink farms (cp -rs makes real dirs over symlinked files, so derived files
+# land in the farm, not the archive). All other scratch output goes to a
+# staging dir and only the final PDFs are copied into OUT_DIR. The farms and
+# the staging dir are created under JSASTAGE (default /tmp) as jsa-camp-01,
+# jsa-camp-02 and jsa-fig-render, and replaced on every run.
 #
 # Reference-only validation: regenerated derived TSVs are diffed against the
-# old-name reference tree under ~/results (never used as pipeline input).
+# old-name reference tree under JSAREF (default ~/results; never used as
+# pipeline input). That tree predates the exclusion, so it matches only with
+# --all-runs; where it is absent the comparison is skipped.
 
 set -euo pipefail
 
@@ -36,9 +40,10 @@ DATA="${1:-$HOME/IntP-JSA-consolidated-data}"
 OUT="${2:-$HOME/paper/figs}"
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 REF="${JSAREF:-$HOME/results}"           # validation reference only
-WORK=/tmp/jsa-fig-render                 # staging
-FARM1=/tmp/jsa-camp-01                   # 01-tier-a-cross-deployment
-FARM2=/tmp/jsa-camp-02                   # 02-w5-colocation
+STAGE="${JSASTAGE:-/tmp}"
+WORK="$STAGE/jsa-fig-render"             # staging
+FARM1="$STAGE/jsa-camp-01"               # 01-tier-a-cross-deployment
+FARM2="$STAGE/jsa-camp-02"               # 02-w5-colocation
 
 cd "$REPO"
 echo "== excluded runs (provenance/excluded-runs.tsv)"
@@ -47,7 +52,7 @@ if [[ $ALL_RUNS -eq 1 ]]; then
     echo "--all-runs: the listed runs are KEPT (manuscript version before the correction)"
 fi
 rm -rf "$WORK" "$FARM1" "$FARM2"
-mkdir -p "$WORK" "$OUT"
+mkdir -p "$STAGE" "$WORK" "$OUT"
 cp -rs "$DATA/final/01-tier-a-cross-deployment" "$FARM1"
 cp -rs "$DATA/final/02-w5-colocation" "$FARM2"
 
@@ -55,7 +60,9 @@ WARN=()
 warn() { WARN+=("$1"); echo "WARN: $1" >&2; }
 
 diff_check() { # diff_check <fresh> <reference> <label>
-    if diff -q "$2" "$1" >/dev/null 2>&1; then
+    if [[ ! -r "$2" ]]; then
+        echo "VALIDATION SKIPPED: $3 (no reference at $2)"
+    elif diff -q "$2" "$1" >/dev/null 2>&1; then
         echo "VALIDATION OK: $3 matches $2"
     elif [[ -z "$(diff "$1" "$2" | grep '^>')" ]]; then
         local n
@@ -129,18 +136,18 @@ cp "$WORK/fig9/Figure_A3.pdf" "$WORK/figA_anomaly_v33.pdf"
 echo "== [8b/9] fig_truthscore + fig_idi_decomp (S16 sim TSVs, \\figph{S1}/\\figph{S2})"
 # Sim-side figures: sources of record are the S16 rerun TSVs (see
 # bench/iada/DECISIONS-sim-experiments.md S1/S2 entries). Intervals 2-5 of
-# fig_idi_decomp re-parse the S3 gate campaign's cloudsim.log "Algorithm: SAO"
-# blocks from JSAS3WORK (default /tmp/s3-work); when that tree is gone the
-# renderer degrades to the s2-decomp.tsv endpoints and warns, so this step
-# stays runnable on a fresh checkout of the TSVs alone.
+# fig_idi_decomp come from s2-intervals.tsv, the tracked extract of the S3
+# gate campaign's cloudsim.log "Algorithm: SAO" blocks. Without it they are
+# re-parsed from JSAS3WORK (default /tmp/s3-work), and when that tree is gone
+# too the renderer draws the s2-decomp.tsv endpoints only and warns.
 SIM16="${JSASIM16:-$REPO/bench/iada/results/sim-experiments-20260917-s16}"
 S3WORK="${JSAS3WORK:-/tmp/s3-work}"
 python3 bench/plot/plot-fig-truthscore-jsa.py --data-root "$SIM16" --out "$WORK"
-if [[ -d "$S3WORK" ]]; then
+if [[ -s "$SIM16/s2-intervals.tsv" ]]; then
     python3 bench/plot/plot-fig-idi-decomp-jsa.py --data-root "$SIM16" \
-        --out "$WORK" --s3-work-root "$S3WORK"
+        --out "$WORK" --intervals-tsv "$SIM16/s2-intervals.tsv"
 else
-    warn "fig_idi_decomp: $S3WORK not found; rendering intervals 1 and 6 only"
+    [[ -d "$S3WORK" ]] || warn "fig_idi_decomp: no s2-intervals.tsv and no $S3WORK; rendering intervals 1 and 6 only"
     python3 bench/plot/plot-fig-idi-decomp-jsa.py --data-root "$SIM16" \
         --out "$WORK" --s3-work-root "$S3WORK"
 fi
@@ -235,7 +242,12 @@ done
 echo
 echo "== in-figure value checks"
 python3 - "$OUT" <<'EOF'
-import sys, pymupdf
+import sys
+try:
+    import pymupdf
+except ImportError:
+    print("  skipped: pymupdf is not installed (pip install pymupdf)")
+    sys.exit(0)
 out = sys.argv[1]
 t = pymupdf.open(f"{out}/fig_membwproxy.pdf")[0].get_text()
 ok = all(s in t for s in ("0.81", "413", "412"))
@@ -267,4 +279,4 @@ if [[ ${#WARN[@]} -gt 0 ]]; then
 else
     echo "== all derived-TSV validations passed"
 fi
-[[ $fail -eq 0 ]] && echo "ALL 19 FIGURES RENDERED" || { echo "FAILURES PRESENT" >&2; exit 1; }
+[[ $fail -eq 0 ]] && echo "ALL ${#FIGS[@]} FIGURES RENDERED" || { echo "FAILURES PRESENT" >&2; exit 1; }
