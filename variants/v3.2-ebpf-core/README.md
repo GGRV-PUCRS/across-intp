@@ -91,7 +91,7 @@ in megabytes per second. The new column is suppressed with
 `--no-raw-mbw`.
 
 ```text
-# v3.2 eBPF-COREregate -- netp:tracepoint nets:softirq blk:tracepoint cpu:sched_switch llcmr:perf_event mbw:resctrl llcocc:resctrl
+# v3.2 eBPF-COREregate -- netp:tracepoint nets:softirq blk:tracepoint cpu:sched_stat_runtime llcmr:perf_event mbw:resctrl llcocc:resctrl
 # kernel 6.17 env=bare-metal
 # mbw_pct = (mbm_total_bytes_delta / interval) / mem_bw_max_bps * 100  (clip_mbw=off)
 # mbw_raw_mbps = (mbm_total_bytes_delta / interval) / 1e6  (diagnostic, see docs/V3-OVERHEAD-FINDINGS.md §3)

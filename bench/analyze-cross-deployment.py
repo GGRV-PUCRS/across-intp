@@ -56,6 +56,8 @@ def _cell_backend_status(base, env, var, stage, wl):
     merged = {}
     disagreements = []
     for rep in sorted(glob.glob(f"{base}/{env}/{var}/{stage}/{wl}/rep*")):
+        if M.excluded_rule(rep):
+            continue
         for fn in ("portable.tsv", "profiler.tsv"):
             p = os.path.join(rep, fn)
             if os.path.exists(p):
@@ -153,6 +155,17 @@ def w5_report(base, variants, stage_pair="pairwise", stage_solo="solo", tag_stat
     envs_present = M.order_envs(envs_seen)
     em(f"Envs: {', '.join(envs_present)}. Variants: {', '.join(variants)}. "
        f"Pairs: {len(pairs)}. scipy: {'yes' if HAVE_SCIPY else 'NO'}.")
+    # Same guard as the solo report: an env whose solo CPU-workload victim never
+    # loaded the host ran no workload, so its deltas are differences of idle
+    # readings. Only applies when that victim is among the W5 pairs.
+    def solo_vals(env, var, wl, key):
+        return [s.get(key) for s in solo_cell[(env, var, wl)] if s.get(key) is not None]
+    invalid = M.env_validity(envs_present, variants, M.CPU_WL, solo_vals)
+    if invalid:
+        em("")
+        em("**INVALID envs (host never loaded; excluded):** " + ", ".join(
+            f"{e} (GT cpu={M._fmt(g)}% < {M.INVALID_CPU_PCT})" for e, g in invalid.items()))
+        envs_present = [e for e in envs_present if e not in invalid]
     em("")
     em(f"**Victim-delta = median(pairwise victim) − median(solo victim)** per metric. PRIMARY "
        f"contention signals (should RISE under a noisy neighbour): `{', '.join(W5_PRIMARY)}`. "

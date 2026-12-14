@@ -90,7 +90,7 @@ Byte-compatible with stap-2022's `intp.stp` for downstream IADA integration.
 The leading header line documents which backend supplied each column.
 
 ```text
-# v3 ebpf-core -- netp:tracepoint nets:kprobe blk:tracepoint cpu:sched_switch llcmr:perf_event mbw:resctrl llcocc:resctrl
+# v3 ebpf-core -- netp:tracepoint nets:kprobe blk:tracepoint cpu:sched_stat_runtime llcmr:perf_event mbw:resctrl llcocc:resctrl
 # kernel 6.17 env=bare-metal
 netp    nets    blk     mbw     llcmr   llcocc  cpu
 12      01      05      23      03      45      67

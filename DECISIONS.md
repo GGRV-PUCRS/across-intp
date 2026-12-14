@@ -905,3 +905,221 @@ Not ported:
    `.gitignore` covers every variant's build outputs, and CI fails when a
    tracked file is an ELF object. Build each variant from source
    (`make -C variants/<variant>`).
+
+## D27 - Audit on the two-socket host: per-CPU LL-cache events, llcocc denominator, netp interface; eBPF cpu and nets limits recorded (2026-12-12)
+
+An audit of v2, v2.1, v3.x and the harness on the 2x Xeon Silver 4514Y
+host (Emerald Rapids, kernel 7.3.8, two L3 domains) found the defects
+below. All are fixed but the per-cgroup nets proxy (item 6), which is
+recorded without a code change. None changes a published row beyond what
+item 4 states.
+
+1. **System-wide LL-cache events on CPU 0 only (v2, v2.1).**
+   `perfev_open_llc_cache()` opened a system-wide event pair with
+   `cpu = 0`, so system-wide `llcmr` (`perf_hwcache`, `perf_raw`) and
+   `membw_est` counted CPU 0 alone. On the host, with the load on the odd
+   CPUs, `perf stat -a` read an LLC miss ratio of 34.6 % and
+   `perf stat -C 0` 20.0 %; v2 read 22.5 % and v2.1 13.3 %. The callers
+   now open one pair per online CPU (`/sys/devices/system/cpu/online`)
+   and sum them, as intp 0.10.0 does (`fix(perfev): open system-wide
+   LL-cache events on every online CPU`); a CPU that goes offline in
+   between is skipped, any other failure rejects the backend.
+   *Effect on the banked data:* cgroup and PID targets were not affected,
+   and every banked metric row used one: the harness passes the workload
+   cgroup, whose PIDs v2 reads at start, and v2.1 opens cgroup-mode
+   events per CPU. Only the SBAC-PAD overhead runs of v2
+   (`overhead/bare/v2`, 36 runs) were system-wide; their cost covers one
+   event pair instead of one per CPU.
+
+2. **llcocc denominator on multi-socket hosts (v3, v3.2, v3.3).**
+   `resctrl_read_llcocc()` divided the occupancy summed over every L3
+   domain by the L3 size of CPU 0, so a two-socket host read twice the
+   share until the clamp at 100. On the host a load pinned to node 0 read
+   62 % in v3.3 and 32 % in v2.1, which divides by L3 x sockets. The
+   denominator is now the L3 of CPU 0 times the socket count, as in v2.1
+   and intp; an `--llc-size-bytes` override stays the whole denominator.
+   The single-socket testbed of both articles is not affected.
+
+3. **netp interface (v2, v2.1, v3, v3.2, v3.3, harness).** The `netp`
+   denominator is the speed of the default interface. The variants took
+   the first interface that was up in `/sys/class/net` readdir order,
+   which the kernel sets, and `shared/intp-detect.sh` the first that was
+   up by name. Neither is the route, and they need not agree: the JSA
+   campaigns recorded `INTP_NIC_IFACE=cni0` (the k3s bridge, 10 Gbit/s),
+   while the profilers' choice was not recorded. All now take the
+   interface of the IPv4 default route with the lowest metric, then the
+   first physical interface that is up, by name (ported from intp
+   0.10.0), and the harness passes `INTP_NIC_SPEED_MBPS` to every variant
+   as `--nic-speed-bps` (override: `INTP_BENCH_NIC_SPEED_BPS`), so the
+   recorded speed is the one used.
+
+4. **Effect of item 3 and of the nets proxy on the JSA class counts.**
+   `netp` enters the JSA in absolute terms only in the real-application
+   class counts (`bench/analyze-tierb.py`, network class when
+   `max(netp, nets) >= 10`). Recounting `04-tier-b-realapps` with `netp`
+   ten times higher (a 1 GbE denominator instead of 10 Gbit/s), with
+   per-cgroup `nets` three times higher (the docker-bridge triple count of
+   item 6), or with both, changes one cell: app20 web-search in the
+   container environment, both variants, gains the network class (3 to 4
+   classes). Bare metal, the VM and the other applications do not change,
+   and every application still activates at least two classes.
+
+5. **cpu credited at switch-out (v3, v3.1, v3.2, v3.3) or keyed by
+   process (v1, v1.1); fixed.** The BPF programs started a task's clock
+   when it was switched in and credited the time when it was switched
+   out. A CPU-bound task that was rarely switched out was credited
+   seconds late, in one lump that the 100 % cap of its sample then cut,
+   and a thread already on a CPU when the programs attached was not
+   counted until its next switch. On the host (kernel 7.3), four
+   `stress-ng --cpu` workers pinned to four CPUs read 26 % of the cgroup
+   capacity in v3.3 (v2.1: 100 %); four threads spinning before the
+   profiler started read 43 %, in a 4-s cycle of 25, 25, 25 and 100.
+   Kernel 7.3 offers only the full and lazy preemption modes, switchable
+   at run time: under full the same workers read 47 % to 52 %, so lazy
+   preemption makes it worse but is not the cause. Without contention a
+   CPU switches tasks only every few seconds, for periodic kernel work,
+   under either mode.
+   v3, v3.2 and v3.3 now sum `sched_stat_runtime` (`tp_btf`), which the
+   kernel fires in `update_curr()`, where it adds to the task's runtime
+   and to its cgroup's `cpu.stat`: on every tick of a running task and
+   when it leaves the CPU. v3.1 sums the same tracepoint (and item 10).
+   v3 and v3.2 also filter on the task's TGID: the old code passed the
+   thread id, so a thread other than the main one counted only if the
+   fork tracker had added it, and threads already running at attach
+   never did. On the host the patched v3, v3.1, v3.2 and v3.3 read what
+   `cpu.stat` and `/proc/stat` read in every case, in both modes.
+   v1 and v1.1 (SystemTap) already closed open intervals at each report,
+   but keyed the interval's start by TGID (the tapset's `prev_pid`), so
+   two threads of one process running at once shared one start time and
+   a process with threads on several CPUs read at most about one CPU;
+   they now key by thread. SystemTap 5.3 resolves no tracepoint on the
+   host's kernel 7.x, so v1 and v1.1 were checked by `stap -p1 -g` only.
+   v0, v0.1 and v0.2 sample with `timer.profile` (v0.1 has no `cpu`) and
+   are not affected; v0 is not changed in any case.
+   *Effect on the archives.* What decides it is contention, not the
+   kernel. The JSA campaigns (kernel 6.17) gave each tenant 16 CPUs, so
+   app10's 24 workers shared CPUs and were switched out often: v2.1 and
+   v3.3 `cpu` medians are equal for every Tier-A workload on bare metal
+   and in every container engine (18.5/19.0, 25/25, 33/33, 33/33, 3/2).
+   The JSA reports the in-guest case (section 6.1.2), where app05 read
+   42.5 against 75. The SBAC-PAD campaign (kernel 6.8) ran the solo
+   workloads on all 48 CPUs, with at most one worker per CPU, and its
+   v3.2 `cpu` shows the cycle: three low samples and one at the 100 %
+   cap for app06, app08, app09 and app10, bursts for app03 to app05. A
+   rep mean keeps the late credit as long as the lump stays under the
+   cap, so app03, app04, app05, app08 and app09 read within 1.1 points
+   of v2 (24.1 to 32.1 against 25 to 33). The cap cut app06 (27.6
+   against 33) and app10 (28.9 against 50). The per-second Pearson r of
+   v3.2 against `/proc/stat` busy time (0.23) does not rise when the v3.2
+   series is averaged over 4 s (0.20), so the cycle does not explain the
+   weak correlation the paper reports. app13 to app15 (DuckDB, one
+   process with many threads) read 1.4 to 2.2 against 3.1 to 4.0, the
+   thread filter above. The v1.1 rows of the SBAC-PAD artifact (v1.1 is
+   not one of the paper's three measured versions) show the TGID keying:
+   stress-ng runs one process per worker, so the synthetic rows read
+   within 0.5 points of v2, but HiBench's executors are JVMs with many
+   threads, and v1.1 reads `cpu` 14.8 on average over the 42 HiBench
+   cells, against 25.2 in v0.2 and 30.4 in v2; kmeans without an
+   antagonist reads 3.9 against 36.7 in v2. Replacing that column with
+   v0.2's moves the v1.1-v2 correlation of the five HiBench families
+   from 0.59 to 0.60; the gap stays in the cache family. intp 0.10.0
+   takes the same BPF change and still prefers `cpu.stat` and
+   `/proc/stat` under `--engine=auto`.
+
+6. **Per-cgroup nets proxy (v3.3; not changed).** `nets` is
+   `nets_sys x bytes(cgroup) / bytes(every non-loopback device)` (C2).
+   Traffic that crosses a veth pair or a bridge counts more than once in
+   the denominator: on the host, a single traffic source behind a veth
+   pair read 0.51 of its share and one behind the docker bridge 0.33.
+   Item 4 bounds the effect on the JSA counts.
+7. **Harness cpusets (bench; fixed).** With `INTP_CPUSET_C` set,
+   `_compute_cpusets` returned the status of its last `[ -z ]` test, and
+   `set -e` ended the run before it printed anything. No archived campaign
+   set that variable; the Kubernetes run on the host did, and produced no
+   data until the function returned 0.
+8. **W5 pair selection (bench; fixed).** A W5 pair id is
+   `<victim>__vs__app05_membw`, so `--w5 --workloads <victim names>`
+   selected no pair, and the stage logged `done` without running anything.
+   A victim's name now selects its pair, and a pair stage that selects
+   nothing warns.
+9. **Resctrl rescan of a cgroup target (v2.1, v3.3; fixed, port of
+   intp 0.10.0).** A task forked inside the monitoring group inherits its
+   RMID; one that enters the cgroup from outside (an exec into a
+   container, a shell that writes `cgroup.procs`) does not. The rescan
+   re-assigned the member set on the first five samples and then every
+   fifth, so such a task was counted in `mbw` and `llcocc` up to five
+   samples late. On a DuckDB query loop of 1.4 s processes, `mbw` read
+   0.5 GB/s while the cgroup's LL-cache demand misses alone came to
+   1.6 GB/s. Every sample now writes the cgroup's TIDs that the group
+   lacks. The archived campaigns ran long-lived stress-ng workers forked
+   inside the cgroup and are not affected. v2, v3 and v3.2 enroll the
+   target only at startup; they stay as they are.
+
+10. **Lost updates in the bpftrace scripts (v3.1; fixed).** Every
+    accumulator was `@x = @x + v`, a read and a write of one shared map
+    value, so updates from CPUs that fired at the same time were lost.
+    Ticks of busy CPUs arrive together: with four CPUs busy, the CPU
+    script summed 2.25 s of runtime per second against 4.00 s from a
+    per-CPU `sum()`, and v3.1 read `cpu` 3 % where 6.25 % was expected.
+    `blk`, `netp`, `nets` and `llcmr` used the same pattern. All five
+    scripts now use per-CPU aggregations (`sum()`, `count()`), printed
+    each interval with `print()`, which sums them over CPUs, before the
+    JSON line; the orchestrator merges the two. bpftrace before 0.21
+    (0.20 on Ubuntu 24.04) cannot read an aggregation's value in
+    `printf`, so the scripts still run there. On the host, under eight to
+    ten busy CPUs with disk and cache load, the old CPU script read 0.86
+    and 0.91 of `/proc/stat` in two runs and the new one 1.01 and 1.02.
+    `blk` (about 1,000 requests/s) and `llcmr` (2.2e8 to 2.7e8
+    references/s, sampled every 10,000) agreed with `/proc/diskstats`
+    and `perf stat -a` within 5 % in both, so the loss matters where
+    events on several CPUs coincide, as ticks do. `netp` and `nets` were
+    not measured.
+    *Effect on the archive:* no data release holds v3.1 runs. In the
+    exploratory runs of May 2026 behind the dissertation (kernel 6.8,
+    the SBAC-PAD host), v3.1 `cpu` read a median 0.84 of v2 on the
+    synthetic workloads (0.75 to 0.98) and 0.78 on HiBench, where v3,
+    with the same attach point and the sum taken in user space, read
+    0.97 to 1.0 outside the cases of item 5. `blk`, `netp` and `nets`
+    sit near their cap and correlate with v2 at 1.00 per metric. The
+    fingerprint correlations of those runs barely move without `cpu`
+    (with v2 0.934 to 0.939, with v3.2 0.875 to 0.877, the HiBench
+    families 0.957 to 0.972).
+
+*Validation.* The five variants build with their Makefiles and pass their
+unit tests on kernel 7.0. On the host the defects were measured with the
+v0.2.3 binaries; the patched ones are checked against `perf stat -a`, the
+two L3 domains and the route there before the next release.
+
+## D28 - Memory traffic of the Data Streaming Accelerator is invisible to MBM (2026-12-14)
+
+A tenant can move memory without its CPUs: Sapphire and Emerald Rapids
+carry a Data Streaming Accelerator (DSA) that user programs drive through
+a work queue. The test asked whether the memory traffic of those copies
+reaches the tenant's `mbw`. It is recorded without a code change.
+
+*Test.* On the 2x Xeon Silver 4514Y host, one boot with `no5lvl`: kernel
+7.3.8 runs 5-level paging by default, and with it the IOMMU disables
+shared virtual addressing, which user-mode DSA needs. A process in a
+cgroup on node 0 copied 2 MiB buffers for 30 s, in one run by the CPU
+and in the next through a dedicated user work queue of the socket-0
+DSA. Three repetitions each.
+
+- CPU copies (7.4 to 7.5 GB/s copied): the system IMC read 20.7 to
+  21.0 GB/s; v3.3 `mbw` (MBM of the cgroup's group) 14 to 15 %, about
+  20 to 21 GB/s; v2 (system IMC) 14.7 %. They agree.
+- DSA copies (27.8 GB/s copied): the system IMC read 56.0 GB/s and v2
+  40 %, the same bandwidth; v3.3 `mbw` read 0 % in all three runs.
+- Reading `mbm_total_bytes` directly over 10 s: with the CPU copying,
+  the process's monitoring group and the root group's total (which
+  includes its children) both read 24.4 GB/s; with the DSA copying, both
+  read 0.00 GB/s on both L3 domains. The device's traffic is counted
+  under no RMID.
+
+*Consequence.* MBM attributes bandwidth to the RMID of the core that
+issues the request. A copy issued by the accelerator has none, so a
+tenant that offloads copies to it loads the memory controllers while
+its per-cgroup `mbw` (v3.x, intp in cgroup mode) reads nothing, and even
+MBM summed over the host misses it. Only the IMC counters (v2's
+system-wide `mbw`) see it. No workload of the archives drives the DSA.
+Kernel users of the accelerators (DSA and IAA, for example compression
+for zswap) need no shared virtual addressing and were not tested.

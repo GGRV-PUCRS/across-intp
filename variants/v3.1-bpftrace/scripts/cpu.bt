@@ -2,13 +2,29 @@
 /*
  * V3.1 cpu -- CPU Utilization
  *
- * Equivalent to V0 print_cpu_report(). Tracks on-CPU time via
- * sched:sched_switch. Idle task (pid==0) is excluded.
+ * Equivalent to V0 print_cpu_report(), without its defect (D27 item 5): sums
+ * sched:sched_stat_runtime, which the kernel fires in update_curr() on every
+ * tick of a running task and when it leaves the CPU, so time still being run
+ * is counted. The former sched_switch accounting credited a task only when it
+ * left the CPU; a task alone on its CPU (switched every few seconds on kernel
+ * 7.x with lazy preemption) was credited late in one lump, and a task already
+ * running at start counted 0 until its first switch. The idle task does not
+ * fire this tracepoint.
  *
- * Output format:
+ * Output format, as the orchestrator sees it:
  *   {"metric":"cpu","ts":<ns>,"on_cpu_ns":<N>,"total_ns":<N>}
+ *   The sums arrive first, one print() line each ("@name: N", summed
+ *   over CPUs by bpftrace), then the JSON line; the orchestrator merges
+ *   them into that record. bpftrace before 0.21 cannot read an
+ *   aggregation's value in printf.
  *
  * Orchestrator computes: util = on_cpu_ns / total_ns * 100.
+ *
+ * Accumulators are per-CPU aggregations (sum(), count()) read at each
+ * interval. The former `@x = @x + v` was a read-modify-write of one
+ * shared map value, so updates from CPUs firing at the same time were
+ * lost: four busy CPUs read 2.25 s of runtime per second instead of 4.0
+ * (D27 item 10).
  */
 
 BEGIN
@@ -17,28 +33,17 @@ BEGIN
     printf("{\"metric\":\"cpu\",\"ready\":true}\n");
 }
 
-tracepoint:sched:sched_switch
+tracepoint:sched:sched_stat_runtime
 {
-    $prev_tid = args->prev_pid;
-    $next_tid = args->next_pid;
-
-    $prev_start = @task_start[$prev_tid];
-    if ($prev_start != 0) {
-        @on_cpu_ns = @on_cpu_ns + (nsecs - $prev_start);
-        delete(@task_start[$prev_tid]);
-    }
-
-    if ($next_tid != 0) {
-        @task_start[$next_tid] = nsecs;
-    }
+    @on_cpu_ns = sum(args->runtime);
 }
 
 interval:s:1
 {
     $now = nsecs;
     $total = $now - @start_ts;
-    printf("{\"metric\":\"cpu\",\"ts\":%lld,\"on_cpu_ns\":%llu,\"total_ns\":%llu}\n",
-           nsecs, @on_cpu_ns, $total);
+    print(@on_cpu_ns);
+    printf("{\"metric\":\"cpu\",\"ts\":%lld,\"total_ns\":%llu}\n", nsecs, $total);
     clear(@on_cpu_ns);
     @start_ts = $now;
 }
@@ -46,6 +51,5 @@ interval:s:1
 END
 {
     clear(@on_cpu_ns);
-    clear(@task_start);
     clear(@start_ts);
 }

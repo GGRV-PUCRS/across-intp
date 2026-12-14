@@ -48,7 +48,7 @@ BPF_SKEL    := $(SRC_DIR)/intp_agg.skel.h
 VMLINUX_H   := $(SRC_DIR)/vmlinux.h
 
 USER_SRCS   := $(SRC_DIR)/intp_agg.c $(SRC_DIR)/intp_agg_args.c \
-               $(SRC_DIR)/cgroup_cap.c \
+               $(SRC_DIR)/cgroup_cap.c $(SRC_DIR)/idset.c \
                $(RESCTRL_DIR)/resctrl.c $(DETECT_DIR)/detect.c
 USER_OBJS   := $(USER_SRCS:.c=.o)
 
@@ -136,6 +136,10 @@ test-unit:
 	  -o tests/unit/test-cgroup-cap \
 	  tests/unit/test-cgroup-cap.c $(SRC_DIR)/cgroup_cap.c -lm
 	@./tests/unit/test-cgroup-cap
+	@$(CC) -Wall -Wextra -Wpedantic -Werror -std=c11 $(INCLUDES) \
+	  -o tests/unit/test-idset \
+	  tests/unit/test-idset.c $(SRC_DIR)/idset.c
+	@./tests/unit/test-idset
 
 test-full: $(BINARY) test-unit
 	@bash tests/integration/test-load-attach.sh
@@ -145,4 +149,4 @@ test-full: $(BINARY) test-unit
 clean:
 	rm -f $(BPF_OBJ) $(BPF_SKEL) $(VMLINUX_H)
 	rm -f $(USER_OBJS) $(BINARY)
-	rm -f tests/unit/*.o tests/unit/test-counter-snapshot
+	rm -f tests/unit/*.o tests/unit/test-counter-snapshot tests/unit/test-idset

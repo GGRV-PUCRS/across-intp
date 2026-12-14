@@ -386,10 +386,11 @@ static void close_cache_counters(perf_attach_t *p)
  * (docker/k8s targets are leaf scopes, so they were unaffected). Recursing fixes
  * the seed; resctrl_assign_pid_threads' /proc descendant walk still expands the
  * process tree. */
-static int read_cgroup_pids_rec(const char *dir, pid_t *out, int max, int n)
+static int read_cgroup_ids_rec(const char *dir, const char *file, pid_t *out,
+                               int max, int n)
 {
     char path[512];
-    snprintf(path, sizeof(path), "%s/cgroup.procs", dir);
+    snprintf(path, sizeof(path), "%s/%s", dir, file);
     FILE *f = fopen(path, "r");
     if (f) {
         int pid;
@@ -412,7 +413,7 @@ static int read_cgroup_pids_rec(const char *dir, pid_t *out, int max, int n)
             if ((size_t)snprintf(sub, sizeof(sub), "%s/%s", dir, e->d_name) >= sizeof(sub))
                 continue;
             if (stat(sub, &stb) == 0 && S_ISDIR(stb.st_mode))
-                n = read_cgroup_pids_rec(sub, out, max, n);
+                n = read_cgroup_ids_rec(sub, file, out, max, n);
         }
         closedir(d);
     }
@@ -421,7 +422,13 @@ static int read_cgroup_pids_rec(const char *dir, pid_t *out, int max, int n)
 
 static int read_cgroup_pids(const char *cgroup, pid_t *out, int max)
 {
-    return read_cgroup_pids_rec(cgroup, out, max, 0);
+    return read_cgroup_ids_rec(cgroup, "cgroup.procs", out, max, 0);
+}
+
+/* Every TID of the cgroup subtree (cgroup.threads), for the resctrl rescan. */
+static int read_cgroup_tids(const char *cgroup, pid_t *out, int max)
+{
+    return read_cgroup_ids_rec(cgroup, "cgroup.threads", out, max, 0);
 }
 
 /* ------------------------------------------------------------------ aggregate snapshot */
@@ -687,7 +694,7 @@ static void emit_tsv_header(FILE *out,
     /* Per-metric backend map + nets PROXY provenance (C2). */
     fprintf(out,
         "# v3.3 ebpf-core-cgroup -- netp:%s nets:cost-model[skb-share]PROXY"
-        " blk:tracepoint[bio-blkcg] cpu:sched_switch[cgroup]"
+        " blk:tracepoint[bio-blkcg] cpu:sched_stat_runtime[cgroup]"
         " llcmr:%s mbw:%s llcocc:%s\n",
         vm_mode ? "tap-iface[sysfs]" : "cgroup_skb",
         no_perf     ? "off" : "perf_event[cgroup-mode]",
@@ -893,8 +900,10 @@ int main(int argc, char **argv)
         caps.nic_speed_bps = args.nic_speed_bps_override;
     if (args.mem_bw_max_bps_override > 0)
         caps.mem_bw_max_bps = args.mem_bw_max_bps_override;
-    if (args.llc_size_bytes_override > 0)
+    if (args.llc_size_bytes_override > 0) {
         caps.llc_size_bytes = args.llc_size_bytes_override;
+        caps.llc_size_is_total = 1;
+    }
 
     if (args.list_capabilities) {
         print_capabilities(&caps, stdout);
@@ -1258,13 +1267,16 @@ int main(int argc, char **argv)
              * Re-assigning already-tracked PIDs is a harmless no-op; the root
              * (system-wide) group needs no rescan. */
             if (have_cgroup) {
-                static int rescan_n = 0;
-                if (rescan_n < 5 || (rescan_n % 5) == 0) {
-                    pid_t rpids[INTP_MAX_PIDS];
-                    int rn = read_cgroup_pids(args.cgroup, rpids, INTP_MAX_PIDS);
-                    if (rn > 0) resctrl_assign_pid_threads(rg, rpids, rn);
-                }
-                rescan_n++;
+                /* Every sample (D27 item 9, port of intp 0.10.0): write the
+                 * cgroup's TIDs that the group lacks. A task that enters the
+                 * cgroup from outside does not inherit the RMID, and the old
+                 * cadence (first 5 samples, then every 5th) missed most of a
+                 * loop of short-lived processes. */
+                enum { RESCAN_MAX_TIDS = 8192 };
+                pid_t *want = calloc(RESCAN_MAX_TIDS, sizeof(pid_t));
+                int nw = want ? read_cgroup_tids(args.cgroup, want, RESCAN_MAX_TIDS) : 0;
+                if (nw > 0) resctrl_add_missing_tids(rg, want, (size_t)nw);
+                free(want);
             }
             double pct = 0.0, raw = 0.0;
             resctrl_read_mbm_pct_and_raw(rg, &caps, interval_real,

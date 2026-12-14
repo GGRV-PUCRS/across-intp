@@ -5,10 +5,20 @@
  * Equivalent to V0 print_block_report().
  * Uses stable tracepoints: block:block_rq_issue, block:block_rq_complete.
  *
- * Output format:
+ * Output format, as the orchestrator sees it:
  *   {"metric":"blk","ts":<ns>,"ops":<N>,"total_bytes":<N>,"svctm_sum_ns":<N>}
+ *   The sums arrive first, one print() line each ("@name: N", summed
+ *   over CPUs by bpftrace), then the JSON line; the orchestrator merges
+ *   them into that record. bpftrace before 0.21 cannot read an
+ *   aggregation's value in printf.
  *
  * Orchestrator computes: util = svctm_ms * ops_per_sec / 100 (clamped).
+ *
+ * Accumulators are per-CPU aggregations (sum(), count()) read at each
+ * interval. The former `@x = @x + v` was a read-modify-write of one
+ * shared map value, so updates from CPUs firing at the same time were
+ * lost: four busy CPUs read 2.25 s of runtime per second instead of 4.0
+ * (D27 item 10).
  */
 
 BEGIN
@@ -25,22 +35,22 @@ tracepoint:block:block_rq_complete
 {
     $start = @rq_start[args->dev, args->sector];
     if ($start != 0) {
-        @svctm_sum = @svctm_sum + (nsecs - $start);
+        @svctm_sum_ns = sum(nsecs - $start);
         delete(@rq_start[args->dev, args->sector]);
     }
-    @ops = @ops + 1;
-    @total_bytes = @total_bytes + ((uint64)args->nr_sector * 512);
+    @ops = count();
+    @total_bytes = sum((uint64)args->nr_sector * 512);
 }
 
 interval:s:1
 {
-    printf("{\"metric\":\"blk\",\"ts\":%lld,\"ops\":%llu,\"total_bytes\":%llu,\"svctm_sum_ns\":%llu}\n",
-           nsecs, @ops, @total_bytes, @svctm_sum);
-    clear(@ops); clear(@total_bytes); clear(@svctm_sum);
+    print(@ops); print(@total_bytes); print(@svctm_sum_ns);
+    printf("{\"metric\":\"blk\",\"ts\":%lld}\n", nsecs);
+    clear(@ops); clear(@total_bytes); clear(@svctm_sum_ns);
 }
 
 END
 {
-    clear(@ops); clear(@total_bytes); clear(@svctm_sum);
+    clear(@ops); clear(@total_bytes); clear(@svctm_sum_ns);
     clear(@rq_start);
 }

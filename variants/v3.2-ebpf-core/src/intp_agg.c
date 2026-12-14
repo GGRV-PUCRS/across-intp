@@ -396,7 +396,7 @@ static void emit_tsv_header(FILE *out,
 {
     fprintf(out,
         "# v3.2 eBPF-COREregate -- netp:tracepoint nets:softirq blk:tracepoint"
-        " cpu:sched_switch llcmr:%s mbw:%s llcocc:%s\n",
+        " cpu:sched_stat_runtime llcmr:%s mbw:%s llcocc:%s\n",
         no_perf     ? "off" : "perf_event",
         no_resctrl  ? "off" : "resctrl",
         no_resctrl  ? "off" : "resctrl");
@@ -544,8 +544,10 @@ int main(int argc, char **argv)
         caps.nic_speed_bps = args.nic_speed_bps_override;
     if (args.mem_bw_max_bps_override > 0)
         caps.mem_bw_max_bps = args.mem_bw_max_bps_override;
-    if (args.llc_size_bytes_override > 0)
+    if (args.llc_size_bytes_override > 0) {
         caps.llc_size_bytes = args.llc_size_bytes_override;
+        caps.llc_size_is_total = 1;
+    }
 
     if (args.list_capabilities) {
         print_capabilities(&caps, stdout);

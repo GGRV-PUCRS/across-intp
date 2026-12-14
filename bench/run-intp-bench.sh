@@ -234,6 +234,13 @@ VM_CPUS="${INTP_BENCH_VM_CPUS:-}"
 # resource pool.
 BENCH_CPUS="${INTP_BENCH_CPUS:-}"     # vCPU count (all envs)
 BENCH_MEM="${INTP_BENCH_MEM:-}"       # memory size, e.g. 192G (all envs)
+# Where stressors write their files, the filesystem it must be on, and the swap
+# limit next to BENCH_MEM; see "Work directory and swap" below and C43.
+WORKDIR_HOST="${INTP_BENCH_WORKDIR:-}"         # default <output-dir>/.workdir; "engine" = each engine's own storage
+WORKDIR_FS="${INTP_BENCH_WORKDIR_FS:-ext4}"    # required filesystem type of the work directory; "any" accepts any
+SWAP_PARITY="${INTP_BENCH_SWAP_PARITY:-1}"     # 1: swap limit = BENCH_MEM in every engine; 0: each engine's default
+WORKDIR_FSTYPE=""
+WORKDIR_SOURCE=""
 # All-in-one image for env=container-full / vm-full (HDFS+Spark+IntP baked).
 # Built via bench/deploy/build-full-image.sh.
 INTP_FULL_IMAGE="${INTP_BENCH_FULL_IMAGE:-intp-full:latest}"
@@ -260,6 +267,7 @@ SYSTEMTAP_READ_TIMEOUT_S="${INTP_BENCH_SYSTEMTAP_READ_TIMEOUT_S:-2}"
 # NOT convert units: --mem-bw-max-bps is bytes/sec while intp-detect.sh reports
 # INTP_MEM_BW_MBPS in MB/s, so the ×1e6 conversion is done here, in the script.
 MEM_BW_MAX_BPS="${INTP_BENCH_MEM_BW_MAX_BPS:-}"
+NIC_SPEED_BPS="${INTP_BENCH_NIC_SPEED_BPS:-}"
 _MEM_BW_MAX_BPS_RESOLVED=""
 _MEM_BW_SOURCE=""
 # Set to 1 to accept intp-detect.sh's placeholder ceiling (INTP_MEM_BW_FALLBACK=1)
@@ -507,6 +515,19 @@ Other:
   --bench-mem SIZE         Parity knob: memory cap for bare (cgroup memory.max),
                            container (--memory), and VM (-m). Defaults to
                            floor(MemTotal * 2/3). Honors INTP_BENCH_MEM env.
+                           Swap is capped at the same size in every engine
+                           (docker's default); INTP_BENCH_SWAP_PARITY=0 leaves
+                           each engine's own swap policy (C43).
+    env INTP_BENCH_WORKDIR=DIR   Where stressors write their files, in every env:
+                           one host directory (default <output-dir>/.workdir),
+                           bind-mounted into containers at /intp-work, a fresh
+                           subdirectory per run. "engine" keeps each engine's own
+                           storage (overlay, storage pool) to study storage drivers.
+    env INTP_BENCH_WORKDIR_FS=TYPE
+                           Filesystem the work directory must be on (default
+                           ext4; "any" accepts any). The preflight stops otherwise:
+                           ext4 and btrfs give a file-writing stressor opposite
+                           disk/memory profiles (C43). run.json records both.
     env INTP_BENCH_SET_CPU_GOVERNOR=0
                                                     Disable governor pinning (default: on -> 'performance')
   --skip-build             Do not auto-build missing variants
@@ -712,6 +733,7 @@ _compute_cpusets() {
     [ -z "$CPUSET_A" ] && CPUSET_A="0-$((k-1))"
     [ -z "$CPUSET_B" ] && CPUSET_B="$((k))-$((2*k-1))"
     [ -z "$CPUSET_C" ] && CPUSET_C="$((2*k))-$((n-1))"
+    return 0   # an operator-set INTP_CPUSET_C would otherwise end the run silently under set -e
 }
 
 # Resolve the core-set for the CURRENT instance: pairwise aggressor launches set
@@ -855,6 +877,15 @@ write_metadata() {
         echo "cores_online=$(nproc)"
         echo "mem_total_gb=$(awk '/MemTotal/{printf "%.0f\n",$2/1024/1024}' /proc/meminfo)"
         echo "stress_ng_version=$(stress-ng --version 2>/dev/null | head -1 || echo missing)"
+        echo "workdir=${WORKDIR_HOST:-unset}"
+        echo "workdir_fstype=${WORKDIR_FSTYPE:-}"
+        echo "workdir_source=${WORKDIR_SOURCE:-}"
+        echo "swap_parity=$SWAP_PARITY"
+        echo "swap_total_kb=$(awk '/^SwapTotal:/{print $2}' /proc/meminfo)"
+        echo "host_busy_cores=${HOST_BUSY_CORES}"
+        echo "host_top_cpu=${HOST_TOP_CPU}"
+        echo "host_disk=${HOST_DISK}"
+        echo "host_disk_util_pct=${HOST_DISK_UTIL}"
         echo "stages=$STAGES_CSV"
         echo "variants=$VARIANTS_CSV"
         echo "envs=$ENVS_CSV"
@@ -1387,6 +1418,13 @@ _apply_bench_caps_to_cgroup() {
             if [ -n "$bytes" ]; then
                 printf '%s\n' "$bytes" > "$cg/memory.max" 2>/dev/null \
                     || { warn "[parity/bare] memory.max write failed for $cg"; ok=0; }
+                # Swap as docker allows it (C43); a host without swap
+                # accounting has no memory.swap.max and nothing to set.
+                local swap; swap="$(_swap_bytes)"
+                if [ -n "$swap" ] && [ -f "$cg/memory.swap.max" ]; then
+                    printf '%s\n' "$swap" > "$cg/memory.swap.max" 2>/dev/null \
+                        || { warn "[parity/bare] memory.swap.max write failed for $cg"; ok=0; }
+                fi
             else
                 warn "[parity/bare] could not parse BENCH_MEM='$BENCH_MEM' as IEC size"
                 ok=0
@@ -1740,14 +1778,17 @@ launch_workload_bare() {
         return $?
     fi
 
+    local wd wd_opt
+    wd="$(_workdir_for "$name")"
+    wd_opt="$(_workdir_arg "$wd")"
     if [ "$DRY_RUN" -eq 1 ]; then
         if [ "$USE_CGROUP_TARGETING" = "1" ]; then
             CURRENT_WORKLOAD_CGROUP="/sys/fs/cgroup/intp-bench-$name"
         fi
         if [ "$USE_CGROUP_TARGETING" = "1" ]; then
-            log "DRY: stress-ng in dedicated cgroup for $name: $args --timeout ${duration}s > $logfile"
+            log "DRY: stress-ng in dedicated cgroup for $name: $wd_opt$args --timeout ${duration}s > $logfile"
         else
-            log "DRY: stress-ng $args --timeout ${duration}s > $logfile"
+            log "DRY: stress-ng $wd_opt$args --timeout ${duration}s > $logfile"
         fi
         echo $$
         return 0
@@ -1760,14 +1801,234 @@ launch_workload_bare() {
         _apply_bench_caps_to_cgroup "$cg"
         _publish_caps_applied "$logfile" "${CURRENT_CAPS_APPLIED:-n/a}"
         # shellcheck disable=SC2086
-        bash -c "echo \$\$ > '$cg/cgroup.procs'; exec stress-ng $args --timeout '${duration}s' --metrics-brief" > "$logfile" 2>&1 &
+        bash -c "echo \$\$ > '$cg/cgroup.procs'; exec stress-ng $wd_opt$args --timeout '${duration}s' --metrics-brief" > "$logfile" 2>&1 &
         echo $!
         return 0
     fi
 
     # shellcheck disable=SC2086
-    stress-ng $args --timeout "${duration}s" --metrics-brief > "$logfile" 2>&1 &
+    stress-ng $wd_opt$args --timeout "${duration}s" --metrics-brief > "$logfile" 2>&1 &
     echo $!
+}
+
+# ── Work directory and swap (C43) ────────────────────────────────────────────
+# stress-ng writes its files (the --hdd stressor of app13, and any stressor that
+# needs a file) under --temp-path, by default its current directory: the
+# harness's cwd on bare metal and the engine's own storage (overlay, storage
+# pool) in a container. Those can be different filesystems, and the reading
+# depends on it: ext4 writes back an unlinked file truncated to zero when it is
+# closed (auto_da_alloc), btrfs keeps it in the page cache, so app13 is
+# disk-bound on one and memory-bound on the other. Every environment therefore
+# writes to one host directory, WORKDIR_HOST, bind-mounted into containers at
+# WORKDIR_MOUNT, with a fresh subdirectory per run that stop_workload removes.
+# The preflight requires its filesystem to be WORKDIR_FS (ext4 unless set);
+# INTP_BENCH_WORKDIR=engine keeps each engine's own storage, to study storage
+# drivers. VM guests write to their own disk. run.json records what was used.
+WORKDIR_MOUNT=/intp-work
+
+_workdir_common() { [ -n "$WORKDIR_HOST" ] && [ "$WORKDIR_HOST" != "engine" ]; }
+
+# _workdir_for NAME: the host directory of run NAME, created world-writable
+# (an unprivileged container's root maps to an unprivileged host uid), or ""
+# when every engine keeps its own storage.
+_workdir_for() {
+    _workdir_common || return 0
+    local d="$WORKDIR_HOST/$1"
+    if [ "$DRY_RUN" -eq 0 ]; then
+        mkdir -p "$d" && chmod 1777 "$d"
+    fi
+    printf '%s' "$d"
+}
+
+# _workdir_remove NAME: delete the run's directory (stressors leave nothing
+# behind when they finish, but a killed run can).
+_workdir_remove() {
+    _workdir_common || return 0
+    case "$1" in ""|*/*|.|..) return 0 ;; esac
+    [ -d "$WORKDIR_HOST/$1" ] && rm -rf -- "${WORKDIR_HOST:?}/$1"
+    return 0
+}
+
+# _workdir_arg DIR: the stress-ng option that puts its files in DIR ("" if none).
+_workdir_arg() { [ -n "$1" ] && printf -- '--temp-path %s ' "$1"; return 0; }
+
+preflight_workdir() {
+    if [ "$WORKDIR_HOST" = "engine" ]; then
+        WORKDIR_FSTYPE="engine"
+        log "work directory: each engine's own storage (INTP_BENCH_WORKDIR=engine)"
+        return 0
+    fi
+    [ -n "$WORKDIR_HOST" ] || WORKDIR_HOST="$OUTPUT_DIR/.workdir"
+    mkdir -p "$WORKDIR_HOST" || die "cannot create the work directory $WORKDIR_HOST"
+    WORKDIR_HOST="$(cd "$WORKDIR_HOST" && pwd -P)"
+    WORKDIR_FSTYPE=$(findmnt -no FSTYPE -T "$WORKDIR_HOST" 2>/dev/null || stat -f -c %T "$WORKDIR_HOST")
+    WORKDIR_SOURCE=$(findmnt -no SOURCE -T "$WORKDIR_HOST" 2>/dev/null || echo "")
+    log "work directory: $WORKDIR_HOST ($WORKDIR_FSTYPE on ${WORKDIR_SOURCE:-unknown})"
+    if [ "$WORKDIR_FS" != "any" ] && [ "$WORKDIR_FSTYPE" != "$WORKDIR_FS" ]; then
+        local msg="work directory $WORKDIR_HOST is on $WORKDIR_FSTYPE, not $WORKDIR_FS: set INTP_BENCH_WORKDIR to a directory on $WORKDIR_FS, or INTP_BENCH_WORKDIR_FS=$WORKDIR_FSTYPE (or any) to measure on this filesystem (C43)"
+        [ "$DRY_RUN" -eq 1 ] && { warn "$msg"; return 0; }
+        die "$msg"
+    fi
+}
+
+# Swap parity holds while the host's swap device has room. Past memory plus
+# the swap that is left, an Incus tenant's own init and daemons re-read their
+# executables from disk while a docker tenant is OOM-killed (C43), so say when
+# the device is smaller than the limit.
+preflight_swap() {
+    local want; want="$(_swap_bytes)"
+    [ -n "$want" ] || return 0
+    local have; have=$(( $(awk '/^SwapTotal:/{print $2}' /proc/meminfo) * 1024 ))
+    if [ "$have" -lt "$want" ]; then
+        warn "host swap ($(numfmt --to=iec "$have")) is smaller than the per-tenant swap limit ($BENCH_MEM): engines behave alike only until it fills; a memory-bound workload that outgrows memory plus swap reads differently per engine (C43)"
+    fi
+}
+
+# preflight_idle: is the host quiet before the campaign? Two seconds of
+# /proc/stat, /proc/<pid>/stat and the work directory's disk in
+# /proc/diskstats: busy cores, the three busiest processes and the disk's
+# utilization go to metadata.txt, with a warning past INTP_BENCH_IDLE_MAX_CORES
+# (default 0.5) or 5 % disk. A daemon left spinning by an earlier test (an
+# NFS client tracker at 0.8 cores and the journal it flooded at 1.5 cores,
+# writing to the same disk) went unnoticed through a day of runs.
+HOST_BUSY_CORES="" HOST_TOP_CPU="" HOST_DISK="" HOST_DISK_UTIL=""
+_proc_ticks() {  # "pid comm ticks" for every process
+    awk '{ c = $0; sub(/^[^(]*\(/, "", c); sub(/\) .*/, "", c); gsub(/ /, "_", c)
+           r = $0; sub(/.*\) /, "", r); split(r, f, " "); print substr(FILENAME, 7, index(substr(FILENAME, 7), "/") - 1), c, f[12] + f[13] }' \
+        /proc/[0-9]*/stat 2>/dev/null
+}
+preflight_idle() {
+    [ "$DRY_RUN" -eq 1 ] && return 0
+    local hz; hz="$(getconf CLK_TCK 2>/dev/null || echo 100)"
+    HOST_DISK=""
+    if [ -n "${WORKDIR_SOURCE:-}" ] && [ -b "$WORKDIR_SOURCE" ]; then
+        HOST_DISK="$(lsblk -no PKNAME "$WORKDIR_SOURCE" 2>/dev/null | head -1)"
+        [ -n "$HOST_DISK" ] || HOST_DISK="$(basename "$WORKDIR_SOURCE")"
+    fi
+    local s0 s1 p0 p1 d0="" d1=""
+    s0="$(head -1 /proc/stat)"; p0="$(_proc_ticks)"
+    [ -n "$HOST_DISK" ] && d0="$(awk -v d="$HOST_DISK" '$3 == d {print $13}' /proc/diskstats)"
+    sleep 2
+    s1="$(head -1 /proc/stat)"; p1="$(_proc_ticks)"
+    [ -n "$HOST_DISK" ] && d1="$(awk -v d="$HOST_DISK" '$3 == d {print $13}' /proc/diskstats)"
+    HOST_BUSY_CORES="$(printf '%s\n%s\n' "$s0" "$s1" | awk -v hz="$hz" \
+        'NR == 1 { for (i = 2; i <= 9; i++) a += $i; ai = $5 + $6 }
+         NR == 2 { for (i = 2; i <= 9; i++) b += $i; bi = $6 + $5
+                   printf "%.2f", ((b - bi) - (a - ai)) / hz / 2 }')"
+    HOST_TOP_CPU="$(awk -v hz="$hz" 'NR == FNR { t[$1] = $3; next }
+        ($1 in t) && $3 > t[$1] { printf "%.2f %s:%s\n", ($3 - t[$1]) / hz / 2, $2, $1 }' \
+        <(printf '%s\n' "$p0") <(printf '%s\n' "$p1") | sort -rn | head -3 \
+        | awk '{ printf "%s%s=%s", (NR > 1 ? "," : ""), $2, $1 }')"
+    if [ -n "$d0" ] && [ -n "$d1" ]; then
+        HOST_DISK_UTIL="$(awk -v a="$d0" -v b="$d1" 'BEGIN { printf "%.1f", (b - a) / 20 }')"
+    fi
+    local max="${INTP_BENCH_IDLE_MAX_CORES:-0.5}"
+    if awk -v b="$HOST_BUSY_CORES" -v m="$max" 'BEGIN { exit !(b > m) }'; then
+        warn "host not idle before the campaign: $HOST_BUSY_CORES cores busy (busiest: $HOST_TOP_CPU); background load reaches every tenant's measurement"
+    fi
+    if [ -n "$HOST_DISK_UTIL" ] && awk -v u="$HOST_DISK_UTIL" 'BEGIN { exit !(u > 5) }'; then
+        warn "work-directory disk $HOST_DISK is ${HOST_DISK_UTIL}% busy before the campaign; its blk and PSI io readings include that load"
+    fi
+    log "host before the campaign: ${HOST_BUSY_CORES} cores busy (${HOST_TOP_CPU:-none}), disk ${HOST_DISK:-?} ${HOST_DISK_UTIL:-?}% busy"
+}
+
+# _swap_bytes: the swap limit next to BENCH_MEM (docker's default: as much swap
+# as memory), or "" when unset or SWAP_PARITY=0.
+_swap_bytes() {
+    [ "$SWAP_PARITY" = "1" ] && [ -n "$BENCH_MEM" ] || return 0
+    numfmt --from=iec "$BENCH_MEM" 2>/dev/null || true
+}
+
+# _cgroup_limits CGROUP_DIR PID: "memory.max swap.max oom.group" of the run's
+# cgroup (from the PID when the directory is unknown), for run.json.
+_cgroup_limits() {
+    local cg="$1" pid="$2"
+    if [ -z "$cg" ] && [ -n "$pid" ] && [ "$pid" != "0" ] && [ -r "/proc/$pid/cgroup" ]; then
+        cg="/sys/fs/cgroup$(awk -F: '/^0::/{print $3; exit}' "/proc/$pid/cgroup" 2>/dev/null)"
+    fi
+    [ -n "$cg" ] && [ -d "$cg" ] || { echo "- - -"; return 0; }
+    local f v out=""
+    for f in memory.max memory.swap.max memory.oom.group; do
+        v="$(cat "$cg/$f" 2>/dev/null)"; out="$out ${v:--}"
+    done
+    printf '%s' "${out# }"
+}
+
+# _k8s_match_engines_cgroup PID: give the pod's container cgroup what the other
+# engines get (C44). The kubelet sets memory.oom.group=1, so the first OOM kills
+# the whole pod where docker, podman, Incus and bare lose one stress-ng worker,
+# which stress-ng replaces; and with the kubelet's default NoSwap, swap.max=0,
+# where the others get as much swap as memory. LimitedSwap does not help: it
+# gives no swap to Guaranteed pods, and a pod with only limits is Guaranteed.
+# The kubelet does not rewrite these files after the container starts. Written
+# from the host like the cpuset pin above, so no cluster setting is needed.
+_k8s_match_engines_cgroup() {
+    local pid="$1" rel cg sw
+    rel="$(sed -n 's/^0:://p' "/proc/$pid/cgroup" 2>/dev/null | head -1)"
+    cg="/sys/fs/cgroup${rel}"
+    { [ -n "$rel" ] && [ -d "$cg" ]; } || { warn "[parity/k8s] no cgroup for PID $pid; OOM group and swap left as the kubelet set them"; return 0; }
+    printf '0\n' > "$cg/memory.oom.group" 2>/dev/null \
+        || warn "[parity/k8s] memory.oom.group write failed for $cg"
+    sw="$(_swap_bytes)"
+    if [ -n "$sw" ]; then
+        printf '%s\n' "$sw" > "$cg/memory.swap.max" 2>/dev/null \
+            || warn "[parity/k8s] memory.swap.max write failed for $cg"
+    fi
+    log "  [parity] $cg: memory.oom.group=$(cat "$cg/memory.oom.group" 2>/dev/null) memory.swap.max=$(cat "$cg/memory.swap.max" 2>/dev/null)"
+}
+
+# _workdir_of_run ENV NAME [PID]: "path<TAB>fstype<TAB>source" of where the
+# run's stressors write. With INTP_BENCH_WORKDIR=engine it describes the
+# engine's own storage (driver and the filesystem under it; the driver falls
+# back to the type of the workload's root mount); VM guests use their disk.
+_workdir_of_run() {
+    local env="$1" name="$2" pid="${3:-}"
+    case "$env" in
+        bare|container|container-podman|container-lxc|container-k8s) ;;
+        *) printf 'guest\t\t'; return 0 ;;
+    esac
+    if _workdir_common; then
+        printf '%s\t%s\t%s' "$WORKDIR_HOST/$name" "$WORKDIR_FSTYPE" "$WORKDIR_SOURCE"
+        return 0
+    fi
+    local dir="" drv=""
+    case "$env" in
+        bare) dir="$(pwd -P)" ;;
+        container)
+            dir=$(docker info -f '{{.DockerRootDir}}' 2>/dev/null)
+            drv=$(docker info -f '{{.Driver}}' 2>/dev/null) ;;
+        container-podman)
+            dir=$("$PODMAN_BIN" info -f '{{.Store.GraphRoot}}' 2>/dev/null)
+            drv=$("$PODMAN_BIN" info -f '{{.Store.GraphDriverName}}' 2>/dev/null) ;;
+        container-lxc)
+            local pool; pool=$("$LXC_BIN" profile device get default root pool 2>/dev/null)
+            if [ -n "$pool" ]; then
+                drv="pool $pool: $("$LXC_BIN" storage show "$pool" 2>/dev/null | awk '/^driver:/{print $2}')"
+                dir=$("$LXC_BIN" storage get "$pool" source 2>/dev/null)
+            fi ;;
+        container-k8s)
+            local ci; ci=$("$CRICTL" info 2>/dev/null)
+            dir=$(printf '%s' "$ci" | grep -oE '"containerdRootDir": *"[^"]*"' | head -1 | sed -E 's/.*"([^"]*)"$/\1/')
+            drv=$(printf '%s' "$ci" | grep -oE '"snapshotter": *"[^"]*"' | head -1 | sed -E 's/.*"([^"]*)"$/\1/') ;;
+    esac
+    if [ -z "$drv" ] && [ "$env" != "bare" ] && [ -n "$pid" ] && [ "$pid" != "0" ]; then
+        drv=$(findmnt -N "$pid" -no FSTYPE / 2>/dev/null)
+    fi
+    local fs="" src=""
+    if [ -n "$dir" ] && [ -e "$dir" ]; then
+        fs=$(findmnt -no FSTYPE -T "$dir" 2>/dev/null)
+        src=$(findmnt -no SOURCE -T "$dir" 2>/dev/null)
+    fi
+    printf 'engine\t%s\t%s' "${drv:+$drv on }${fs:-unknown}" "$src"
+}
+
+# Prefix for a container command: install PKG from the distro mirror only when
+# the image lacks BIN. The bench image (bench/setup/Dockerfile.bench) already
+# ships stress-ng and iperf3; on a host that could not reach a mirror the
+# unconditional `apt-get update` never returned and the workload never started.
+_ensure_cmd() {
+    local bin="$1" pkg="${2:-$1}"
+    printf 'command -v %s >/dev/null 2>&1 || { apt-get update -qq && apt-get install -y -qq %s >/dev/null; } && ' "$bin" "$pkg"
 }
 
 launch_workload_container() {
@@ -1779,7 +2040,7 @@ launch_workload_container() {
         elif [[ "$args" == COMPOSE:* ]]; then
             log "DRY: docker compose suite $name spec=$args duration=${duration}s -> $logfile"
         else
-            log "DRY: docker run ... stress-ng $args"
+            log "DRY: docker run ... stress-ng $args (work dir: ${WORKDIR_HOST:-engine})"
         fi
         echo $$
         return 0
@@ -1826,7 +2087,7 @@ launch_workload_container() {
         fi
         docker run --rm -d --name "$name" --pid=host --network host \
             "$CONTAINER_IMAGE" \
-            bash -c "apt-get update -qq && apt-get install -y -qq iperf3 >/dev/null && iperf3 -c $guest_ip -p $port -t $duration -B $host_ip $proto_flag -i 0 --connect-timeout 2000 $extra" \
+            bash -c "$(_ensure_cmd iperf3)iperf3 -c $guest_ip -p $port -t $duration -B $host_ip $proto_flag -i 0 --connect-timeout 2000 $extra" \
             > "$logfile" 2>&1 \
             || { warn "container veth: docker run (iperf3 client) failed"; echo 0; return 1; }
         _publish_caps_applied "$logfile" "n/a"
@@ -1858,6 +2119,10 @@ launch_workload_container() {
     local parity_args=()
     [ -n "$BENCH_CPUS" ] && parity_args+=( --cpus="$BENCH_CPUS" )
     [ -n "$BENCH_MEM" ]  && parity_args+=( --memory="$BENCH_MEM" )
+    # Swap next to the memory limit, written out rather than left to the
+    # engine's default (C43).
+    local _swap; _swap="$(_swap_bytes)"
+    [ -n "$_swap" ] && parity_args+=( --memory-swap="$(( $(numfmt --from=iec "$BENCH_MEM") + _swap ))" )
     # Hard CPU pinning: confine the container to this instance's disjoint core-set
     # (1/3 footprint; pairwise aggressor gets set B via INTP_CPUSET).
     local _cpuset; _cpuset="$(_current_cpuset)"
@@ -1879,7 +2144,7 @@ launch_workload_container() {
         fi
         docker run --rm -d --name "$name" --pid=host --network host \
             "${parity_args[@]}" "${extra_caps[@]}" "$CONTAINER_IMAGE" \
-            bash -c "apt-get update -qq && apt-get install -y -qq redis-server >/dev/null && exec redis-server --port $rport --save '' --appendonly no --protected-mode no --maxmemory 2gb --maxmemory-policy allkeys-lru" \
+            bash -c "$(_ensure_cmd redis-server)exec redis-server --port $rport --save '' --appendonly no --protected-mode no --maxmemory 2gb --maxmemory-policy allkeys-lru" \
             > "$logfile" 2>&1 \
             || { warn "container redis: docker run failed"; echo 0; return 1; }
         _publish_caps_applied "$logfile" "$caps_status"
@@ -1900,13 +2165,19 @@ launch_workload_container() {
         return 0
     fi
 
+    # One work directory for every engine (C43): bind-mount the run's host
+    # directory and point stress-ng at it.
+    local wd wd_args=() wd_opt=""
+    wd="$(_workdir_for "$name")"
+    [ -n "$wd" ] && { wd_args=( -v "$wd:$WORKDIR_MOUNT" ); wd_opt="$(_workdir_arg "$WORKDIR_MOUNT")"; }
     docker run --rm -d --name "$name" \
         --pid=host --cap-add SYS_NICE \
         --network host \
         "${parity_args[@]}" \
         "${extra_caps[@]}" \
+        "${wd_args[@]}" \
         "$CONTAINER_IMAGE" \
-        bash -c "apt-get update -qq && apt-get install -y -qq stress-ng >/dev/null && stress-ng $args --timeout ${duration}s --metrics-brief" \
+        bash -c "$(_ensure_cmd stress-ng)stress-ng ${wd_opt}$args --timeout ${duration}s --metrics-brief" \
         > "$logfile" 2>&1 \
         || {
             warn "[parity/container] docker run with --cpus/--memory failed; retrying without parity caps"
@@ -1915,8 +2186,9 @@ launch_workload_container() {
                 --pid=host --cap-add SYS_NICE \
                 --network host \
                 "${extra_caps[@]}" \
+                "${wd_args[@]}" \
                 "$CONTAINER_IMAGE" \
-                bash -c "apt-get update -qq && apt-get install -y -qq stress-ng >/dev/null && stress-ng $args --timeout ${duration}s --metrics-brief" \
+                bash -c "$(_ensure_cmd stress-ng)stress-ng ${wd_opt}$args --timeout ${duration}s --metrics-brief" \
                 > "$logfile" 2>&1
         }
     _publish_caps_applied "$logfile" "$caps_status"
@@ -1951,7 +2223,7 @@ launch_workload_container_podman() {
         echo 0; return 1
     fi
     if [ "$DRY_RUN" -eq 1 ]; then
-        log "DRY: $PODMAN_BIN run ... stress-ng $args"
+        log "DRY: $PODMAN_BIN run ... stress-ng $args (work dir: ${WORKDIR_HOST:-engine})"
         echo $$
         return 0
     fi
@@ -1983,6 +2255,10 @@ launch_workload_container_podman() {
     local parity_args=()
     [ -n "$BENCH_CPUS" ] && parity_args+=( --cpus="$BENCH_CPUS" )
     [ -n "$BENCH_MEM" ]  && parity_args+=( --memory="$BENCH_MEM" )
+    # Swap next to the memory limit, written out rather than left to the
+    # engine's default (C43).
+    local _swap; _swap="$(_swap_bytes)"
+    [ -n "$_swap" ] && parity_args+=( --memory-swap="$(( $(numfmt --from=iec "$BENCH_MEM") + _swap ))" )
     # Hard CPU pinning: confine the container to this instance's disjoint core-set
     # (1/3 footprint; pairwise aggressor gets set B via INTP_CPUSET).
     local _cpuset; _cpuset="$(_current_cpuset)"
@@ -1990,13 +2266,19 @@ launch_workload_container_podman() {
 
     local caps_status="n/a"
     [ -n "$BENCH_CPUS$BENCH_MEM" ] && caps_status="yes"
+    # One work directory for every engine (C43): bind-mount the run's host
+    # directory and point stress-ng at it.
+    local wd wd_args=() wd_opt=""
+    wd="$(_workdir_for "$name")"
+    [ -n "$wd" ] && { wd_args=( -v "$wd:$WORKDIR_MOUNT" ); wd_opt="$(_workdir_arg "$WORKDIR_MOUNT")"; }
     "$PODMAN_BIN" run --rm -d --name "$name" \
         --pid=host --cap-add SYS_NICE \
         --network host \
         "${parity_args[@]}" \
         "${extra_caps[@]}" \
+        "${wd_args[@]}" \
         "$PODMAN_IMAGE" \
-        bash -c "apt-get update -qq && apt-get install -y -qq stress-ng >/dev/null && stress-ng $args --timeout ${duration}s --metrics-brief" \
+        bash -c "$(_ensure_cmd stress-ng)stress-ng ${wd_opt}$args --timeout ${duration}s --metrics-brief" \
         > "$logfile" 2>&1 \
         || {
             warn "[parity/container-podman] $PODMAN_BIN run with --cpus/--memory failed; retrying without parity caps"
@@ -2005,8 +2287,9 @@ launch_workload_container_podman() {
                 --pid=host --cap-add SYS_NICE \
                 --network host \
                 "${extra_caps[@]}" \
+                "${wd_args[@]}" \
                 "$PODMAN_IMAGE" \
-                bash -c "apt-get update -qq && apt-get install -y -qq stress-ng >/dev/null && stress-ng $args --timeout ${duration}s --metrics-brief" \
+                bash -c "$(_ensure_cmd stress-ng)stress-ng ${wd_opt}$args --timeout ${duration}s --metrics-brief" \
                 > "$logfile" 2>&1
         }
     _publish_caps_applied "$logfile" "$caps_status"
@@ -2036,6 +2319,21 @@ launch_workload_container_podman() {
 # for non-k8s campaigns it is heavy idle interference and MUST be stopped
 # (host-services.sh quiesce), and a container-k8s campaign keeps it
 # (run-big-batch.sh keep-set).
+# k8s object names must be RFC 1123 labels (lowercase alnum + '-', <=63 chars,
+# start/end alnum). The bench run name contains '_' (app10_search) and '.'
+# (v2.1) which are invalid, so sanitize: lowercase, map any non-[a-z0-9-] to
+# '-', collapse/trim dashes, and cap length keeping the unique tail. The
+# launcher and stop_workload must both use this, or the delete misses the pod.
+_k8s_pod_name() {
+    local pod
+    pod=$(printf 'intp-k8s-%s' "$1" | tr '[:upper:]' '[:lower:]' \
+            | tr -c 'a-z0-9-' '-' | sed -E 's/-+/-/g; s/^-+//; s/-+$//')
+    # Cap to the 63-char RFC 1123 limit (keep the unique tail) ONLY if over.
+    # Avoid bash "${x: -n}", which empties strings shorter than n on bash 5.2.
+    [ "${#pod}" -gt 63 ] && pod=$(printf '%s' "$pod" | tail -c 63 | sed -E 's/^-+//')
+    printf '%s\n' "$pod"
+}
+
 launch_workload_container_k8s() {
     local logfile="$1" duration="$2" args="$3" name="$4"
     CURRENT_WORKLOAD_CGROUP=""
@@ -2044,19 +2342,12 @@ launch_workload_container_k8s() {
         warn "compose suites unsupported in container-k8s (3-class coverage: bare/container/vm-guest)"
         echo 0; return 1
     fi
-    # k8s object names must be RFC 1123 labels (lowercase alnum + '-', <=63 chars,
-    # start/end alnum). The bench run name contains '_' (app10_search) and '.'
-    # (v2.1) which are invalid, so sanitize: lowercase, map any non-[a-z0-9-] to
-    # '-', collapse/trim dashes, and cap length keeping the unique tail.
     local pod
-    pod=$(printf 'intp-k8s-%s' "$name" | tr '[:upper:]' '[:lower:]' \
-            | tr -c 'a-z0-9-' '-' | sed -E 's/-+/-/g; s/^-+//; s/-+$//')
-    # Cap to the 63-char RFC 1123 limit (keep the unique tail) ONLY if over.
-    # Avoid bash "${x: -n}", which empties strings shorter than n on bash 5.2.
-    [ "${#pod}" -gt 63 ] && pod=$(printf '%s' "$pod" | tail -c 63 | sed -E 's/^-+//')
+    pod="$(_k8s_pod_name "$name")"
     if [ "$DRY_RUN" -eq 1 ]; then
         log "DRY: $KUBECTL apply -f - (Pod/$pod ns=$K8S_NS image=$K8S_IMAGE) stress-ng $args --timeout ${duration}s"
         log "DRY:   resolve host PID via $CRICTL inspect (.info.pid)"
+        log "DRY:   container cgroup: memory.oom.group=0 memory.swap.max=$(_swap_bytes)"
         echo $$
         return 0
     fi
@@ -2087,14 +2378,32 @@ launch_workload_container_k8s() {
         limits:"
         [ -n "$BENCH_CPUS" ] && limits_yaml="$limits_yaml
           cpu: \"$BENCH_CPUS\""
+        # In bytes: Kubernetes reads "41G" as 41e9 (G = 10^9), where docker,
+        # podman, Incus and qemu read 41 GiB; the pod got 7 % less memory.
         [ -n "$BENCH_MEM" ]  && limits_yaml="$limits_yaml
-          memory: \"$BENCH_MEM\""
+          memory: \"$(numfmt --from=iec "$BENCH_MEM")\""
     fi
 
     # In-pod command mirrors the docker on-the-fly install: try stress-ng, else
     # apt-get install it, then exec it. exec replaces the shell so the host PID
     # we resolve below is stress-ng itself (the profiler's target).
-    local podcmd="command -v stress-ng || (apt-get update -qq && apt-get install -y -qq stress-ng); exec stress-ng $args --timeout ${duration}s --metrics-brief"
+    # The common work directory (C43) as a hostPath volume. The swap limit and
+    # the OOM group are set on the container's cgroup after it starts (C44).
+    local wd wd_opt="" vol_mount_yaml="" vol_yaml=""
+    wd="$(_workdir_for "$name")"
+    if [ -n "$wd" ]; then
+        wd_opt="$(_workdir_arg "$WORKDIR_MOUNT")"
+        vol_mount_yaml="      volumeMounts:
+        - name: intp-work
+          mountPath: $WORKDIR_MOUNT"
+        vol_yaml="  volumes:
+    - name: intp-work
+      hostPath:
+        path: $wd
+        type: Directory"
+    fi
+
+    local podcmd="command -v stress-ng || (apt-get update -qq && apt-get install -y -qq stress-ng); exec stress-ng $wd_opt$args --timeout ${duration}s --metrics-brief"
 
     # Single-container Pod, restartPolicy Never (one-shot like docker --rm).
     if ! "$KUBECTL" apply -f - >>"$logfile" 2>&1 <<YAML
@@ -2116,6 +2425,8 @@ spec:
         - |
           $podcmd
 $limits_yaml
+$vol_mount_yaml
+$vol_yaml
 YAML
     then
         warn "container-k8s: '$KUBECTL apply' failed for $pod (see $logfile)"
@@ -2173,6 +2484,7 @@ YAML
     # we pass at apply time, so write cpuset.cpus to the pod container's cgroup
     # (resolved from the in-pod host PID). Best-effort (1/3 footprint).
     _pin_cgroup_of_pid "$hostpid"
+    _k8s_match_engines_cgroup "$hostpid"
     # Echo the host-PID-namespace PID. C17's resolve_pid_cgroup self-resolves the
     # deep kubepods cgroup from it for v3.3; v2.1/v3.2 use it via --pids.
     echo "$hostpid"
@@ -2235,8 +2547,7 @@ _vmg_publish_state() {
 #                   VM is already the instance third)
 _vmg_start_workload() {
     local tmpdir="$1" sshport="$2" guest_cg="$3" args="$4" duration="$5"
-    local _ssh=(ssh -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null
-                -i "$tmpdir/key" -p "$sshport" intp@127.0.0.1)
+    local _ssh=(ssh "${VMG_SSH_OPTS[@]}" -i "$tmpdir/key" -p "$sshport" intp@127.0.0.1)
     local pid_wait=10
 
     if [[ "$args" == REDIS:* ]]; then
@@ -2344,8 +2655,11 @@ EOF
 _lxc_instance_name() {
     local n
     n=$(printf '%s' "$1" | tr -c 'a-zA-Z0-9-' '-' | tr -s '-' | tail -c 63)
-    case "$n" in [!a-zA-Z]*) n="x$n" ;; esac
-    printf '%s' "$n"
+    # Drop leading non-letters rather than prefixing one: a cut that starts at a
+    # '-' plus an 'x' came to 64 chars, and incus refused every W5 pair whose id
+    # cut there (app01, app10), so those pairs were skipped.
+    n=$(printf '%s' "$n" | sed -E 's/^[^a-zA-Z]+//; s/-+$//')
+    printf '%s' "${n:-x}"
 }
 
 # Workload in an LXC/LXD (Incus) system container; the profiler stays on the
@@ -2363,6 +2677,7 @@ _lxc_instance_name() {
 # cgroup itself -- adequate for stress-ng workloads charged at that level.
 launch_workload_container_lxc() {
     local logfile="$1" duration="$2" args="$3" name="$4"
+    local wd; wd="$(_workdir_for "$name")"   # by run name, as stop_workload removes it
     name="$(_lxc_instance_name "$name")"   # incus name rules (see _lxc_instance_name)
     CURRENT_WORKLOAD_CGROUP=""
     # Tier-B/C suites run on the 3 deployment classes only (C32/C33).
@@ -2399,10 +2714,17 @@ launch_workload_container_lxc() {
         local membytes; membytes=$(numfmt --from=iec "$BENCH_MEM" 2>/dev/null || echo "")
         [ -n "$membytes" ] && parity_args+=( -c "limits.memory=$membytes" )
     fi
+    # Incus writes memory.swap.max = 0 even with limits.memory.swap=true, so an
+    # LXC tenant at its limit thrashes its file pages where docker swaps. Give
+    # it docker's swap through liblxc (C43).
+    local _swap; _swap="$(_swap_bytes)"
+    [ -n "$_swap" ] && parity_args+=( -c "raw.lxc=lxc.cgroup2.memory.swap.max = $_swap" )
 
-    if ! "$LXC_BIN" launch "$LXC_IMAGE" "$name" "${parity_args[@]}" >>"$logfile" 2>&1; then
+    # </dev/null: when stdin is not a terminal, `incus launch` reads instance
+    # YAML from it until EOF, so an open pipe (ssh from a script) hangs it.
+    if ! "$LXC_BIN" launch "$LXC_IMAGE" "$name" "${parity_args[@]}" </dev/null >>"$logfile" 2>&1; then
         warn "[parity/container-lxc] launch with limits failed; retrying without parity caps"
-        "$LXC_BIN" launch "$LXC_IMAGE" "$name" >>"$logfile" 2>&1 \
+        "$LXC_BIN" launch "$LXC_IMAGE" "$name" </dev/null >>"$logfile" 2>&1 \
             || { warn "container-lxc: '$LXC_BIN launch' failed (see $logfile)"; echo 0; return 1; }
     fi
 
@@ -2424,6 +2746,10 @@ launch_workload_container_lxc() {
     if [ "$USE_CGROUP_TARGETING" = "1" ]; then
         local cgrel
         cgrel=$(awk -F: '/^0::/{print $3; exit}' "/proc/$initpid/cgroup" 2>/dev/null)
+        # systemd moves itself into <payload>/init.scope while the container boots,
+        # so a late read targeted init alone (15 of 168 LXC reps in the JSA archive,
+        # where every metric read the idle init). Keep the container's top cgroup.
+        cgrel=$(printf '%s' "$cgrel" | sed -E 's#(/lxc\.payload\.[^/]+).*#\1#; s#/init\.scope$##')
         if [ -n "$cgrel" ] && [ -d "/sys/fs/cgroup$cgrel" ]; then
             CURRENT_WORKLOAD_CGROUP="/sys/fs/cgroup$cgrel"
         else
@@ -2432,11 +2758,23 @@ launch_workload_container_lxc() {
     fi
     _lxc_publish_cgroup "$logfile"
 
+    # The common work directory (C43), as a disk device of the running instance.
+    # A run that cannot have it fails rather than measure the storage pool.
+    local wd_opt=""
+    if [ -n "$wd" ]; then
+        if ! "$LXC_BIN" config device add "$name" intp-work disk source="$wd" path="$WORKDIR_MOUNT" >>"$logfile" 2>&1; then
+            warn "container-lxc: could not attach the work directory $wd to $name (see $logfile)"
+            "$LXC_BIN" delete --force "$name" >/dev/null 2>&1 || true
+            echo 0; return 1
+        fi
+        wd_opt="$(_workdir_arg "$WORKDIR_MOUNT")"
+    fi
+
     # Ensure stress-ng is present, then run the workload inside the container.
     # Backgrounded: the launcher returns once the workload is running and the
     # container cgroup already scopes it for the host-side profiler.
     "$LXC_BIN" exec "$name" -- bash -c \
-        "command -v stress-ng >/dev/null 2>&1 || { apt-get update -qq && apt-get install -y -qq stress-ng >/dev/null 2>&1; }; exec stress-ng $args --timeout ${duration}s --metrics-brief" \
+        "command -v stress-ng >/dev/null 2>&1 || { apt-get update -qq && apt-get install -y -qq stress-ng >/dev/null 2>&1; }; exec stress-ng $wd_opt$args --timeout ${duration}s --metrics-brief" \
         >>"$logfile" 2>&1 &
 
     echo "$initpid"
@@ -2458,6 +2796,26 @@ _vm_cleanup_tmpdirs() {
         [ -n "$d" ] && [ -d "$d" ] && rm -rf "$d" 2>/dev/null
     done
     VM_TMPDIRS=()
+}
+
+# The VM launchers run inside $(...), so the VM_TMPDIRS entry they add never
+# reaches this shell and the EXIT trap removed nothing: every VM run left its
+# overlay (up to several GB) behind. On a tmpfs /tmp that ate host RAM and then
+# filled the filesystem, and qemu paused the next guests on ENOSPC. stop_workload
+# now reaps a VM's tmpdir, found from the overlay on its qemu command line.
+_vm_tmpdir_of_pid() {
+    local pid="$1"
+    case "$pid" in ''|0|*[!0-9]*) return 0 ;; esac
+    [ -r "/proc/$pid/cmdline" ] || return 0
+    tr '\0' '\n' < "/proc/$pid/cmdline" 2>/dev/null \
+        | sed -n 's#^.*file=\(.*/intp-vm[gf]\{0,1\}-[^/,]*\)/overlay\.qcow2.*$#\1#p' | head -1
+}
+
+_vm_reap_tmpdir() {
+    local d="$1"
+    case "$d" in */intp-vm-*|*/intp-vmg-*|*/intp-vmf-*) ;; *) return 0 ;; esac
+    [ -d "$d" ] && rm -rf "$d" 2>/dev/null
+    return 0
 }
 
 _vm_forget_host_pid() {
@@ -2702,6 +3060,12 @@ EOF
     VM_HOST_PIDS+=("$qpid")
     echo "$qpid"
 }
+
+# Options for every SSH/SCP into a guest. A guest that stops answering (qemu
+# pauses it when its overlay cannot grow) fails the call instead of hanging
+# the run: ConnectTimeout also bounds the banner exchange.
+VMG_SSH_OPTS=(-o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null
+              -o ConnectTimeout=10 -o ServerAliveInterval=15 -o ServerAliveCountMax=4)
 
 # Tracks ephemeral SSH keys + per-VM ports for vm-guest cleanup.
 VM_GUEST_KEYS=()
@@ -3002,7 +3366,7 @@ EOF
     # Launch workload+profiler via the baked-in entrypoint, results land in
     # /opt/results inside guest; we scp profiler.tsv back via run_profiler
     # (vm-full reuses the vm-guest profiler-fetch path).
-    ssh -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
+    ssh "${VMG_SSH_OPTS[@]}" \
         -i "$tmpdir/key" -p "$sshport" intp@127.0.0.1 \
         "sudo bash -lc 'INTP_DURATION=$duration INTP_INTERVAL=$INTERVAL \
             intp-entrypoint run-stressng $CURRENT_VARIANT $args > /tmp/wl.log 2>&1 &'" \
@@ -3069,7 +3433,7 @@ stop_workload() {
             # Mirrors the docker/podman arm: force-delete the pod (and its
             # containerd scope cgroup) whether finished or still Running.
             # restartPolicy Never means it won't relaunch. Best-effort.
-            "$KUBECTL" delete pod "intp-k8s-$name" -n "$K8S_NS" \
+            "$KUBECTL" delete pod "$(_k8s_pod_name "$name")" -n "$K8S_NS" \
                 --force --grace-period=0 >/dev/null 2>&1 || true
             ;;
         container-lxc)
@@ -3079,10 +3443,13 @@ stop_workload() {
             "$LXC_BIN" delete --force "$(_lxc_instance_name "$name")" >/dev/null 2>&1 || true
             ;;
         vm|vm-full)
+            local _vmdir; _vmdir="$(_vm_tmpdir_of_pid "$pid")"
             terminate_pid_gracefully "$pid" "stop_workload/$env/$name"
             _vm_forget_host_pid "$pid"
+            _vm_reap_tmpdir "$_vmdir"
             ;;
         vm-guest)
+            local _vmgdir; _vmgdir="$(_vm_tmpdir_of_pid "$pid")"
             # Best-effort guest-side cleanup before host-side qemu kill.
             if [ -n "${INTP_VMG_TMPDIR:-}" ] && [ -d "$INTP_VMG_TMPDIR" ]; then
                 local sshport="${INTP_VMG_SSHPORT:-}"
@@ -3096,8 +3463,10 @@ stop_workload() {
             sleep 2
             terminate_pid_gracefully "$pid" "stop_workload/vm-guest/$name"
             _vm_forget_host_pid "$pid"
+            _vm_reap_tmpdir "$_vmgdir"
             ;;
     esac
+    _workdir_remove "$name"
 }
 
 # -----------------------------------------------------------------------------
@@ -3538,6 +3907,8 @@ run_profiler_v2() {
     # normalized mbw by about 1.5x the harness ceiling on the SBAC-PAD 2026 host.
     local mbw_bps; mbw_bps="$(resolve_mem_bw_max_bps)"
     [ -n "$mbw_bps" ] && args+=( --mem-bw-max-bps "$mbw_bps" )
+    local nic_bps; nic_bps="$(resolve_nic_speed_bps)"
+    [ -n "$nic_bps" ] && args+=( --nic-speed-bps "$nic_bps" )
     # Prefix every line with a wallclock timestamp via awk so all profilers
     # share the same (ts, metrics...) layout in their TSVs.
     {
@@ -3613,6 +3984,8 @@ run_profiler_v2_1() {
     # variants never normalize mbw against different scales (C34).
     local mbw_bps; mbw_bps="$(resolve_mem_bw_max_bps)"
     [ -n "$mbw_bps" ] && args+=( --mem-bw-max-bps "$mbw_bps" )
+    local nic_bps; nic_bps="$(resolve_nic_speed_bps)"
+    [ -n "$nic_bps" ] && args+=( --nic-speed-bps "$nic_bps" )
     [ "$CPU_NORM" != "online" ] && args+=( --cpu-norm "$CPU_NORM" )
     {
         printf '# variant=v2.1 scope=%s\n' "$scope"
@@ -3636,6 +4009,8 @@ run_profiler_v3_1() {
     # aggregator instead of detecting one.
     local mbw_bps; mbw_bps="$(resolve_mem_bw_max_bps)"
     [ -n "$mbw_bps" ] && args+=( --mem-bw-max-bps "$mbw_bps" )
+    local nic_bps; nic_bps="$(resolve_nic_speed_bps)"
+    [ -n "$nic_bps" ] && args+=( --nic-speed-bps "$nic_bps" )
     {
         printf '# variant=v3.1 pid=%s\n' "$pid"
         "$V3_1_RUNNER" "${args[@]}" 2>"${outfile%.tsv}.v3.1.log" \
@@ -3651,6 +4026,24 @@ run_profiler_v3_1() {
 #   3. a direct shared/intp-detect.sh invocation.
 # Cases 2/3 report MB/s, so they are multiplied by 1e6 -- the binaries
 # expect bytes/sec and do NOT convert. Echoes the value (empty if undetermined).
+# NIC speed (bytes/s) that every variant normalizes netp by, so the value in
+# capabilities.env is the one the profilers used. Left to detect it, each
+# variant took the first interface that was up in readdir order, which was
+# not recorded and could differ from the interface intp-detect.sh reported
+# (cni0 at 10 Gbit/s in the JSA campaigns). Precedence: INTP_BENCH_NIC_SPEED_BPS,
+# then INTP_NIC_SPEED_MBPS from capabilities.env. Empty when neither is set.
+resolve_nic_speed_bps() {
+    if [ -n "$NIC_SPEED_BPS" ]; then printf '%s\n' "$NIC_SPEED_BPS"; return 0; fi
+    local mbps=""
+    if [ -n "${OUTPUT_DIR:-}" ] && [ -f "$OUTPUT_DIR/capabilities.env" ]; then
+        mbps=$(awk -F= '/^INTP_NIC_SPEED_MBPS=/{v=$2} END{print v}' "$OUTPUT_DIR/capabilities.env" 2>/dev/null || true)
+    fi
+    case "$mbps" in
+        ''|*[!0-9]*|0) return 0 ;;
+        *) printf '%s\n' "$(( mbps * 125000 ))" ;;   # Mbit/s -> bytes/s
+    esac
+}
+
 resolve_mem_bw_max_bps() {
     if [ -n "$_MEM_BW_MAX_BPS_RESOLVED" ]; then
         printf '%s\n' "$_MEM_BW_MAX_BPS_RESOLVED"; return 0
@@ -3732,6 +4125,8 @@ run_profiler_v3() {
     fi
     local mbw_bps; mbw_bps="$(resolve_mem_bw_max_bps)"
     [ -n "$mbw_bps" ] && args+=( --mem-bw-max-bps "$mbw_bps" )
+    local nic_bps; nic_bps="$(resolve_nic_speed_bps)"
+    [ -n "$nic_bps" ] && args+=( --nic-speed-bps "$nic_bps" )
     {
         printf '# variant=v3 scope=%s\n' "$scope"
         "$V3_BIN" "${args[@]}" 2>"${outfile%.tsv}.v3.log" \
@@ -3771,6 +4166,8 @@ run_profiler_v3_2() {
     fi
     local mbw_bps; mbw_bps="$(resolve_mem_bw_max_bps)"
     [ -n "$mbw_bps" ] && args+=( --mem-bw-max-bps "$mbw_bps" )
+    local nic_bps; nic_bps="$(resolve_nic_speed_bps)"
+    [ -n "$nic_bps" ] && args+=( --nic-speed-bps "$nic_bps" )
     {
         printf '# variant=v3.2 scope=%s\n' "$scope"
         "$V3_2_BIN" "${args[@]}" 2>"${outfile%.tsv}.v3.2.log" \
@@ -3787,6 +4184,38 @@ resolve_pid_cgroup() {
     [ -n "$pid" ] && [ "$pid" != "0" ] || return 0
     cgrel=$(awk -F: '/^0::/{print $3; exit}' "/proc/$pid/cgroup" 2>/dev/null)
     [ -n "$cgrel" ] && [ -d "/sys/fs/cgroup$cgrel" ] && printf '%s\n' "/sys/fs/cgroup$cgrel"
+}
+
+# Container launchers return once the engine reports a PID, before the command
+# inside reaches the workload, and a container whose workload never started
+# (an install that hung, a pod OOM-killed whole) read as an idle tenant. True
+# when a workload process lives in the workload's cgroup tree.
+_workload_running() {
+    local pid="$1" cg="${2:-}" p comm
+    [ -n "$cg" ] || cg="$(resolve_pid_cgroup "$pid")"
+    [ -n "$cg" ] && [ -d "$cg" ] || return 1
+    while read -r p; do
+        comm=$(cat "/proc/$p/comm" 2>/dev/null) || continue
+        case "$comm" in stress-ng*|iperf3|redis-server) return 0 ;; esac
+    done < <(find "$cg" -name cgroup.procs -exec cat {} + 2>/dev/null)
+    return 1
+}
+
+# Best-effort copy of a container's own output into the run's workload log:
+# docker and podman run detached with --rm, so their log is otherwise lost.
+_save_container_log() {
+    local env="$1" name="$2" logfile="$3"
+    {
+        echo "--- engine log at $(date -Iseconds) ---"
+        case "$env" in
+            container) docker logs "$name" ;;
+            container-podman) "$PODMAN_BIN" logs "$name" ;;
+            container-k8s) "$KUBECTL" logs "$(_k8s_pod_name "$name")" -n "$K8S_NS"
+                           "$KUBECTL" get pod "$(_k8s_pod_name "$name")" -n "$K8S_NS" \
+                               -o jsonpath='{.status.containerStatuses[0].state}{"\n"}' ;;
+            container-lxc) "$LXC_BIN" info "$(_lxc_instance_name "$name")" ;;
+        esac
+    } >> "$logfile" 2>&1 || true
 }
 
 run_profiler_v3_3() {
@@ -3852,6 +4281,8 @@ run_profiler_v3_3() {
     fi
     local mbw_bps; mbw_bps="$(resolve_mem_bw_max_bps)"
     [ -n "$mbw_bps" ] && args+=( --mem-bw-max-bps "$mbw_bps" )
+    local nic_bps; nic_bps="$(resolve_nic_speed_bps)"
+    [ -n "$nic_bps" ] && args+=( --nic-speed-bps "$nic_bps" )
     [ "$CPU_NORM" != "online" ] && args+=( --cpu-norm "$CPU_NORM" )
     {
         printf '# variant=v3.3 scope=%s\n' "$scope"
@@ -3933,11 +4364,10 @@ run_profiler_inguest_vm() {
         return 1
     fi
     # Stage IntP checkout into guest if not already present.
-    ssh -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
+    ssh "${VMG_SSH_OPTS[@]}" \
         -i "$tmpdir/key" -p "$sshport" intp@127.0.0.1 \
         'test -d /home/intp/intp || mkdir -p /home/intp/intp' || true
-    rsync -az --delete -e "ssh -o BatchMode=yes -o StrictHostKeyChecking=no \
-        -o UserKnownHostsFile=/dev/null -i $tmpdir/key -p $sshport" \
+    rsync -az --delete -e "ssh ${VMG_SSH_OPTS[*]} -i $tmpdir/key -p $sshport" \
         --exclude='.git' --exclude='results' --exclude='*.o' \
         "$REPO_ROOT/" intp@127.0.0.1:/home/intp/intp/ 2>/dev/null || \
         warn "rsync of IntP checkout into vm-guest failed"
@@ -3955,12 +4385,12 @@ run_profiler_inguest_vm() {
     cmd=$(_inguest_profiler_cmd "$variant" "$gpid" "$duration" "$INTERVAL" "/home/intp/intp" "$gcg")
     [ -z "$cmd" ] && { warn "no in-guest cmd for variant=$variant"; return 1; }
     log "    [in-guest vm] $cmd  (guest cgroup=${gcg:-none} pid=$gpid)"
-    ssh -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
+    ssh "${VMG_SSH_OPTS[@]}" \
         -i "$tmpdir/key" -p "$sshport" intp@127.0.0.1 \
         "sudo bash -lc '$cmd > /tmp/profiler.tsv 2>&1'" &
     local prof_pid=$!
     wait_pid_timeout "$prof_pid" $((duration + 60)) "in-guest-vm/$variant" || true
-    scp -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
+    scp "${VMG_SSH_OPTS[@]}" \
         -i "$tmpdir/key" -P "$sshport" \
         intp@127.0.0.1:/tmp/profiler.tsv "$outfile" 2>/dev/null \
         || warn "scp of profiler.tsv from vm-guest failed"
@@ -4008,7 +4438,7 @@ run_profiler() {
             [ -z "$tmpdir" ] || [ -z "$sshport" ] && { warn "vm-full state missing"; echo 0 > "$outfile.samples"; return 1; }
             sleep "$duration"
             sleep 5  # allow profiler to flush
-            scp -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
+            scp "${VMG_SSH_OPTS[@]}" \
                 -i "$tmpdir/key" -P "$sshport" \
                 intp@127.0.0.1:/opt/results/profiler.tsv "$outfile" 2>/dev/null \
                 || warn "scp profiler.tsv from vm-full failed"
@@ -4054,6 +4484,12 @@ run_one() {
         _samples_check=$(cat "$_prof_check.samples" 2>/dev/null || echo 0)
     elif [ -f "$_prof_check" ]; then
         _samples_check=$(awk '/^[0-9]/{n++}END{print n+0}' "$_prof_check" 2>/dev/null || echo 0)
+    fi
+    # A rep whose workload never ran still has a full capture (of an idle
+    # tenant); resuming must redo it, not count it as done.
+    if [ "$_samples_check" -gt 0 ] && grep -q '"notes": *"[^"]*workload_not_running' "$_outdir_check/run.json" 2>/dev/null; then
+        log "  redo [$env/$variant/$stage/$wl_id rep=$rep]: earlier capture had no workload"
+        _samples_check=0
     fi
     if [ "$_samples_check" -gt 0 ]; then
         log "  skip [$env/$variant/$stage/$wl_id rep=$rep]: already_done (samples=$_samples_check)"
@@ -4176,6 +4612,28 @@ run_one() {
 
     [ "$DRY_RUN" -eq 0 ] && sleep "$WARMUP"
 
+    # The run still goes ahead (same timing for the campaign), but it carries the
+    # note, rc=1, and intp_metrics.rep_summary leaves it out of every analysis.
+    case "$env" in
+        container|container-podman|container-lxc|container-k8s)
+            if [ "$DRY_RUN" -eq 0 ] && [[ "$wl_args" != COMPOSE:* ]] \
+               && ! _workload_running "$wl_pid" "$wl_cgroup"; then
+                warn "$env/$variant/$stage/$wl_id rep=$rep: no workload process after the ${WARMUP}s warmup (see $wl_log)"
+                _save_container_log "$env" "$cname" "$wl_log"
+                notes="${notes:+$notes;}workload_not_running"
+                run_rc=1
+            fi
+            ;;
+    esac
+
+    # What the run's memory limits and work directory actually were (C43).
+    local _mem_max="" _swap_max="" _oom_group="" _wd_path="" _wd_fstype="" _wd_source=""
+    if [ "$DRY_RUN" -eq 0 ]; then
+        read -r _mem_max _swap_max _oom_group <<< "$(_cgroup_limits "$wl_cgroup" "$wl_pid")"
+        [ "$_mem_max" = "-" ] && _mem_max=""; [ "$_swap_max" = "-" ] && _swap_max=""; [ "$_oom_group" = "-" ] && _oom_group=""
+    fi
+    IFS=$'\t' read -r _wd_path _wd_fstype _wd_source <<< "$(_workdir_of_run "$env" "$cname" "$wl_pid")"
+
     # Propagate env / variant / outdir / container name so launch_workload and
     # run_profiler can dispatch to in-guest / full deployments without changing
     # the existing caller signatures.
@@ -4187,6 +4645,13 @@ run_one() {
     start_groundtruth "$outdir" "$duration" "$wl_pid"
     run_profiler "$variant" "$prof" "$duration" "$wl_pid" "$wl_cgroup" || true
     stop_groundtruth "$outdir"
+
+    # The profilers resolve a container's cgroup from its PID themselves, after
+    # target_scope was set above; take the scope they actually used from the
+    # capture's "# variant=... scope=..." header when there is one.
+    local _hdr_scope
+    _hdr_scope=$(sed -n '1s/^# variant=[^ ]* scope=\([^ ]*\).*/\1/p' "$prof" 2>/dev/null)
+    [ -n "$_hdr_scope" ] && target_scope="${_hdr_scope/#cgroup=/cgroup:}"
 
     [ "$DRY_RUN" -eq 0 ] && sleep "$COOLDOWN"
     local stop_rc=0
@@ -4231,6 +4696,12 @@ run_one() {
   "caps_applied": "$caps_applied",
   "mbw_ceiling_bps": "${_MEM_BW_MAX_BPS_RESOLVED}",
   "mbw_ceiling_source": "${_MEM_BW_SOURCE}",
+  "workdir": "$_wd_path",
+  "workdir_fstype": "$_wd_fstype",
+  "workdir_source": "$_wd_source",
+  "memory_max": "$_mem_max",
+  "memory_swap_max": "$_swap_max",
+  "memory_oom_group": "$_oom_group",
   "cpu_norm": "${CPU_NORM}",
   "notes": "$notes"
 }
@@ -4276,12 +4747,14 @@ stage_solo() {
 
 stage_pairwise() {
     log "== pairwise (cross-application interference, ground truth) =="
-    local env variant entry name vargs aargs press r
+    local env variant entry name vargs aargs press r selected=0
     for env in "${ENVS[@]}"; do
         for variant in "${VARIANTS[@]}"; do
             for entry in "${PAIRWISE[@]}"; do
                 IFS='|' read -r name vargs aargs press <<< "$entry"
-                workload_selected "$name" || continue
+                # a W5 pair id is <victim>__vs__<aggressor>: the victim's name selects it too
+                workload_selected "$name" || workload_selected "${name%%__vs__*}" || continue
+                selected=$((selected+1))
                 for r in $(seq 1 "$REPS"); do
                     local outdir="$OUTPUT_DIR/$env/$variant/pairwise/$name/rep$r"
                     mkdir -p "$outdir"
@@ -4323,6 +4796,7 @@ stage_pairwise() {
             done
         done
     done
+    [ "$selected" -gt 0 ] || warn "pairwise: no entry matched --workloads; nothing was run"
 }
 
 # -----------------------------------------------------------------------------
@@ -4790,10 +5264,13 @@ main() {
     _compute_default_resources
     setup_cpu_env
     prepare_output_dir
+    preflight_workdir
+    preflight_swap
+    preflight_idle
     write_metadata
     preflight_mem_bw_ceiling
 
-    trap 'restore_cpu_env; stop_resctrl_helper; _vm_kill_orphan_qpids; _vm_cleanup_tmpdirs; _vm_guest_cleanup' EXIT INT TERM
+    trap 'restore_cpu_env; stop_resctrl_helper; _vm_kill_orphan_qpids; _vm_cleanup_tmpdirs; _vm_guest_cleanup; _workdir_common && rm -rf -- "${WORKDIR_HOST:?}"/intp-bench-* 2>/dev/null' EXIT INT TERM
 
     log "== intp-bench =="
     log "output: $OUTPUT_DIR"

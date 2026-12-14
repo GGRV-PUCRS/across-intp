@@ -9,6 +9,7 @@
  */
 
 #include "resctrl.h"
+#include "idset.h"
 
 #include <dirent.h>
 #include <errno.h>
@@ -96,6 +97,30 @@ int resctrl_assign_pids(resctrl_group_t *g,
         fclose(f);
     }
     return accepted > 0 ? 0 : -1;
+}
+
+int resctrl_add_missing_tids(resctrl_group_t *g, const pid_t *tids, size_t n)
+{
+    if (!g || g->is_root || !tids || n == 0) return 0;
+    enum { CAP = 8192 };
+    pid_t *have = calloc(CAP, sizeof(pid_t));
+    pid_t *miss = calloc(CAP, sizeof(pid_t));
+    int written = 0;
+    if (have && miss) {
+        char tasks[RESCTRL_PATH_MAX + 16];
+        snprintf(tasks, sizeof(tasks), "%s/tasks", g->dir);
+        int nh = idset_read_file(tasks, have, CAP);
+        size_t nm = idset_missing(have, (size_t)nh, tids, n, miss, CAP);
+        for (size_t i = 0; i < nm; i++) {
+            FILE *f = fopen(tasks, "w");   /* one TID per open */
+            if (!f) continue;
+            if (fprintf(f, "%d\n", (int)miss[i]) > 0) written++;
+            fclose(f);
+        }
+    }
+    free(have);
+    free(miss);
+    return written;
 }
 
 /* Walk /proc/<pid>/task/<tid>/children breadth-first, collecting every
@@ -338,7 +363,14 @@ double resctrl_read_llcocc(resctrl_group_t *g,
     long bytes = sum_counter(g, "llc_occupancy");
     if (bytes < 0) return 0.0;
 
-    double pct = (double)bytes / (double)caps->llc_size_bytes * 100.0;
+    /* sum_counter() adds the occupancy of every L3 domain, so the
+     * denominator is the L3 of CPU 0 times the socket count, as in v2.1
+     * and intp; an --llc-size-bytes override is the whole denominator.
+     * Dividing by one socket's L3 read twice on a two-socket host. */
+    double total = (double)caps->llc_size_bytes;
+    if (!caps->llc_size_is_total && caps->num_sockets > 1)
+        total *= (double)caps->num_sockets;
+    double pct = (double)bytes / total * 100.0;
     if (pct < 0.0)   pct = 0.0;
     if (pct > 100.0) pct = 100.0;
     return pct;

@@ -87,7 +87,7 @@ any sub-cgroups it spawns are all attributed -- the continuous, child-inclusive
 property v2.1 gets from `cpu.stat` being hierarchical. The exact form is
 available behind a flag for leaf-only studies.
 
-This works directly for the **task-context** probes (cpu via `sched_switch`,
+This works directly for the **task-context** probes (cpu via `sched_stat_runtime`, read from the typed task,
 process-context blk submission). The **deferred-context** probes (softirq nets,
 writeback blk) need a different handle -- see §4 and §5, because in softirq
 `bpf_get_current_cgroup_id()` returns the *interrupted* task's cgroup, not the
@@ -97,7 +97,7 @@ work's owner. That asymmetry is the whole story of v3.3.
 
 | metric | mechanism in v3.3 | context | continuous? |
 |--------|-------------------|---------|-------------|
-| cpu    | on-cpu ns at `sched_switch`, keyed by ancestor-cgroup-id of the switching task | task | yes |
+| cpu    | runtime ns at `sched_stat_runtime` (the kernel's own accounting, D27 item 5), keyed by ancestor-cgroup-id of the task | task | yes |
 | blk    | svctm from `block_rq_issue`->`complete`; cgroup from the **bio's blkcg** (`bio->bi_blkg`, read at issue) so writeback is attributed to the owning cgroup, not the flusher kworker; when the target has no io css of its own, the submitter stamped at `block_rq_insert` decides (D25) | mixed | yes |
 | llcmr  | LL$ loads/misses; per-cgroup via `perf_event_open` **cgroup mode** fds (one pair per CPU, as v2.1) OR BPF perf-overflow tagged by current-cgroup-id | task/PMU | yes |
 | netp   | physical NIC bytes; **DECISION (§8.1)** -- keep device-level (as v3.2) or attribute per-cgroup via `cgroup/skb` | softirq | n/a |

@@ -1681,3 +1681,305 @@ The frozen variants are not changed. On a multi-socket host the harness still ha
 ceiling, but v2 and v2.1 read the uncore counters of socket 0 only; their
 resctrl MBM backend sums every L3 domain. The other variants were not
 audited for this.
+
+### C42: 15 Incus runs profiled the container's init.scope; excluded by a checked provenance table (2026-12-13)
+
+**What happened.** The `container-lxc` launcher read the target cgroup from
+`/proc/<init pid>/cgroup`. In a system container, systemd moves itself into
+`init.scope` at boot, so a launcher that read the path late got
+`lxc.payload.<name>/init.scope` instead of the container's top cgroup, and the
+profiler watched systemd rather than the workload. The workload ran, and the
+host reference (`groundtruth.tsv`) is valid; only the profiler's capture is
+of the wrong target. The capture header records it
+(`scope=cgroup=.../init.scope`). Fixed in the harness by da82136, which strips
+the suffix, and by 5d82fe9, which redoes a resumed rep whose workload never
+ran.
+
+**Affected data.** 15 of the 168 Incus solo runs of the JSA campaign
+`01-tier-a-cross-deployment` (v2.1: 7, v3.3: 8; 1 or 2 of 12 reps in 11
+cells). Campaign `02-w5-colocation` carries copies of the same 15 runs as solo
+baselines; it has no Incus pairs. No other campaign has an Incus run. In these
+runs every metric reads about 0. They are also the runs that broke the
+one-status-per-(variant, environment) invariant of the backend status:
+`analyze-cross-deployment.py` reports 23 disagreements with them and none
+without them.
+
+**Correction.** `provenance/excluded-runs.tsv` lists the 15 runs by their
+`run.json` identity (env, variant, stage, workload, rep, start_iso), which also
+covers the copies, with the rule that identifies them
+(`target-init-scope`). `bench/intp_metrics.py` drops them in `rep_summary`,
+and the scripts that read captures directly (`plot-fig2-3-4-6-8-jsa.py`,
+`make-aggregate-means.py`, the backend-status union in
+`analyze-cross-deployment.py`) skip them. `bench/check-excluded-runs.py`
+evaluates each rule on the data and fails if a run matches a rule but is not
+listed, or a listed run does not match. The archive is not modified, and
+`INTP_ALL_RUNS=1` keeps the runs.
+
+**Effect on the JSA** (the archive rendered with and without the table):
+
+- Section 6.1.1: the profiler cpu against the reference over the 60 host
+  combinations above 5 % goes from 0.92 to 0.99 to 0.91 to 0.99 (Incus v2.1
+  app01: 0.923 to 0.914); the llcmr rho over the 70 host combinations stays
+  0.85 (0.846 to 0.847). Both from `bench/analyze-host-agreement.py`.
+- Figure 2: Incus v2.1 app13 ratio 0.83 to 1.00; Incus v2.1 app01 interval
+  [0.842, 1.0] to [0.865, 1.0].
+- Figure 4: six values of the Incus column (C: +535 to +540, +62 to +64; eBPF:
+  +994 to +1.1k, +20k to +21k, +68 to +70, +695 to +705); no significance
+  mark changes.
+- Figure 9: eBPF `schedlat` in Docker and Incus, from */** to ***.
+- Figure S2: the ten Kruskal-Wallis p-values in the panel titles (no
+  significance level changes) and the Incus boxes of app10;
+  `plot-fig9-a3-jsa.py` checks the titles against both banked sets.
+- Unchanged: Figures 1, 3, 5, 6, 7, 8, S1, S3 and S4 (pixel-identical); the
+  container cpu range 0.92 to 1.03 and the `membw_est` rho of 0.81.
+
+Of the 994 rows of `cross-deployment.tsv`, 48 change their significance label
+or Cliff's magnitude. The 37 label changes: 16 n.s. to n/a, 18 stronger, 2
+weaker and still significant, 1 newly significant (v2.1 app10 llcmr, n.s. to
+**); none loses significance.
+
+### C43: one work directory on ext4 and the same swap limit in every engine (2026-12-13)
+
+**What was found.** Two settings that the harness left to each engine changed
+what the profilers read. Both surfaced on a 2x Xeon Silver 4514Y host whose
+root, where docker, podman and the Incus pool keep their storage, is btrfs,
+and whose data partition is ext4 (D27).
+
+- *The filesystem under the workload's files.* stress-ng writes its files
+  in its current directory: the harness's directory on bare metal, the
+  engine's storage in a container. app13's `--hdd` stressor opens a file,
+  unlinks it, writes 1 MiB blocks with buffered I/O and truncates the file
+  to zero. On ext4 the truncate arms `auto_da_alloc`, and every close
+  flushes the file's delayed-allocation blocks to disk, although the file is
+  already unlinked (`ext4_alloc_da_blocks`, then `filemap_flush`, traced with
+  bpftrace). btrfs has no such flush, and the data die in the page cache.
+  The same stressor is therefore disk-bound on ext4 and memory-bound on
+  btrfs. Per 60 s run, bare metal on ext4 and docker with an ext4 volume
+  read 1.1k bogo-ops/s and wrote about 36 GB; bare metal on btrfs and docker
+  on its btrfs storage read 20k bogo-ops/s and wrote 0.6 to 6 GB. An ext4
+  mounted `noauto_da_alloc` behaves like btrfs (16k bogo-ops/s, 0.2 GB). In
+  the W5 runs on that host, `blk` read 99 to 100 % on bare metal and 0 in the
+  three containers, and the aggressor cut `mbw` by 17 to 19 points only in
+  the containers. The difference was the filesystem, not the deployment.
+- *Swap.* Docker and podman give a container started with `--memory X` as
+  much swap as memory (`memory.swap.max = X`). Incus 6.0 writes
+  `memory.swap.max = 0`, even with `limits.memory.swap=true`, and the bare
+  cgroup had no swap limit. app07 (`--malloc 8 --malloc-bytes 16G`) reaches
+  the 41 GiB limit. Docker swapped (1 to 4 MB/s of reads), while the Incus
+  container evicted and re-read its own file pages (872k file refaults, 340
+  MB/s to 1.7 GB/s of reads); its solo reps read `blk` 29, 0 and 71 %.
+
+**Decision.**
+
+- Every host environment (bare, docker, podman, Incus, Kubernetes) writes to
+  one host directory, `<output-dir>/.workdir` unless `INTP_BENCH_WORKDIR`
+  names another, with a fresh subdirectory per run. Containers get it
+  bind-mounted at `/intp-work` (a disk device in Incus, a `hostPath` volume
+  in Kubernetes), and stress-ng gets `--temp-path`. `stop_workload` removes
+  the run's subdirectory, and the exit trap removes any that a killed run
+  left.
+- The preflight requires that directory to be on ext4, the filesystem the
+  archived campaigns ran on and the usual one in this research area. On any
+  other filesystem it stops and says how to choose.
+- Other filesystems stay selectable, since how the metrics vary across
+  filesystems is itself a question for intp's defaults.
+  `INTP_BENCH_WORKDIR=<dir>` with `INTP_BENCH_WORKDIR_FS=<type>` (or `any`)
+  measures every engine on that filesystem. `INTP_BENCH_WORKDIR=engine`
+  keeps each engine's own storage, to study the storage drivers. Either way
+  the filesystem becomes a recorded factor instead of an accident of where
+  each engine keeps its files.
+- Every environment gets docker's swap limit, `memory.swap.max =
+  --bench-mem`: the bare cgroup directly, docker and podman through an
+  explicit `--memory-swap`, Incus through `raw.lxc:
+  lxc.cgroup2.memory.swap.max`. `INTP_BENCH_SWAP_PARITY=0` leaves each
+  engine's default.
+- `run.json` records, per run, `workdir`, `workdir_fstype` and
+  `workdir_source` (the device), and `memory_max` and `memory_swap_max` as
+  read from the tenant's cgroup during the run. In `engine` mode
+  `workdir_fstype` names the engine's driver and the filesystem under it
+  (for example `overlay2 on btrfs`). `metadata.txt` records the campaign's
+  work directory, its filesystem and the host's swap size.
+
+**Limits.**
+
+- Kubernetes swap is node configuration: the kubelet's default `NoSwap`
+  gives pods none. The harness recorded the pod's limit but did not set it;
+  C44 sets it.
+- VM guests write to their own disk image, so the work directory does not
+  reach them.
+- The host's swap device bounds every limit: 16 GiB on the test host, 8 GiB
+  on the JSA host. Swap parity holds only while that device has room.
+  Beyond memory plus the swap that is left, the engines part ways. A system
+  container (Incus) runs its own init and daemons inside the tenant's limit,
+  and they re-read their executables from disk; in half the runs the
+  tenant stalled there, reading at the disk's speed (validation below). An
+  application container
+  (docker, podman) holds no file pages and loses workers to the OOM killer
+  instead. That is a property of the engine, not a setting the harness can
+  match. The preflight warns when the swap device is smaller than the
+  limit. A memory-bound workload should be sized to stay within memory plus
+  swap, or compared across engines with this in mind.
+
+**Archived data.** The JSA host was ext4 throughout. Its containers wrote
+through overlayfs onto ext4, and v3.3 app13 `blk` reads 100 % in every
+container there, so the JSA campaigns measured the disk-bound app13 in every
+environment. app07 is not in Tier A, and the JSA W5 campaign had no Incus
+pairs. app17 (8 x 4 GiB) stays far below the 83 GiB limit of that host. No
+archived result changes.
+
+**Validation.** On the 2x Xeon Silver 4514Y host (kernel 7.3.8, v3.3, 16
+CPUs, 41 GiB limit, 16 GiB swap device):
+
+- app13, one 30 s solo run per engine. With the default work directory
+  (ext4), `blk` read 100 % in bare metal, docker, podman and Incus, and the
+  host wrote 1.95 to 2.10 GB/s in each. With `INTP_BENCH_WORKDIR=engine`,
+  bare metal still read 100 %, while the three containers read `blk` 0,
+  `mbw` 31 % and `cpu` 13 % and wrote 1 to 39 MB/s. Incus ran 20k
+  bogo-ops/s there, against 1.1k on bare metal. `run.json` named each
+  engine's storage (`overlayfs on btrfs`, `overlay on btrfs`,
+  `pool default: btrfs on btrfs`) and the device.
+- With the output directory on the btrfs root, the preflight stopped with
+  its message. No run left a subdirectory behind.
+- app07, three 60 s solo runs per engine. Every engine recorded
+  `memory.swap.max` = 41 GiB. Bare metal and docker read `blk` 6 to 7 % and
+  6 MB/s from disk. Incus read `blk` 42, 15 and 11 % and 162 to 423 MB/s
+  (see the repeat below: that spread is two outcomes, not one).
+- Sampling the cgroups showed why Incus still differed. With the same swap
+  limit, docker and Incus swapped alike (10 to 16 GB, 2 to 8 MB/s of reads)
+  until the 16 GiB swap device filled, about 55 s into the run. From then
+  on, docker's tenant, which held no file pages, lost workers to the OOM
+  killer (8 kills, against 6 in Incus). The Incus tenant also evicted the
+  pages of its other 28 processes and read them back (574k file refaults,
+  280 MB/s). Over 42 s, systemd made 266 major faults, journald 205,
+  rsyslogd 160, then networkd, resolved, udevd and dbus; each stress-ng
+  worker made about 20. Without the swap limit (D27's runs), Incus read
+  340 MB/s to 1.7 GB/s from the start.
+- Those runs coincided with a stray daemon that kept 2.4 cores busy and
+  wrote to the same disk (C45), so the app07 runs were repeated on the
+  quiet host, and again with that load recreated. An Incus run past memory
+  plus swap ends one of two ways. In 4 of 8 harness runs (2 of 3 in the
+  first set, 0 of 2 on the quiet host, 2 of 3 when the first set was
+  repeated in its order), the tenant stalled 27 to 56 s into the
+  measurement: from then on `blk` read 100 %, `mbw` 0, and the host read
+  1.1 to 1.2 GB/s, the disk's speed, until the run ended. The memory limit
+  keeps evicting the file pages of the tenant's init and daemons, which
+  counts as reclaim progress, so the kernel defers the OOM killer while
+  the workload makes none. In the other runs Incus read 18 to 97 MB/s and
+  `blk` 7 to 10 %, close to docker. None of 16 bare-metal and docker runs
+  stalled: their tenants hold no file pages to evict, and the OOM killer
+  fires. The recreated background load did not change this (two 60 s
+  sampled runs with it, two without: 75k to 118k file refaults and reads
+  below 50 MB/s in all four). Averaged over a run, a stall reads as a high
+  `blk` and a large read rate, as in the first set. A run that outgrows
+  memory plus swap in a system container therefore measures either the
+  workload or a stalled tenant, by chance; size it to fit.
+- Kubernetes (k3s 1.37, containerd 2.3, its data on the ext4 partition). The
+  pod mounted the run's directory as a `hostPath`, and app13 read `blk`
+  100 %. In `engine` mode it also read 100 %, and `run.json` recorded
+  `overlay on ext4`: the pod's own storage was on ext4 there. The pod
+  recorded `memory.swap.max` = 0, the kubelet's `NoSwap`. app07 was flagged
+  `workload_not_running` in both runs, because the kubelet's
+  `memory.oom.group` kills the whole pod at its first OOM, before the warmup
+  ends.
+- The first Kubernetes run also found that the pod's memory limit was 7 %
+  smaller than the other engines'. The harness passed `--bench-mem` as
+  written ("41G"). Kubernetes reads G as 10^9 bytes, while docker, podman,
+  Incus and qemu read it as 2^30, so the pod got 38.2 GiB instead of 41 GiB.
+  The limit is now passed in bytes. In the JSA campaigns the Kubernetes pods
+  had 77.3 GiB instead of 83 GiB. No Tier-A workload comes near that (the
+  largest, app05, holds 64 GiB), so no archived cell changes.
+
+**For anyone configuring their own runs, or measuring with intp.**
+
+1. Put each tenant's scratch files on the same filesystem in every
+   environment you compare, and record which. For a file-writing workload,
+   disk metrics (`blk`, PSI io) and memory metrics (`mbw`, page cache)
+   depend on it more than on the deployment.
+2. Without a mounted volume, a container writes into the engine's storage
+   driver: overlayfs over whatever filesystem holds `/var/lib/docker`, or
+   the Incus storage pool (btrfs, zfs, lvm, dir).
+3. Read `memory.swap.max` in each tenant's cgroup. Docker and podman allow as
+   much swap as memory, Incus none, and the kubelet none by default. At its
+   memory limit, a tenant without swap re-reads its own file pages from
+   disk, which the profilers report as disk and memory-bandwidth load of
+   the application. A system container (Incus, LXC) also runs its own init
+   and daemons inside that limit. Once memory and swap are exhausted, they
+   re-read their executables, which an application container does not.
+4. On ext4, `auto_da_alloc` (on by default) makes truncate-and-rewrite
+   patterns flush at close, and `noauto_da_alloc` turns that off. Know which
+   one the host uses.
+
+### C44: Kubernetes pods get the OOM behaviour and swap of the other engines (2026-12-14)
+
+**What was found.** Two kubelet defaults set a pod apart from the other
+engines once a tenant reaches its memory limit:
+
+- The kubelet sets `memory.oom.group` = 1 on the container's cgroup, so the
+  kernel's first OOM kill takes the whole pod. Docker, podman, Incus and
+  bare metal leave it at 0: the kernel kills one stress-ng worker, and
+  stress-ng starts another. Under C43, app07 (`--malloc 8 --malloc-bytes
+  16G`, limit 41 GiB) ran to the end in every engine but Kubernetes, where
+  the pod died about 11 s after it started and the run was flagged
+  `workload_not_running`.
+- With the default `NoSwap` the kubelet sets `memory.swap.max` = 0, where
+  C43 gives the others as much swap as memory. `LimitedSwap` does not close
+  the gap: it gives swap only to Burstable pods, in proportion to their
+  memory request, and the harness's pods, with limits only, are Guaranteed.
+
+**Decision.** The harness writes the two values into the pod's container
+cgroup right after the pod starts, as it already writes the cpuset:
+`memory.oom.group` = 0 and `memory.swap.max` = the swap limit of the other
+engines (`--bench-mem`, unless `INTP_BENCH_SWAP_PARITY=0`). No cluster
+setting is needed, so nobody has to remember one, and it works on any
+Kubernetes whose node the harness runs on. The kubelet's
+`singleProcessOOMKill: true` would cover the OOM part only, for every pod on
+the node, and not the swap. `run.json` records `memory_oom_group` next to
+`memory_max` and `memory_swap_max` for every engine.
+
+**Validation** (k3s 1.37.3, kernel 7.3.8, host idle):
+
+- A test pod showed what the kubelet sets: container `memory.oom.group` 1
+  and `memory.swap.max` 0, while the pod-level cgroup above it has
+  `memory.swap.max` = max, so a swap limit on the container takes effect.
+  After the harness wrote 0 and 2 GiB, both values were unchanged 90 s
+  later: the kubelet does not rewrite them.
+- app07 in Kubernetes and docker, 40 s: the pod ran to the end, used up to
+  12 GiB of swap and had 9 single-process OOM kills and no group kill; the
+  docker container had 9 OOM kills as well. Both read `blk` 7, `mbw` 14,
+  `cpu` 12, with 6 to 7 MB/s read and 15 MB/s written.
+- app10 in bare, podman and Incus: `memory_oom_group` 0 in all three, as in
+  docker and the pod.
+
+This is the harness's configuration from here on. The JSA campaigns ran
+with the kubelet's defaults; their Tier-A workloads stayed below the pod
+limit, so no archived cell changes.
+
+### C45: record host load before a campaign (2026-12-14)
+
+**What was found.** A daemon left by an earlier test on the same host
+(an NFS client-tracking daemon whose server had been stopped) looped on a
+broken pipe for a day and a half: 0.8 cores for itself and 1.5 cores for
+the journal services it flooded, which wrote to the disk under the work
+directory. Every campaign of that window ran beside it, and nothing in
+the harness or in its records showed it.
+
+**Decision.** Before each campaign, `preflight_idle` reads `/proc/stat`,
+every `/proc/<pid>/stat` and the work directory's disk in
+`/proc/diskstats` over 2 s. `metadata.txt` records the busy cores
+(`host_busy_cores`, guest time excluded), the three busiest processes
+(`host_top_cpu`), the disk and its utilization (`host_disk`,
+`host_disk_util_pct`). The harness warns above
+`INTP_BENCH_IDLE_MAX_CORES` (default 0.5) or 5 % disk utilization and
+goes on; the operator decides.
+
+**Validation.** On a desktop with a spinning shell loop the check
+reported 3.28 busy cores with the loop among the three busiest processes,
+and warned. On the quiet test host it recorded 0.02 to 0.03 busy cores.
+The C43 app07 runs of that window were repeated on the quiet host and
+under the recreated load; the load did not change their outcome (C43).
+
+**Also.** `incus launch` reads instance YAML from stdin when stdin is not a
+terminal, until EOF. Started from a script whose stdin was an open pipe (an
+`ssh` command run in the background), a test launch waited on it for five
+minutes and never created the instance. The harness's launcher now gives it
+`</dev/null`.

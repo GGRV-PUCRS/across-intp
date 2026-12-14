@@ -5,11 +5,21 @@
  * Equivalent to V0 print_netphy_report() in variants/v0-stap-2022/intp.stp.
  * Uses stable tracepoints: net:net_dev_xmit, net:netif_receive_skb.
  *
- * Output format (JSON, one line per interval):
+ * Output format, as the orchestrator sees it (one record per interval):
  *   {"metric":"netp","ts":<ns>,"tx_bytes":<N>,"rx_bytes":<N>}
+ *   The sums arrive first, one print() line each ("@name: N", summed
+ *   over CPUs by bpftrace), then the JSON line; the orchestrator merges
+ *   them into that record. bpftrace before 0.21 cannot read an
+ *   aggregation's value in printf.
  *
  * The orchestrator normalises against the detected NIC speed (bytes/sec):
  *   util = (tx_bytes + rx_bytes) / interval_sec / nic_speed_bps * 100
+ *
+ * Accumulators are per-CPU aggregations (sum(), count()) read at each
+ * interval. The former `@x = @x + v` was a read-modify-write of one
+ * shared map value, so updates from CPUs firing at the same time were
+ * lost: four busy CPUs read 2.25 s of runtime per second instead of 4.0
+ * (D27 item 10).
  */
 
 BEGIN
@@ -28,19 +38,19 @@ BEGIN
 tracepoint:net:net_dev_xmit
 /str(args->name) != "lo"/
 {
-    @tx_bytes = @tx_bytes + args->len;
+    @tx_bytes = sum(args->len);
 }
 
 tracepoint:net:netif_receive_skb
 /((struct sk_buff *)args->skbaddr)->dev->name != "lo"/
 {
-    @rx_bytes = @rx_bytes + args->len;
+    @rx_bytes = sum(args->len);
 }
 
 interval:s:1
 {
-    printf("{\"metric\":\"netp\",\"ts\":%lld,\"tx_bytes\":%llu,\"rx_bytes\":%llu}\n",
-           nsecs, @tx_bytes, @rx_bytes);
+    print(@tx_bytes); print(@rx_bytes);
+    printf("{\"metric\":\"netp\",\"ts\":%lld}\n", nsecs);
     clear(@tx_bytes);
     clear(@rx_bytes);
 }

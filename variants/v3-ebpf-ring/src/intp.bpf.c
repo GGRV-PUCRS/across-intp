@@ -77,14 +77,6 @@ struct {
     __type(value, struct rq_issue);
 } rq_start SEC(".maps");
 
-/* Per-task on-CPU start timestamp, keyed by tid. */
-struct {
-    __uint(type, BPF_MAP_TYPE_HASH);
-    __uint(max_entries, 32768);
-    __type(key, __u32);
-    __type(value, __u64);
-} task_oncpu_start SEC(".maps");
-
 /* Dynamically-tracked TGIDs of processes descended from any of the
  * configured target PIDs. Populated from two places:
  *
@@ -349,43 +341,46 @@ int BPF_PROG(tp_block_rq_complete, struct request *rq, blk_status_t error,
 }
 
 /* =====================================================================
- * cpu -- CPU utilization via sched_switch
+ * cpu -- CPU utilization via sched_stat_runtime (D27 item 5)
+ *
+ * The kernel fires this tracepoint in update_curr(), where it adds to the
+ * task's sum_exec_runtime: on every tick of a running task and when the task
+ * leaves the CPU. Each event carries the runtime since the last one, so the
+ * ring-buffer record keeps its INTP_EVENT_SCHED_SWITCH type and on_cpu_ns
+ * field and userspace sums it as before. The former close-at-sched_switch
+ * accounting credited a task only when it left the CPU, so a task alone on
+ * its CPU (switched every few seconds on kernel 7.x with lazy preemption) was
+ * credited late in one lump, and a task already running at attach counted 0
+ * until its first switch. The filter takes the task's TGID, as the other
+ * probes do: the former code passed the thread id, so a thread other than
+ * the main one matched only if the fork tracker had added it. The task
+ * comes from the arguments (tp_btf), not `current`: update_curr() also
+ * runs for a task on another CPU. Kernels before 6.8 pass a third argument
+ * (vruntime), which is not read.
  * ===================================================================== */
 
-SEC("tracepoint/sched/sched_switch")
-int tp_sched_switch(struct trace_event_raw_sched_switch *ctx)
+SEC("tp_btf/sched_stat_runtime")
+int BPF_PROG(tp_cpu_runtime, struct task_struct *task, __u64 runtime)
 {
     struct intp_config *cfg = intp_cfg();
 
-    __u32 prev_pid = BPF_CORE_READ(ctx, prev_pid);
-    __u32 next_pid = BPF_CORE_READ(ctx, next_pid);
-    __u64 now      = bpf_ktime_get_ns();
+    __u32 tgid = (__u32)BPF_CORE_READ(task, tgid);
+    __u32 tid  = (__u32)BPF_CORE_READ(task, pid);
+    if (!pid_in_filter(cfg, tgid))
+        return 0;
 
-    /* Finalize the outgoing task's on-CPU interval. */
-    __u64 *start_ts = bpf_map_lookup_elem(&task_oncpu_start, &prev_pid);
-    if (start_ts && pid_in_filter(cfg, prev_pid)) {
-        __u64 delta = now - *start_ts;
-        struct intp_sched_event *e =
-            bpf_ringbuf_reserve(&events, sizeof(*e), 0);
-        if (e) {
-            e->hdr.type   = INTP_EVENT_SCHED_SWITCH;
-            e->hdr.cpu    = bpf_get_smp_processor_id();
-            e->hdr.ts_ns  = now;
-            e->hdr.pid    = prev_pid;
-            e->hdr.tid    = prev_pid;
-            e->prev_pid   = prev_pid;
-            e->next_pid   = next_pid;
-            e->on_cpu_ns  = delta;
-            bpf_ringbuf_submit(e, 0);
-        }
-    }
-    if (start_ts)
-        bpf_map_delete_elem(&task_oncpu_start, &prev_pid);
-
-    /* Start timing the incoming task, unless it is the idle task. */
-    if (next_pid != 0)
-        bpf_map_update_elem(&task_oncpu_start, &next_pid, &now, BPF_ANY);
-
+    struct intp_sched_event *e = bpf_ringbuf_reserve(&events, sizeof(*e), 0);
+    if (!e)
+        return 0;
+    e->hdr.type   = INTP_EVENT_SCHED_SWITCH;
+    e->hdr.cpu    = bpf_get_smp_processor_id();
+    e->hdr.ts_ns  = bpf_ktime_get_ns();
+    e->hdr.pid    = tgid;
+    e->hdr.tid    = tid;
+    e->prev_pid   = tid;
+    e->next_pid   = 0;
+    e->on_cpu_ns  = runtime;
+    bpf_ringbuf_submit(e, 0);
     return 0;
 }
 

@@ -382,27 +382,36 @@ global cpu_sched_in_update
 # Initialised at module load by `probe begin` via intp_num_online_cpus().
 global CPU_TOTAL_CORES = 1
 
+/* On-CPU intervals are keyed by thread (prev_tid/next_tid); membership in
+ * mpids stays by process (prev_pid/next_pid are tgids in the tapset). Keyed
+ * by tgid, two threads of one process running at once shared one start time:
+ * the later switch-in overwrote the earlier one and the first switch-out
+ * deleted it, so a process with threads on several CPUs read at most about
+ * one CPU (D27 item 5). The idle threads (tid 0) are not counted. Open intervals
+ * are still closed at each report by print_cpu_report. */
 probe scheduler.ctxswitch
 {
 	if (nprocs > 0) {
 		now = gettimeofday_ns()
 
-		if ([prev_pid] in cpu_sched_in_ns) {
-			st = cpu_sched_in_ns[prev_pid]
+		if ([prev_tid] in cpu_sched_in_ns) {
+			st = cpu_sched_in_ns[prev_tid]
 			if (st > 0 && now > st) {
-				cpu_run_ns[prev_pid] += now - st
+				cpu_run_ns[prev_tid] += now - st
 			}
-			delete cpu_sched_in_ns[prev_pid]
+			delete cpu_sched_in_ns[prev_tid]
 		}
 
 %( @1 == "@system" %?
 		/* Host-wide CPU accounting: every task entering the CPU is
 		 * counted, normalised against CPU_TOTAL_CORES * window_ns
 		 * by print_cpu_report (same denominator as per-process mode). */
-		cpu_sched_in_ns[next_pid] = now
+		if (next_tid != 0) {
+			cpu_sched_in_ns[next_tid] = now
+		}
 %:
 		if ([next_pid] in mpids) {
-			cpu_sched_in_ns[next_pid] = now
+			cpu_sched_in_ns[next_tid] = now
 		}
 %)
 	}

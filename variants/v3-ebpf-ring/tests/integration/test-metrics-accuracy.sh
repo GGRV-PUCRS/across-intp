@@ -48,7 +48,7 @@ echo "non-zero cpu samples: $nonzero_cpu"
 echo "non-zero blk samples: $nonzero_blk"
 
 if [ "$nonzero_cpu" -eq 0 ]; then
-    echo "WARN: cpu column always zero -- sched_switch may not be attached"
+    echo "WARN: cpu column always zero -- sched_stat_runtime may not be attached"
 fi
 echo "OK (dataset):"
 echo "$data" | head

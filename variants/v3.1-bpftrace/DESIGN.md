@@ -33,10 +33,15 @@ safety boundary and the toolchain weight.
   tracepoint / hardware / interval probes in a single script, but the
   aggregation semantics become tangled. Per-metric scripts are
   independently testable and debuggable.
-- **Structured JSON output.** Each `.bt` script emits one line per
+- **Structured JSON output.** Each `.bt` script emits one record per
   interval on stdout: `{"metric":"<name>", "ts":<ns>, <counters...>}`.
-  The Python aggregator streams the pipes and builds derived metrics
-  centrally, so the bpftrace scripts stay simple counters.
+  The counters are per-CPU aggregations (`sum()`, `count()`), printed
+  with `print()` as `@<counter>: <N>` lines just before the JSON line,
+  because bpftrace before 0.21 cannot read an aggregation in `printf`;
+  the aggregator merges them into the record (a counter with no events
+  prints nothing and reads 0). The Python aggregator streams the pipes
+  and builds derived metrics centrally, so the bpftrace scripts stay
+  simple counters.
 - **Tracepoints preferred over kprobes.** Tracepoints are stable across
   kernel versions; kprobes on internal functions break on upgrade.
 - **`interval:s:1` for periodic emission.** Matches IntP's 1-second
@@ -58,7 +63,7 @@ safety boundary and the toolchain weight.
 | netp   | `tracepoint:net:*` accumulators              | `tracepoint:net:*` accumulators                  | Equivalent             |
 | nets   | `__dev_queue_xmit` / `napi_complete_done`    | `net:net_dev_start_xmit` / `napi:napi_poll.work` | Approximation          |
 | blk    | `block:block_rq_issue/_complete`             | Same tracepoints                                 | Equivalent             |
-| cpu    | `sched:sched_switch` with per-CPU accounting | Same tracepoint, per-TID accounting              | Equivalent             |
+| cpu    | `timer.profile` samples of the tracked tids  | `sched:sched_stat_runtime` sum (D27 item 5)           | Same quantity          |
 | llcmr  | `perf_event` counters (exact)                | `hardware:cache-{refs,misses}:10000` (sampled)   | Sampled, converges     |
 | mbw    | `perf_event` MBM                             | resctrl `mbm_total_bytes`                        | Same as V1/V2          |
 | llcocc | Guru-mode MSR (`QOS_L3_OCC`)                 | resctrl `llc_occupancy`                          | Same as V1/V2          |

@@ -1,0 +1,33 @@
+# Runs excluded from every analysis because the profiler measured the wrong
+# target. bench/intp_metrics.py skips every run whose run.json matches a row
+# (env, variant, stage, workload, rep and start_iso): rep_summary returns {} for
+# it, as for a run the harness flagged workload_not_running, and the readers that
+# open captures directly skip it too. A run copied into another campaign keeps
+# its run.json, so one row covers every copy. bench/check-excluded-runs.py checks
+# each rule against the data. Set INTP_ALL_RUNS=1 to reproduce the analyses that
+# included these runs.
+# Rules:
+#   target-init-scope  the capture header's target cgroup ends in /init.scope.
+#                      The container-lxc launcher read the cgroup of the
+#                      container's init after systemd had moved it into
+#                      init.scope, so the profiler watched systemd instead of the
+#                      container (fixed in the harness by da82136). In campaign
+#                      01 the 15 runs are Tier-A solo runs; campaign 02 carries
+#                      copies of them as solo baselines, and has no LXC pairs.
+# Columns: env, variant, stage, workload, rep, start_iso, rule.
+env	variant	stage	workload	rep	start_iso	rule
+container-lxc	v2.1	solo	app01_ml_llc	9	2026-06-13T06:33:07+02:00	target-init-scope
+container-lxc	v2.1	solo	app05_streaming	9	2026-06-13T07:02:50+02:00	target-init-scope
+container-lxc	v2.1	solo	app10_search	1	2026-06-13T07:12:44+02:00	target-init-scope
+container-lxc	v2.1	solo	app10_search	4	2026-06-13T07:20:08+02:00	target-init-scope
+container-lxc	v2.1	solo	app13_query_scan	1	2026-06-13T08:12:06+02:00	target-init-scope
+container-lxc	v2.1	solo	app13_query_scan	6	2026-06-13T08:24:32+02:00	target-init-scope
+container-lxc	v2.1	solo	app16_cpu_oversub	1	2026-06-13T08:41:53+02:00	target-init-scope
+container-lxc	v3.3	solo	app05_streaming	7	2026-06-11T17:39:21+02:00	target-init-scope
+container-lxc	v3.3	solo	app05_streaming	11	2026-06-11T17:49:16+02:00	target-init-scope
+container-lxc	v3.3	solo	app10_search	11	2026-06-11T18:18:58+02:00	target-init-scope
+container-lxc	v3.3	solo	app11_sort_net	11	2026-06-11T18:48:40+02:00	target-init-scope
+container-lxc	v3.3	solo	app11_sort_net	12	2026-06-11T18:51:08+02:00	target-init-scope
+container-lxc	v3.3	solo	app13_query_scan	3	2026-06-11T18:58:34+02:00	target-init-scope
+container-lxc	v3.3	solo	app16_cpu_oversub	12	2026-06-11T19:50:37+02:00	target-init-scope
+container-lxc	v3.3	solo	app17_mem_pressure	5	2026-06-11T20:02:59+02:00	target-init-scope

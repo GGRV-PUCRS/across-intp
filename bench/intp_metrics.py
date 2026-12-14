@@ -437,11 +437,86 @@ def mbw_scale(rundir):
     return 1.0
 
 
+# ----------------------------------------- excluded runs (provenance)
+#
+# Runs whose capture measured the wrong target are listed, with the rule that
+# identifies them, in provenance/excluded-runs.tsv. They are keyed by their
+# run.json identity, not by path, so a run copied into another campaign (the W5
+# solo baselines) is excluded wherever it appears. bench/check-excluded-runs.py
+# verifies the table against the data.
+
+_EXCLUDED_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                              "..", "provenance", "excluded-runs.tsv")
+_EXCLUDED = None
+EXCLUDED_KEYS = ("env", "variant", "stage", "workload", "rep", "start_iso")
+
+
+def run_key(meta):
+    """A run's identity from its run.json, as compared with excluded-runs.tsv."""
+    return tuple(str(meta.get(k, "")).strip() for k in EXCLUDED_KEYS)
+
+
+def load_excluded_runs(path=None):
+    """{run_key: rule} from provenance/excluded-runs.tsv ({} if absent)."""
+    global _EXCLUDED
+    if path is None and _EXCLUDED is not None:
+        return _EXCLUDED
+    rows = {}
+    try:
+        with open(path or _EXCLUDED_PATH) as fh:
+            header = None
+            for line in fh:
+                s = line.rstrip("\n")
+                if not s or s.startswith("#"):
+                    continue
+                cols = s.split("\t")
+                if header is None:
+                    header = cols
+                    continue
+                r = dict(zip(header, cols))
+                rows[run_key(r)] = r.get("rule", "")
+    except OSError:
+        rows = {}
+    if path is None:
+        _EXCLUDED = rows
+    return rows
+
+
+def excluded_rule(rundir):
+    """The excluded-runs.tsv rule that drops this run, or '' (kept).
+    INTP_ALL_RUNS=1 keeps every run."""
+    if os.environ.get("INTP_ALL_RUNS") == "1":
+        return ""
+    table = load_excluded_runs()
+    if not table:
+        return ""
+    try:
+        with open(os.path.join(rundir, "run.json")) as fh:
+            meta = json.load(fh)
+    except (OSError, ValueError):
+        return ""
+    return table.get(run_key(meta), "")
+
+
+def _run_notes(rundir):
+    """The harness's ';'-separated notes for a run (run.json), or ''."""
+    try:
+        with open(os.path.join(rundir, "run.json")) as fh:
+            return str(json.load(fh).get("notes") or "")
+    except (OSError, ValueError):
+        return ""
+
+
 def rep_summary(rundir):
     """Per-run medians for whichever metrics the capture carries (prefers
     portable.tsv's 13-metric superset, else profiler.tsv's 7), plus the GT keys
-    and gt_llcmr, plus avail_<metric> flags. Reused by every adjudicator."""
+    and gt_llcmr, plus avail_<metric> flags. Reused by every adjudicator.
+    A run the harness flagged workload_not_running (its workload never started
+    or died before the measurement), or one listed in
+    provenance/excluded-runs.tsv, summarizes to {}, like a run with no files."""
     out = {}
+    if "workload_not_running" in _run_notes(rundir) or excluded_rule(rundir):
+        return out
     cap = None
     for fn in ("portable.tsv", "profiler.tsv"):
         p = os.path.join(rundir, fn)

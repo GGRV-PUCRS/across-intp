@@ -136,11 +136,15 @@ int perfev_read_scaled(int fd, uint64_t *value,
     return 0;
 }
 
-int perfev_open_llc_cache(pid_t pid, int *fd_loads, int *fd_misses)
+int perfev_open_llc_cache(pid_t pid, int cpu, int *fd_loads, int *fd_misses)
 {
     if (!fd_loads || !fd_misses) return -1;
     *fd_loads  = -1;
     *fd_misses = -1;
+    /* A system-wide event counts one CPU. This used to open it on CPU 0
+     * only, so system-wide llcmr and membw_est saw CPU 0 alone; the callers
+     * now open one pair per online CPU (ported from intp 0.10.0). */
+    if (pid == -1 && cpu < 0) { errno = EINVAL; return -1; }
 
     uint64_t loads_cfg = (uint64_t)PERF_COUNT_HW_CACHE_LL |
                          ((uint64_t)PERF_COUNT_HW_CACHE_OP_READ << 8) |
@@ -149,7 +153,6 @@ int perfev_open_llc_cache(pid_t pid, int *fd_loads, int *fd_misses)
                          ((uint64_t)PERF_COUNT_HW_CACHE_OP_READ << 8) |
                          ((uint64_t)PERF_COUNT_HW_CACHE_RESULT_MISS << 16);
 
-    int cpu = (pid == -1) ? 0 : -1;
     *fd_loads  = perfev_open(PERF_TYPE_HW_CACHE, loads_cfg, pid, cpu);
     if (*fd_loads < 0) return -1;
     *fd_misses = perfev_open(PERF_TYPE_HW_CACHE, miss_cfg,  pid, cpu);
@@ -633,4 +636,57 @@ int perfev_open_arm_cmn(int **fds_out)
 void perfev_close(int fd)
 {
     if (fd >= 0) close(fd);
+}
+
+/* Parse a kernel CPU list ("0-3,8,10-11\n"); stores up to max ids and
+ * returns how many the list names, or -1 when it is malformed. */
+static int parse_cpulist(const char *list, int *cpus, int max)
+{
+    const char *p = list;
+    int n = 0;
+    for (;;) {
+        while (*p == ' ' || *p == '\t' || *p == '\n') p++;
+        if (!*p) break;
+        if (!isdigit((unsigned char)*p)) return -1;
+        char *end;
+        long a = strtol(p, &end, 10), b = a;
+        if (*end == '-') {
+            if (!isdigit((unsigned char)end[1])) return -1;
+            b = strtol(end + 1, &end, 10);
+        }
+        if (b < a || a > (1 << 20) || b > (1 << 20)) return -1;
+        for (long c = a; c <= b; c++, n++)
+            if (n < max) cpus[n] = (int)c;
+        p = end;
+        if (*p == ',') p++;
+        else if (*p && *p != ' ' && *p != '\t' && *p != '\n') return -1;
+    }
+    return n;
+}
+
+int perfev_online_cpus(int **cpus_out)
+{
+    if (!cpus_out) return -1;
+    *cpus_out = NULL;
+    char buf[4096];
+    int n = -1;
+    FILE *f = fopen("/sys/devices/system/cpu/online", "r");
+    if (f) {
+        if (fgets(buf, sizeof(buf), f)) n = parse_cpulist(buf, NULL, 0);
+        fclose(f);
+    }
+    int *cpus;
+    if (n > 0) {
+        cpus = malloc(sizeof(int) * (size_t)n);
+        if (!cpus) return -1;
+        (void)parse_cpulist(buf, cpus, n);
+    } else {
+        long c = sysconf(_SC_NPROCESSORS_ONLN);
+        n = c > 0 ? (int)c : 1;
+        cpus = malloc(sizeof(int) * (size_t)n);
+        if (!cpus) return -1;
+        for (int i = 0; i < n; i++) cpus[i] = i;
+    }
+    *cpus_out = cpus;
+    return n;
 }

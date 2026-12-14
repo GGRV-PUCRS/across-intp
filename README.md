@@ -43,10 +43,27 @@ figure changes.
 | IMC `CAS_COUNT` encoding of Skylake-SP used on Sapphire Rapids | `mbw` from `perf_uncore_imc`: v2 and the v0.2/v1.1 helpers in the SBAC-PAD tree; no JSA row | reads half: multiply by 2 (SBAC-PAD v2: by 3, with the ceiling below) | DECISIONS.md D25, item 1 |
 | `blk` gated on the task current at request completion (interrupt context) | v3.2 per-PID `blk` (SBAC-PAD) and v3.3 per-cgroup `blk` (JSA) | lower bound; v3.2 reads 0 where the submitter is not current | D25, items 3 and 4 |
 | v2/v2.1 ceiling counted the free-running IMC PMUs as channels | variants left to detect their own ceiling: v2 `mbw` of the SBAC-PAD campaign, v2.1 `mbw` of the JSA campaign (`resctrl_mbm`) | ceiling 1.5x too high: multiply by 1.5 | D26 |
+| `netp` denominator from an unrecorded interface, and the `nets` proxy counting bridge traffic more than once | JSA real-application class counts (`max(netp, nets) >= 10`) | worst case: web-search in containers activates 4 classes instead of 3; no other count changes | D27, items 3, 4 and 6 |
+| eBPF `cpu` credited at switch-out, the lump capped at 100 % | v3.2 `cpu` of the SBAC-PAD solo runs, where workers did not share CPUs; no JSA row | rep means of app06 and app10 read 27.6 and 28.9 where v2 reads 33 and 50; others within 1.1 points; per-second values come in bursts | D27, item 5 |
+| SystemTap on-CPU start keyed by process, not thread | v1.1 `cpu` of the SBAC-PAD HiBench runs (multithreaded JVMs; v1.1 is not one of the paper's measured versions); no JSA row | reads 14.8 on average where v2 reads 30.4; the stress-ng rows are unaffected | D27, item 5 |
 
 The `mbw` factors scale magnitudes and point differences. A per-metric
 correlation and the sign of each delta do not change; a correlation over
 fingerprints that mix metrics does, and needs recomputing.
+
+A later audit on the same host (D27) fixed three more defects that leave
+the published rows unchanged: system-wide LL-cache events opened on CPU 0
+only (v2, v2.1; every banked metric row used a cgroup or PID target), the
+v3.x `llcocc` denominator on multi-socket hosts (the testbed has one
+socket), and the `netp` interface choice (row above). It also records
+that the eBPF `cpu` of v3.x credited a task's time only when it was
+switched out (row above, now fixed; the JSA rows read as v2.1 because
+their workers shared CPUs), and v3.1, which has no published row, lost
+concurrent updates to its counters (D27 item 10). The harness also passed the memory limit to
+Kubernetes pods as written ("83G"), which Kubernetes reads in decimal
+units, so the Kubernetes pods of the JSA campaigns had 77.3 GiB instead of
+83 GiB. No Tier-A workload comes near either limit (the largest, app05,
+holds 64 GiB), and the limit is now passed in bytes (C43).
 
 ### SBAC-PAD 2026 paper
 
@@ -102,22 +119,41 @@ Scripts live under `bench/`; inputs are paths inside
 `IntP-JSA-consolidated-data/final/`. "Output" names the file the script
 writes when it differs from the manuscript's file name.
 
-| Manuscript | File | Script | Input | Output |
-| --- | --- | --- | --- | --- |
-| Figure 1, attribution path | `fig_arch.pdf` | `plot/plot-fig-arch.py --attribution-only` | none (schematic) | |
-| Figure 2, faithfulness | `fig_faithfulness.pdf` | `plot/plot-fig6-v2-jsa.py` | `01-tier-a-cross-deployment/cross-deployment.tsv` (regenerated, see below) and `docs/reports/W4-faithfulness-r2.md` (repository) | `Figure_6_v2.pdf` |
-| Figure 3, `membw_est` | `fig_membwproxy.pdf` | `plot/plot-fig2-3-4-6-8-jsa.py --tag-status` | `01-tier-a-cross-deployment/` | `Figure_4.pdf` |
-| Figure 4, preemption | `fig_preempt.pdf` | `plot/plot-fig2-3-4-6-8-jsa.py --tag-status` | `01-tier-a-cross-deployment/` | `Figure_14.pdf` |
-| Figure 5, victim delta | `fig_victim.pdf` | `plot/plot-fig11-fig12-jsa.py` | `02-w5-colocation/w5-victim-delta-tagged.tsv` (regenerated, see below; C39) | `Figure_11.pdf` |
-| Figure 6, in-guest metrics | `fig_vmproxy.pdf` | `plot/plot-fig11-fig12-jsa.py` | `02-w5-colocation/w5-victim-delta-tagged.tsv` (regenerated, see below; C39) | `Figure_12.pdf` |
-| Figure 7, overhead | `fig_overhead.pdf` | `analyze-cadence-overhead.py --jsa-style` | `06-cadence-overhead-F9/` | |
-| Figure 8, sampling interval | `fig_cadence.pdf` | `plot/plot-cadence-curves.py --jsa-merged` | `03-cadence-sweep/cadence-fidelity.tsv` | |
-| Figure 9, reliability levels | `fig_claimclass.pdf` | `plot/plot-fig2-3-4-6-8-jsa.py --tag-status` | `01-tier-a-cross-deployment/` | `Figure_8.pdf` |
-| Figure 10, decision procedure | | none: TikZ in the manuscript | none | |
-| Figure S1, pipeline | `fig_pipeline.pdf` | `plot/plot-fig-pipeline.py` | none (schematic) | |
-| Figure S2, anomaly | `fig_anomaly.pdf`, `figA_anomaly_v33.pdf` | `plot/plot-fig9-a3-jsa.py` | `01-tier-a-cross-deployment/aggregate-means.tsv` (from `plot/make-aggregate-means.py`) | `Figure_9.pdf`, `Figure_A3.pdf` |
-| Figure S3, real applications | `fig_fingerprint_v33.pdf` | `plot/plot-tierb-fingerprint.py --variants v3.3` | `04-tier-b-realapps/` and `05-tier-c-dsb/` via `analyze-tierb.py --tag-status` | |
-| Figure S4, availability | `fig_availability.pdf` | `plot/plot-fig2-3-4-6-8-jsa.py --tag-status` | `01-tier-a-cross-deployment/` | `Figure_2.pdf` |
+| Manuscript | File | Script | Input | Output | Provenance tables |
+| --- | --- | --- | --- | --- | --- |
+| Figure 1, attribution path | `fig_arch.pdf` | `plot/plot-fig-arch.py --attribution-only` | none (schematic) | | none |
+| Figure 2, faithfulness | `fig_faithfulness.pdf` | `plot/plot-fig6-v2-jsa.py` | `01-tier-a-cross-deployment/cross-deployment.tsv` (regenerated, see below) and `docs/reports/W4-faithfulness-r2.md` (repository) | `Figure_6_v2.pdf` | excluded-runs, mbw-ceiling |
+| Figure 3, `membw_est` | `fig_membwproxy.pdf` | `plot/plot-fig2-3-4-6-8-jsa.py --tag-status` | `01-tier-a-cross-deployment/` | `Figure_4.pdf` | excluded-runs |
+| Figure 4, preemption | `fig_preempt.pdf` | `plot/plot-fig2-3-4-6-8-jsa.py --tag-status` | `01-tier-a-cross-deployment/` | `Figure_14.pdf` | excluded-runs, mbw-ceiling |
+| Figure 5, victim delta | `fig_victim.pdf` | `plot/plot-fig11-fig12-jsa.py` | `02-w5-colocation/w5-victim-delta-tagged.tsv` (regenerated, see below; C39) | `Figure_11.pdf` | excluded-runs, mbw-ceiling |
+| Figure 6, in-guest metrics | `fig_vmproxy.pdf` | `plot/plot-fig11-fig12-jsa.py` | `02-w5-colocation/w5-victim-delta-tagged.tsv` (regenerated, see below; C39) | `Figure_12.pdf` | excluded-runs, mbw-ceiling |
+| Figure 7, overhead | `fig_overhead.pdf` | `analyze-cadence-overhead.py --jsa-style` | `06-cadence-overhead-F9/` | | none |
+| Figure 8, sampling interval | `fig_cadence.pdf` | `plot/plot-cadence-curves.py --jsa-merged` | `03-cadence-sweep/cadence-fidelity.tsv` | | none |
+| Figure 9, reliability levels | `fig_claimclass.pdf` | `plot/plot-fig2-3-4-6-8-jsa.py --tag-status` | `01-tier-a-cross-deployment/` | `Figure_8.pdf` | excluded-runs, mbw-ceiling |
+| Figure 10, decision procedure | | none: TikZ in the manuscript | none | | none |
+| Figure S1, pipeline | `fig_pipeline.pdf` | `plot/plot-fig-pipeline.py` | none (schematic) | | none |
+| Figure S2, anomaly | `fig_anomaly.pdf`, `figA_anomaly_v33.pdf` | `plot/plot-fig9-a3-jsa.py` | `01-tier-a-cross-deployment/aggregate-means.tsv` (from `plot/make-aggregate-means.py`) | `Figure_9.pdf`, `Figure_A3.pdf` | excluded-runs |
+| Figure S3, real applications | `fig_fingerprint_v33.pdf` | `plot/plot-tierb-fingerprint.py --variants v3.3` | `04-tier-b-realapps/` and `05-tier-c-dsb/` via `analyze-tierb.py --tag-status` | | none |
+| Figure S4, availability | `fig_availability.pdf` | `plot/plot-fig2-3-4-6-8-jsa.py --tag-status` | `01-tier-a-cross-deployment/` | `Figure_2.pdf` | excluded-runs |
+
+"Provenance tables" names the corrections, kept under
+[provenance/](provenance/), that reach the figure through its input; the
+archive itself is never modified. `bench/intp_metrics.py` applies both, in the
+per-run summary every analysis shares, and the scripts that read captures
+directly skip the excluded runs too:
+
+- `mbw-ceiling.tsv` rescales the banked v3.3 `mbw` cells measured against a
+  placeholder ceiling (C39). `INTP_MBW_RAW=1` undoes it.
+- `excluded-runs.tsv` drops runs whose profiler watched the wrong target: 15
+  Incus solo runs of `01-tier-a-cross-deployment` (and their copies in
+  `02-w5-colocation`) that measured the container's `init.scope` (C42).
+  `bench/check-excluded-runs.py` checks the list against the data, and
+  `INTP_ALL_RUNS=1` keeps the runs, which reproduces the figures of the
+  manuscript before that correction. It changes Figure 2 (two Incus marks),
+  Figure 4 (six values in the Incus column), Figure 9 (two cells one shade
+  darker) and Figure S2 (the panel titles' p-values), and the cpu range of
+  Section 6.1.1 (from `bench/analyze-host-agreement.py`); the other figures are
+  pixel-identical.
 
 The sequence below also renders `fig_psi.pdf`, `fig_fingerprint_v21_prefix.pdf`
 and the graphical abstract, which are not in the revised manuscript.
@@ -142,7 +178,7 @@ Needs Python 3 with `pip install -r bench/plot/requirements.txt`; no root, no
 RDT hardware. From an empty directory:
 
 ```bash
-git clone --branch v0.2.2 https://github.com/GGRV-PUCRS/across-intp.git
+git clone --branch v0.2.4 https://github.com/GGRV-PUCRS/across-intp.git
 mkdir jsa-data && cd jsa-data
 for f in IntP-JSA-complete-data-20260918.tar.xz SHA256SUMS; do
   curl -LO "https://zenodo.org/records/23071202/files/$f"
@@ -153,11 +189,16 @@ cd ../across-intp
 D=../jsa-data/IntP-JSA-consolidated-data/final
 OUT=../jsa-figs; mkdir -p "$OUT"
 
+# Excluded runs (provenance/excluded-runs.tsv) against the data; prefix every
+# command below with INTP_ALL_RUNS=1 to keep them (pre-correction figures).
+python3 bench/check-excluded-runs.py $D/01-tier-a-cross-deployment $D/02-w5-colocation
+
 # Derived tables. The first call rewrites the archive's cross-deployment.tsv,
 # which predates the app16/app17 rows (710 rows; regenerated: 994).
 python3 bench/analyze-cross-deployment.py $D/01-tier-a-cross-deployment --out $OUT/xdeploy.md
 python3 bench/analyze-cross-deployment.py $D/01-tier-a-cross-deployment --tag-status --out $OUT/xdeploy-tagged.md
 python3 bench/analyze-cross-deployment.py $D/02-w5-colocation --w5 --tag-status --out $OUT/w5.md
+python3 bench/analyze-host-agreement.py $D/01-tier-a-cross-deployment   # Section 6.1.1 cpu range and llcmr rho
 python3 bench/plot/make-aggregate-means.py $D/01-tier-a-cross-deployment \
     --out $D/01-tier-a-cross-deployment/aggregate-means.tsv
 python3 bench/analyze-tierb.py $D/04-tier-b-realapps --tag-status --tsv $OUT/fp-tierb.tsv --out $OUT/tierb.md
@@ -191,12 +232,13 @@ of Figure 9). The manuscript's Figure S3 printed "isk" for "disk"; the render
 does not. Details in DECISIONS.md D22, item 4. Matplotlib embeds a creation
 date in every PDF, so no file is byte-identical.
 
-Two traps, both avoided by the sequence above:
-
-- `bench/render-jsa-paper-figures.sh` reads `cross-deployment.tsv` as
-  shipped, so Figure 2 loses its app16/app17 rows.
-- The same script passes `--by-env-tsv`, which adds a third row to Figure 8 that
-  the manuscript does not have.
+`bench/render-jsa-paper-figures.sh [--all-runs] DATA_ROOT OUT_DIR` runs the
+same steps against the extracted archive without writing into it (symlink
+farms under `/tmp`); it regenerates `cross-deployment.tsv` in the farm and
+renders Figure 8 without a per-environment row, as the sequence above does.
+Its simulation figures (`fig_truthscore`, `fig_idi_decomp`, the oracle
+figures) read the IADA results under `bench/iada/results/` and, for
+`fig_idi_decomp`, the S3 work tree, which the data record does not carry.
 
 ### Requirements to re-run the campaigns
 
@@ -206,11 +248,52 @@ Re-measuring, as opposed to re-plotting, needs:
   5412U, Sapphire Rapids);
 - cgroup v2;
 - root;
-- the kernel the campaigns ran on, 6.17.0-35-generic (Ubuntu 24.04.4 LTS).
+- the kernel the campaigns ran on, 6.17.0-35-generic (Ubuntu 24.04.4 LTS);
+- an ext4 filesystem for the work directory, where the archived campaigns
+  wrote (see below).
 
 The VM leg also needs KVM with PMU pass-through. Host provisioning, calibration
 and the step-by-step checklist are in
 [bench/setup/REPRODUCTION.md](bench/setup/REPRODUCTION.md).
+
+### Work directory, filesystem and swap
+
+Two settings that each engine would otherwise choose change what the
+profilers read, so the harness fixes them in every environment and records
+them in each run's `run.json` (decision C43 in
+[docs/DECISIONS-container.md](docs/DECISIONS-container.md)):
+
+- **Where the workload writes.** stress-ng writes its files in one host
+  directory, `<output-dir>/.workdir` unless `INTP_BENCH_WORKDIR` names
+  another, bind-mounted into every container. Left to the engine, a
+  container writes into its own storage (overlayfs over the filesystem that
+  holds `/var/lib/docker`, or the Incus storage pool), and the filesystem
+  decides the reading: app13's `--hdd` stressor truncates and rewrites
+  unlinked files, which ext4 flushes to disk at close and btrfs keeps in
+  memory. On one host, the same stressor read `blk` 100 % on ext4 and 0 on
+  btrfs, and moved from disk-bound to memory-bound. The preflight requires
+  ext4. To measure another filesystem, point `INTP_BENCH_WORKDIR` at it and
+  set `INTP_BENCH_WORKDIR_FS` to its type (or `any`); `INTP_BENCH_WORKDIR=engine`
+  keeps each engine's storage, to study the storage drivers.
+- **Swap.** Docker and podman give a container as much swap as memory; Incus
+  gives none, and the kubelet none by default. At its memory limit a tenant
+  without swap evicts and re-reads its own file pages, which the profilers
+  see as disk and memory-bandwidth load. The harness gives bare metal,
+  docker, podman, Incus and Kubernetes the same swap limit as `--bench-mem`
+  (`INTP_BENCH_SWAP_PARITY=0` to leave each engine's default). A pod gets
+  it, and `memory.oom.group` = 0 like the other engines, written into its
+  container's cgroup after it starts (C44): with the kubelet's defaults the
+  pod has no swap and its first OOM kill takes the whole pod. Parity
+  holds while the host's swap device has room, and the preflight warns
+  when the device is smaller than the limit. Past memory plus swap, an
+  Incus tenant's own init and daemons re-read their executables from disk,
+  while a docker tenant loses workers to the OOM killer.
+
+Each run records `workdir`, `workdir_fstype`, `workdir_source` (the device),
+`memory_max`, `memory_swap_max` and `memory_oom_group`. The same two checks apply to any
+measurement with intp: compare tenants whose scratch files sit on the same
+filesystem, and read each tenant's `memory.swap.max` before reading its disk
+or memory-bandwidth metrics.
 
 <img src="docs/images/across-intp.png" alt="Across-IntP: Linux interference profiler with multi-variant comparison of SystemTap, procfs, bpftrace, and eBPF/CO-RE instrumentation." width="720">
 
@@ -336,6 +419,7 @@ In [docs/READER-MAP.md](docs/READER-MAP.md) every row is tagged **repo:** or
 | [`v0.2.1`](https://github.com/GGRV-PUCRS/across-intp/releases/tag/v0.2.1) | The JSA article's data record (Zenodo 23071202); its code is superseded by v0.2.2. Fixes v2.1 per-thread scheduler metrics (`schedlat`, `psp`) and recursive RDT enrollment (C38); the affected cells are not re-measured. The data assets are the v0.2.0 ones, unchanged; see [provenance/v0.2.0/](provenance/v0.2.0/README.md) and DECISIONS.md D16 to D18. |
 | [`v0.2.2`](https://github.com/GGRV-PUCRS/across-intp/releases/tag/v0.2.2) | The JSA article's code (version DOI 10.5281/zenodo.24507470). Rescales the banked v3.3 `mbw` cells in the analysis (C39), renders the figures in the revised manuscript's vocabulary (D22) and adds the opt-in `--cpu-norm cgroup` (C40); nothing re-measured, data in the v0.2.1 record. See DECISIONS.md D23. |
 | [`v0.2.3`](https://github.com/GGRV-PUCRS/across-intp/releases/tag/v0.2.3) | Code fixes for the [defects found after publication](#defects-found-after-publication): IMC encoding, uncore reads on every socket, request-owner `blk` (D25) and the populated-channel `mbw` ceiling of v2/v2.1 (D26), ported from intp 0.10.0; built binaries removed from the repository (D26). Nothing re-measured; the JSA results stay those of v0.2.2 and the v0.2.1 data record. |
+| [`v0.2.4`](https://github.com/GGRV-PUCRS/across-intp/releases/tag/v0.2.4) | Code and analysis fixes from the audit on the two-socket host (D27, C42 to C45): LL-cache events on every CPU, `llcocc` over every socket, the default-route `netp` interface, the resctrl rescan, eBPF `cpu` from `sched_stat_runtime`, per-CPU sums in v3.1, thread-keyed intervals in v1/v1.1; harness fixes for containers, LXC, Kubernetes, VM overlays, one ext4 work directory and equal swap; the 15 Incus init.scope runs excluded by a checked table, and the JSA figures rendered with or without them. The JSA data and its code citation (v0.2.2) do not change. |
 
 The production profiler built from V2.1 and V3.3 is `intp`, packaged for
 Ubuntu in [`ppa:norohim/intp`](https://launchpad.net/~norohim/+archive/ubuntu/intp);

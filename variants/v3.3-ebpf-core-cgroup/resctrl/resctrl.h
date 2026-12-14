@@ -50,6 +50,10 @@ resctrl_group_t *resctrl_use_root_group(void);
 /* Assign PIDs to the group's tasks file. Safe to call again to add more. */
 int resctrl_assign_pids(resctrl_group_t *g, const pid_t *pids, size_t n_pids);
 
+/* Write to the group's tasks file the TIDs of tids[] that it does not hold
+ * yet (D27 item 9). No-op for the root group. Returns the number written. */
+int resctrl_add_missing_tids(resctrl_group_t *g, const pid_t *tids, size_t n);
+
 /* Assign every thread (TID) of every PID to the group. Needed because
  * resctrl's tasks file is populated per-tid, not per-pid, and by default
  * new threads inherit from CTRL_MON rather than the mon_group. */

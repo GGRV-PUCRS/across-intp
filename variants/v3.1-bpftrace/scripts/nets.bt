@@ -32,13 +32,23 @@
  *     from /proc/stat and /proc/softirqs — V3.1 here gets the same signal
  *     via in-kernel tracepoints with finer granularity.
  *
- * Output format (unchanged for orchestrator compatibility):
+ * Output format, as the orchestrator sees it:
  *   {"metric":"nets","ts":<ns>,"tx_lat_ns":<N>,"tx_count":<N>,
  *    "rx_lat_ns":<N>,"rx_count":<N>}
+ *   The sums arrive first, one print() line each ("@name: N", summed
+ *   over CPUs by bpftrace), then the JSON line; the orchestrator merges
+ *   them into that record. bpftrace before 0.21 cannot read an
+ *   aggregation's value in printf.
  *
  * vec values from include/linux/interrupt.h:
  *   HI=0, TIMER=1, NET_TX=2, NET_RX=3, BLOCK=4, IRQ_POLL=5, TASKLET=6,
  *   SCHED=7, HRTIMER=8, RCU=9
+ *
+ * Accumulators are per-CPU aggregations (sum(), count()) read at each
+ * interval. The former `@x = @x + v` was a read-modify-write of one
+ * shared map value, so updates from CPUs firing at the same time were
+ * lost: four busy CPUs read 2.25 s of runtime per second instead of 4.0
+ * (D27 item 10).
  */
 
 BEGIN
@@ -57,8 +67,8 @@ tracepoint:irq:softirq_exit
 {
     $start = @tx_start[tid];
     if ($start != 0) {
-        @tx_lat = @tx_lat + (nsecs - $start);
-        @tx_count = @tx_count + 1;
+        @tx_lat_ns = sum(nsecs - $start);
+        @tx_count = count();
         delete(@tx_start[tid]);
     }
 }
@@ -74,23 +84,23 @@ tracepoint:irq:softirq_exit
 {
     $start = @rx_start[tid];
     if ($start != 0) {
-        @rx_lat = @rx_lat + (nsecs - $start);
-        @rx_count = @rx_count + 1;
+        @rx_lat_ns = sum(nsecs - $start);
+        @rx_count = count();
         delete(@rx_start[tid]);
     }
 }
 
 interval:s:1
 {
-    printf("{\"metric\":\"nets\",\"ts\":%lld,\"tx_lat_ns\":%llu,\"tx_count\":%llu,\"rx_lat_ns\":%llu,\"rx_count\":%llu}\n",
-           nsecs, @tx_lat, @tx_count, @rx_lat, @rx_count);
-    clear(@tx_lat); clear(@tx_count);
-    clear(@rx_lat); clear(@rx_count);
+    print(@tx_lat_ns); print(@tx_count); print(@rx_lat_ns); print(@rx_count);
+    printf("{\"metric\":\"nets\",\"ts\":%lld}\n", nsecs);
+    clear(@tx_lat_ns); clear(@tx_count);
+    clear(@rx_lat_ns); clear(@rx_count);
 }
 
 END
 {
-    clear(@tx_lat); clear(@tx_count);
-    clear(@rx_lat); clear(@rx_count);
+    clear(@tx_lat_ns); clear(@tx_count);
+    clear(@rx_lat_ns); clear(@rx_count);
     clear(@tx_start); clear(@rx_start);
 }
