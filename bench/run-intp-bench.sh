@@ -1887,15 +1887,42 @@ _swap_bytes() {
     numfmt --from=iec "$BENCH_MEM" 2>/dev/null || true
 }
 
-# _cgroup_limits CGROUP_DIR PID: "memory.max swap.max" of the run's cgroup
-# (from the PID when the directory is unknown), for run.json.
+# _cgroup_limits CGROUP_DIR PID: "memory.max swap.max oom.group" of the run's
+# cgroup (from the PID when the directory is unknown), for run.json.
 _cgroup_limits() {
     local cg="$1" pid="$2"
     if [ -z "$cg" ] && [ -n "$pid" ] && [ "$pid" != "0" ] && [ -r "/proc/$pid/cgroup" ]; then
         cg="/sys/fs/cgroup$(awk -F: '/^0::/{print $3; exit}' "/proc/$pid/cgroup" 2>/dev/null)"
     fi
-    [ -n "$cg" ] && [ -d "$cg" ] || { echo " "; return 0; }
-    printf '%s %s' "$(cat "$cg/memory.max" 2>/dev/null)" "$(cat "$cg/memory.swap.max" 2>/dev/null)"
+    [ -n "$cg" ] && [ -d "$cg" ] || { echo "- - -"; return 0; }
+    local f v out=""
+    for f in memory.max memory.swap.max memory.oom.group; do
+        v="$(cat "$cg/$f" 2>/dev/null)"; out="$out ${v:--}"
+    done
+    printf '%s' "${out# }"
+}
+
+# _k8s_match_engines_cgroup PID: give the pod's container cgroup what the other
+# engines get (C44). The kubelet sets memory.oom.group=1, so the first OOM kills
+# the whole pod where docker, podman, Incus and bare lose one stress-ng worker,
+# which stress-ng replaces; and with the kubelet's default NoSwap, swap.max=0,
+# where the others get as much swap as memory. LimitedSwap does not help: it
+# gives no swap to Guaranteed pods, and a pod with only limits is Guaranteed.
+# The kubelet does not rewrite these files after the container starts. Written
+# from the host like the cpuset pin above, so no cluster setting is needed.
+_k8s_match_engines_cgroup() {
+    local pid="$1" rel cg sw
+    rel="$(sed -n 's/^0:://p' "/proc/$pid/cgroup" 2>/dev/null | head -1)"
+    cg="/sys/fs/cgroup${rel}"
+    { [ -n "$rel" ] && [ -d "$cg" ]; } || { warn "[parity/k8s] no cgroup for PID $pid; OOM group and swap left as the kubelet set them"; return 0; }
+    printf '0\n' > "$cg/memory.oom.group" 2>/dev/null \
+        || warn "[parity/k8s] memory.oom.group write failed for $cg"
+    sw="$(_swap_bytes)"
+    if [ -n "$sw" ]; then
+        printf '%s\n' "$sw" > "$cg/memory.swap.max" 2>/dev/null \
+            || warn "[parity/k8s] memory.swap.max write failed for $cg"
+    fi
+    log "  [parity] $cg: memory.oom.group=$(cat "$cg/memory.oom.group" 2>/dev/null) memory.swap.max=$(cat "$cg/memory.swap.max" 2>/dev/null)"
 }
 
 # _workdir_of_run ENV NAME [PID]: "path<TAB>fstype<TAB>source" of where the
@@ -2268,6 +2295,7 @@ launch_workload_container_k8s() {
     if [ "$DRY_RUN" -eq 1 ]; then
         log "DRY: $KUBECTL apply -f - (Pod/$pod ns=$K8S_NS image=$K8S_IMAGE) stress-ng $args --timeout ${duration}s"
         log "DRY:   resolve host PID via $CRICTL inspect (.info.pid)"
+        log "DRY:   container cgroup: memory.oom.group=0 memory.swap.max=$(_swap_bytes)"
         echo $$
         return 0
     fi
@@ -2307,9 +2335,8 @@ launch_workload_container_k8s() {
     # In-pod command mirrors the docker on-the-fly install: try stress-ng, else
     # apt-get install it, then exec it. exec replaces the shell so the host PID
     # we resolve below is stress-ng itself (the profiler's target).
-    # The common work directory (C43) as a hostPath volume. The kubelet's swap
-    # behaviour is node configuration (NoSwap by default), not set here; run.json
-    # records the pod's memory.swap.max.
+    # The common work directory (C43) as a hostPath volume. The swap limit and
+    # the OOM group are set on the container's cgroup after it starts (C44).
     local wd wd_opt="" vol_mount_yaml="" vol_yaml=""
     wd="$(_workdir_for "$name")"
     if [ -n "$wd" ]; then
@@ -2405,6 +2432,7 @@ YAML
     # we pass at apply time, so write cpuset.cpus to the pod container's cgroup
     # (resolved from the in-pod host PID). Best-effort (1/3 footprint).
     _pin_cgroup_of_pid "$hostpid"
+    _k8s_match_engines_cgroup "$hostpid"
     # Echo the host-PID-namespace PID. C17's resolve_pid_cgroup self-resolves the
     # deep kubepods cgroup from it for v3.3; v2.1/v3.2 use it via --pids.
     echo "$hostpid"
@@ -4545,9 +4573,10 @@ run_one() {
     esac
 
     # What the run's memory limits and work directory actually were (C43).
-    local _mem_max="" _swap_max="" _wd_path="" _wd_fstype="" _wd_source=""
+    local _mem_max="" _swap_max="" _oom_group="" _wd_path="" _wd_fstype="" _wd_source=""
     if [ "$DRY_RUN" -eq 0 ]; then
-        read -r _mem_max _swap_max <<< "$(_cgroup_limits "$wl_cgroup" "$wl_pid")"
+        read -r _mem_max _swap_max _oom_group <<< "$(_cgroup_limits "$wl_cgroup" "$wl_pid")"
+        [ "$_mem_max" = "-" ] && _mem_max=""; [ "$_swap_max" = "-" ] && _swap_max=""; [ "$_oom_group" = "-" ] && _oom_group=""
     fi
     IFS=$'\t' read -r _wd_path _wd_fstype _wd_source <<< "$(_workdir_of_run "$env" "$cname" "$wl_pid")"
 
@@ -4618,6 +4647,7 @@ run_one() {
   "workdir_source": "$_wd_source",
   "memory_max": "$_mem_max",
   "memory_swap_max": "$_swap_max",
+  "memory_oom_group": "$_oom_group",
   "cpu_norm": "${CPU_NORM}",
   "notes": "$notes"
 }
