@@ -113,8 +113,8 @@ cp "$WORK/figset1/Figure_3.pdf"  "$WORK/fig_psi.pdf"
 cp "$WORK/figset1/Figure_4.pdf"  "$WORK/fig_membwproxy.pdf"
 cp "$WORK/figset1/Figure_14.pdf" "$WORK/fig_preempt.pdf"
 
-echo "== [3/9] fig_arch (no data)"
-python3 bench/plot/plot-fig-arch.py --out "$WORK/fig_arch.pdf"
+echo "== [3/9] fig_arch (no data; the attribution path, Figure 1 of the revised manuscript)"
+python3 bench/plot/plot-fig-arch.py --attribution-only --out "$WORK/fig_arch.pdf"
 
 echo "== [4/9] fig_cadence (merged: pooled + sensitivity)"
 # The fidelity table is regenerated from the sweep, so that the llcocc
@@ -319,11 +319,12 @@ kept, dropped = ("+535", "+994", "+20k", "+695"), ("+540", "+21k", "+705")
 want, other = (kept, dropped) if os.environ.get("INTP_ALL_RUNS") == "1" else (dropped, kept)
 ok = all(s in t for s in want) and not any(s in t for s in other)
 print(f"  fig_preempt Incus column {want}: {'OK' if ok else 'MISSING -- CHECK'}")
-for name, want in (("fig_fingerprint_v33", ("v3.3", "unavailable")),
-                   ("fig_fingerprint_v21_prefix", ("v2.1", "pre-fix, not interpreted"))):
+# Variant header (C for v2.1, eBPF for v3.3; DECISIONS.md D22) and one legend entry.
+for name, header, legend in (("fig_fingerprint_v33", "eBPF", "unavailable"),
+                             ("fig_fingerprint_v21_prefix", "C", "pre-fix, not interpreted")):
     t = text(f"{out}/{name}.pdf")
-    ok = all(s in t for s in want)
-    print(f"  {name} contains {want}: {'OK' if ok else 'MISSING -- CHECK'}")
+    ok = header in t.split() and legend in t
+    print(f"  {name} header {header!r}, legend {legend!r}: {'OK' if ok else 'MISSING -- CHECK'}")
 EOF
 
 echo
