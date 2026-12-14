@@ -66,6 +66,16 @@ units, so the Kubernetes pods of the JSA campaigns had 77.3 GiB instead of
 83 GiB. No Tier-A workload comes near either limit (the largest, app05,
 holds 64 GiB), and the limit is now passed in bytes (C43).
 
+Running `intp` inside a KVM guest (D29) found that the `llcocc` proxy of
+v2 and v2.1, which stands in for resctrl, measured only the microseconds
+between two reads instead of repeating `llcmr`. No SBAC-PAD row uses it.
+In the JSA campaign it is the v2.1 `llcocc` of the KVM guest; the
+corrected value is the `llcmr` of the same row, so it can be rebuilt from
+the archived data. D29 also records two guest effects that bear on
+in-guest LLC readings: v3.3 counts the guest's cache events in steps of
+100 000 per CPU, and the bench's LLC workloads size their buffer from the
+16 MiB L3 that QEMU advertises to the guest.
+
 ### SBAC-PAD 2026 paper
 
 DOI: [10.1109/SBAC-PAD70266.2026.00014](https://doi.org/10.1109/SBAC-PAD70266.2026.00014).
