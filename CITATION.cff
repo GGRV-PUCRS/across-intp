@@ -39,6 +39,12 @@ identifiers:
     value: "10.5281/zenodo.23071202"
     description: "Version DOI of release v0.2.1: the JSA data (and the v0.2.1 code)"
   - type: doi
+    value: "10.5281/zenodo.25133106"
+    description: "Version DOI of release v0.2.3: code fixes found after publication (D25, D26)"
+  - type: doi
+    value: "10.5281/zenodo.25195982"
+    description: "Version DOI of release v0.2.4: fixes from the two-socket audit (D27, C42 to C45)"
+  - type: doi
     value: "10.5281/zenodo.21959350"
     description: "Concept DOI, resolves to the latest release"
 license: MIT
