@@ -48,8 +48,12 @@ static int alloc_state(int n)
     return 0;
 }
 
+/* The value generic_read returned last, for the llcocc proxy (D29). */
+static double last_pct = NAN;
+
 static void free_state(void)
 {
+    last_pct = NAN;
     if (st.fd_loads)  for (int i = 0; i < st.n; i++) perfev_close(st.fd_loads[i]);
     if (st.fd_misses) for (int i = 0; i < st.n; i++) perfev_close(st.fd_misses[i]);
     free(st.fd_loads);
@@ -143,6 +147,7 @@ static int generic_read(metric_sample_t *out, double interval_sec)
     out->value      = v;
     out->status     = METRIC_STATUS_OK;
     out->backend_id = st.backend_id;
+    last_pct        = v;
     return 0;
 }
 
@@ -240,22 +245,13 @@ static metric_t m = {
 
 metric_t *metric_llcmr(void) { return &m; }
 
-/* Public probe-time helper for llcocc proxy backend. Reads counter deltas
- * since the last call (consumes them), returning the miss ratio percentage. */
+/* Public helper for the llcocc proxy backend: the miss ratio percentage
+ * llcmr read last. llcmr is read before llcocc in every sample, so this is
+ * the value of the same sample. It used to read the counters again and
+ * consume their deltas, so the proxy measured only the microseconds since
+ * llcmr had read them (D29, intp ADR-0019). */
 double intp_llcmr_last_value(void);
 double intp_llcmr_last_value(void)
 {
-    if (!st.valid) return NAN;
-    uint64_t loads_d = 0, miss_d = 0;
-    for (int i = 0; i < st.n; i++) {
-        uint64_t lv = 0, mv = 0;
-        perfev_read(st.fd_loads[i],  &lv);
-        perfev_read(st.fd_misses[i], &mv);
-        loads_d += (lv - st.prev_loads[i]);
-        miss_d  += (mv - st.prev_misses[i]);
-        st.prev_loads[i]  = lv;
-        st.prev_misses[i] = mv;
-    }
-    if (loads_d == 0) return 0.0;
-    return ((double)miss_d / (double)loads_d) * 100.0;
+    return st.valid ? last_pct : NAN;
 }
