@@ -3,13 +3,21 @@
 # figure PDFs from the consolidated data archive.
 #
 # Usage:
-#   bench/render-jsa-paper-figures.sh [--all-runs] [DATA_ROOT] [OUT_DIR]
+#   bench/render-jsa-paper-figures.sh [--all-runs] [--raw-llcocc] [DATA_ROOT] [OUT_DIR]
 #
-# The runs listed in provenance/excluded-runs.tsv (profiler attached to the
-# wrong target) are left out of every analysis; the archive itself is not
-# modified. The list is checked against the data first, and the render stops
-# if they disagree. --all-runs keeps those runs (INTP_ALL_RUNS=1), which
-# reproduces the figures of the manuscript before that correction.
+# Two corrections are applied in the analysis; the archive itself is not
+# modified, and each has a flag that renders the figures without it:
+#
+#   - The runs listed in provenance/excluded-runs.tsv (profiler attached to
+#     the wrong target, C42) are left out of every analysis. The list is
+#     checked against the data first, and the render stops if they disagree.
+#     --all-runs keeps those runs (INTP_ALL_RUNS=1).
+#   - An llcocc that came from the miss-ratio proxy (v2.1 in the KVM guest)
+#     is rebuilt from the llcmr of the same row (DECISIONS.md D29 and D31).
+#     --raw-llcocc keeps the archived readings (INTP_LLCOCC_RAW=1).
+#
+# With both flags the figures are those of the manuscript before the
+# corrections.
 #
 # Defaults:
 #   DATA_ROOT = $HOME/IntP-JSA-consolidated-data
@@ -25,16 +33,23 @@
 #
 # Reference-only validation: regenerated derived TSVs are diffed against the
 # old-name reference tree under JSAREF (default ~/results; never used as
-# pipeline input). That tree predates the exclusion, so it matches only with
-# --all-runs; where it is absent the comparison is skipped.
+# pipeline input). That tree predates both corrections, so it matches only
+# with both flags; where it is absent the comparison is skipped.
 
 set -euo pipefail
 
 ALL_RUNS=0
-if [[ "${1:-}" == "--all-runs" ]]; then
-    ALL_RUNS=1; shift
-fi
+RAW_LLCOCC=0
+while [[ "${1:-}" == --* ]]; do
+    case "$1" in
+        --all-runs)   ALL_RUNS=1 ;;
+        --raw-llcocc) RAW_LLCOCC=1 ;;
+        *) echo "unknown option: $1" >&2; exit 2 ;;
+    esac
+    shift
+done
 if [[ $ALL_RUNS -eq 1 ]]; then export INTP_ALL_RUNS=1; else unset INTP_ALL_RUNS; fi
+if [[ $RAW_LLCOCC -eq 1 ]]; then export INTP_LLCOCC_RAW=1; else unset INTP_LLCOCC_RAW; fi
 
 DATA="${1:-$HOME/IntP-JSA-consolidated-data}"
 OUT="${2:-$HOME/paper/figs}"
@@ -50,6 +65,9 @@ echo "== excluded runs (provenance/excluded-runs.tsv)"
 python3 bench/check-excluded-runs.py "$DATA/final/01-tier-a-cross-deployment" "$DATA/final/02-w5-colocation"
 if [[ $ALL_RUNS -eq 1 ]]; then
     echo "--all-runs: the listed runs are KEPT (manuscript version before the correction)"
+fi
+if [[ $RAW_LLCOCC -eq 1 ]]; then
+    echo "--raw-llcocc: the archived llcocc proxy readings are KEPT (manuscript version before the correction)"
 fi
 rm -rf "$WORK" "$FARM1" "$FARM2"
 mkdir -p "$STAGE" "$WORK" "$OUT"
@@ -99,11 +117,20 @@ echo "== [3/9] fig_arch (no data)"
 python3 bench/plot/plot-fig-arch.py --out "$WORK/fig_arch.pdf"
 
 echo "== [4/9] fig_cadence (merged: pooled + sensitivity)"
+# The fidelity table is regenerated from the sweep, so that the llcocc
+# reconstruction reaches the figure; the archive's copy holds the archived
+# proxy readings, and with --raw-llcocc the regenerated table must equal it.
+python3 bench/analyze-cadence.py "$DATA/final/03-cadence-sweep" \
+    --tsv "$WORK/cadence-fidelity.tsv" --out "$WORK/cadence-report.md" >/dev/null
+if [[ $RAW_LLCOCC -eq 1 ]]; then
+    diff_check "$WORK/cadence-fidelity.tsv" \
+        "$DATA/final/03-cadence-sweep/cadence-fidelity.tsv" \
+        "cadence-fidelity.tsv"
+fi
 # --out must be passed explicitly: its default mkdir trips over the repo's
 # dangling 'results' symlink. No --by-env-tsv: the manuscript's figure has no
-# per-environment row, and the archive does not carry that TSV.
-python3 bench/plot/plot-cadence-curves.py \
-    "$DATA/final/03-cadence-sweep/cadence-fidelity.tsv" \
+# per-environment row.
+python3 bench/plot/plot-cadence-curves.py "$WORK/cadence-fidelity.tsv" \
     --out "$WORK/cadence-scratch" --jsa-merged "$WORK/fig_cadence.pdf"
 
 echo "== [5/9] fig_overhead (F9 JSA style; all side outputs redirected)"
@@ -238,6 +265,28 @@ for f in "${FIGS[@]}"; do
         printf "  [%-18s] %-24s\n" "MISSING" "$f.pdf"; fail=1
     fi
 done
+
+echo
+echo "== llcocc reconstruction (DECISIONS.md D31) in the derived tables"
+python3 - "$FARM1/aggregate-means.tsv" "$WORK/cadence-fidelity.tsv" <<'EOF'
+import csv, os, sys
+raw = os.environ.get("INTP_LLCOCC_RAW") == "1"
+mode = "archived proxy (--raw-llcocc)" if raw else "rebuilt from llcmr"
+rows = [r for r in csv.DictReader(open(sys.argv[1]), delimiter="\t")
+        if r["env"] == "vm-guest" and r["variant"] == "v2.1"]
+same = sum(1 for r in rows if r["llcocc"] == r["llcmr"])
+ok = bool(rows) and (same < len(rows) if raw else same == len(rows))
+print(f"  aggregate-means.tsv: v2.1 guest llcocc equals llcmr in {same} of "
+      f"{len(rows)} rows, {mode}: {'OK' if ok else 'UNEXPECTED -- CHECK'}")
+dev = max(abs(float(r["dref"]))
+          for r in csv.DictReader(open(sys.argv[2]), delimiter="\t")
+          if (r["variant"], r["workload"], r["metric"]) == ("v2.1", "app05_streaming", "llcocc")
+          and r["dref"])
+want = 0.105 if raw else 0.092
+ok = abs(dev - want) < 0.0005
+print(f"  cadence-fidelity.tsv: v2.1 streaming llcocc deviates by up to {dev:.3f} "
+      f"(expected {want}), {mode}: {'OK' if ok else 'UNEXPECTED -- CHECK'}")
+EOF
 
 echo
 echo "== in-figure value checks"
