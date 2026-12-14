@@ -45,6 +45,9 @@ identifiers:
     value: "10.5281/zenodo.25195982"
     description: "Version DOI of release v0.2.4: fixes from the two-socket audit (D27, C42 to C45)"
   - type: doi
+    value: "10.5281/zenodo.25199861"
+    description: "Version DOI of release v0.2.5: the v2/v2.1 llcocc proxy fix (D29)"
+  - type: doi
     value: "10.5281/zenodo.21959350"
     description: "Concept DOI, resolves to the latest release"
 license: MIT
