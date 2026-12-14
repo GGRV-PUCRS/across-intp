@@ -1089,3 +1089,37 @@ item 4 states.
 unit tests on kernel 7.0. On the host the defects were measured with the
 v0.2.3 binaries; the patched ones are checked against `perf stat -a`, the
 two L3 domains and the route there before the next release.
+
+## D28 - Memory traffic of the Data Streaming Accelerator is invisible to MBM (2026-12-14)
+
+A tenant can move memory without its CPUs: Sapphire and Emerald Rapids
+carry a Data Streaming Accelerator (DSA) that user programs drive through
+a work queue. The test asked whether the memory traffic of those copies
+reaches the tenant's `mbw`. It is recorded without a code change.
+
+*Test.* On the 2x Xeon Silver 4514Y host, one boot with `no5lvl`: kernel
+7.3.8 runs 5-level paging by default, and with it the IOMMU disables
+shared virtual addressing, which user-mode DSA needs. A process in a
+cgroup on node 0 copied 2 MiB buffers for 30 s, in one run by the CPU
+and in the next through a dedicated user work queue of the socket-0
+DSA. Three repetitions each.
+
+- CPU copies (7.4 to 7.5 GB/s copied): the system IMC read 20.7 to
+  21.0 GB/s; v3.3 `mbw` (MBM of the cgroup's group) 14 to 15 %, about
+  20 to 21 GB/s; v2 (system IMC) 14.7 %. They agree.
+- DSA copies (27.8 GB/s copied): the system IMC read 56.0 GB/s and v2
+  40 %, the same bandwidth; v3.3 `mbw` read 0 % in all three runs.
+- Reading `mbm_total_bytes` directly over 10 s: with the CPU copying,
+  the process's monitoring group and the root group's total (which
+  includes its children) both read 24.4 GB/s; with the DSA copying, both
+  read 0.00 GB/s on both L3 domains. The device's traffic is counted
+  under no RMID.
+
+*Consequence.* MBM attributes bandwidth to the RMID of the core that
+issues the request. A copy issued by the accelerator has none, so a
+tenant that offloads copies to it loads the memory controllers while
+its per-cgroup `mbw` (v3.x, intp in cgroup mode) reads nothing, and even
+MBM summed over the host misses it. Only the IMC counters (v2's
+system-wide `mbw`) see it. No workload of the archives drives the DSA.
+Kernel users of the accelerators (DSA and IAA, for example compression
+for zswap) need no shared virtual addressing and were not tested.
