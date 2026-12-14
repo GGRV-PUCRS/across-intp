@@ -291,32 +291,37 @@ EOF
 echo
 echo "== in-figure value checks"
 python3 - "$OUT" <<'EOF'
-import sys
+import os, shutil, subprocess, sys
 try:
     import pymupdf
+    def text(pdf):
+        return pymupdf.open(pdf)[0].get_text()
 except ImportError:
-    print("  skipped: pymupdf is not installed (pip install pymupdf)")
-    sys.exit(0)
+    if not shutil.which("pdftotext"):
+        print("  skipped: neither pymupdf nor pdftotext is installed")
+        sys.exit(0)
+    def text(pdf):
+        return subprocess.run(["pdftotext", "-layout", "-l", "1", pdf, "-"],
+                              check=True, capture_output=True, text=True).stdout
 out = sys.argv[1]
-t = pymupdf.open(f"{out}/fig_membwproxy.pdf")[0].get_text()
+t = text(f"{out}/fig_membwproxy.pdf")
 ok = all(s in t for s in ("0.81", "413", "412"))
 print(f"  fig_membwproxy rho=0.81 n=413/412: {'OK' if ok else 'MISSING -- CHECK'}")
-t = pymupdf.open(f"{out}/fig_truthscore.pdf")[0].get_text()
+t = text(f"{out}/fig_truthscore.pdf")
 ok = all(s in t for s in ("6966", "7365", "6495", "6947", "EVEN 8482", "EVEN 8085"))
 print(f"  fig_truthscore Y5/Y6 IASA means + EVEN lines: {'OK' if ok else 'MISSING -- CHECK'}")
-t = pymupdf.open(f"{out}/fig_idi_decomp.pdf")[0].get_text()
+t = text(f"{out}/fig_idi_decomp.pdf")
 ok = all(s in t for s in ("8371", "3348", "6074", "4957", "3378", "3466"))
 print(f"  fig_idi_decomp closed-form + final-interval values: {'OK' if ok else 'MISSING -- CHECK'}")
-import os
 # Incus values that differ with and without provenance/excluded-runs.tsv.
-t = pymupdf.open(f"{out}/fig_preempt.pdf")[0].get_text().split()
+t = text(f"{out}/fig_preempt.pdf").split()
 kept, dropped = ("+535", "+994", "+20k", "+695"), ("+540", "+21k", "+705")
 want, other = (kept, dropped) if os.environ.get("INTP_ALL_RUNS") == "1" else (dropped, kept)
 ok = all(s in t for s in want) and not any(s in t for s in other)
 print(f"  fig_preempt Incus column {want}: {'OK' if ok else 'MISSING -- CHECK'}")
 for name, want in (("fig_fingerprint_v33", ("v3.3", "unavailable")),
                    ("fig_fingerprint_v21_prefix", ("v2.1", "pre-fix, not interpreted"))):
-    t = pymupdf.open(f"{out}/{name}.pdf")[0].get_text()
+    t = text(f"{out}/{name}.pdf")
     ok = all(s in t for s in want)
     print(f"  {name} contains {want}: {'OK' if ok else 'MISSING -- CHECK'}")
 EOF
