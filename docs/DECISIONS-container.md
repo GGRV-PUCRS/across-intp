@@ -1803,14 +1803,17 @@ and whose data partition is ext4 (D27).
 **Limits.**
 
 - Kubernetes swap is node configuration: the kubelet's default `NoSwap`
-  gives pods none. The harness records the pod's limit but does not set it.
+  gives pods none. The harness recorded the pod's limit but did not set it;
+  C44 sets it.
 - VM guests write to their own disk image, so the work directory does not
   reach them.
 - The host's swap device bounds every limit: 16 GiB on the test host, 8 GiB
   on the JSA host. Swap parity holds only while that device has room.
   Beyond memory plus the swap that is left, the engines part ways. A system
   container (Incus) runs its own init and daemons inside the tenant's limit,
-  and they re-read their executables from disk. An application container
+  and they re-read their executables from disk; in half the runs the
+  tenant stalled there, reading at the disk's speed (validation below). An
+  application container
   (docker, podman) holds no file pages and loses workers to the OOM killer
   instead. That is a property of the engine, not a setting the harness can
   match. The preflight warns when the swap device is smaller than the
@@ -1839,7 +1842,8 @@ CPUs, 41 GiB limit, 16 GiB swap device):
   its message. No run left a subdirectory behind.
 - app07, three 60 s solo runs per engine. Every engine recorded
   `memory.swap.max` = 41 GiB. Bare metal and docker read `blk` 6 to 7 % and
-  6 MB/s from disk. Incus read `blk` 42, 15 and 11 % and 162 to 423 MB/s.
+  6 MB/s from disk. Incus read `blk` 42, 15 and 11 % and 162 to 423 MB/s
+  (see the repeat below: that spread is two outcomes, not one).
 - Sampling the cgroups showed why Incus still differed. With the same swap
   limit, docker and Incus swapped alike (10 to 16 GB, 2 to 8 MB/s of reads)
   until the 16 GiB swap device filled, about 55 s into the run. From then
@@ -1850,6 +1854,25 @@ CPUs, 41 GiB limit, 16 GiB swap device):
   rsyslogd 160, then networkd, resolved, udevd and dbus; each stress-ng
   worker made about 20. Without the swap limit (D27's runs), Incus read
   340 MB/s to 1.7 GB/s from the start.
+- Those runs coincided with a stray daemon that kept 2.4 cores busy and
+  wrote to the same disk (C45), so the app07 runs were repeated on the
+  quiet host, and again with that load recreated. An Incus run past memory
+  plus swap ends one of two ways. In 4 of 8 harness runs (2 of 3 in the
+  first set, 0 of 2 on the quiet host, 2 of 3 when the first set was
+  repeated in its order), the tenant stalled 27 to 56 s into the
+  measurement: from then on `blk` read 100 %, `mbw` 0, and the host read
+  1.1 to 1.2 GB/s, the disk's speed, until the run ended. The memory limit
+  keeps evicting the file pages of the tenant's init and daemons, which
+  counts as reclaim progress, so the kernel defers the OOM killer while
+  the workload makes none. In the other runs Incus read 18 to 97 MB/s and
+  `blk` 7 to 10 %, close to docker. None of 16 bare-metal and docker runs
+  stalled: their tenants hold no file pages to evict, and the OOM killer
+  fires. The recreated background load did not change this (two 60 s
+  sampled runs with it, two without: 75k to 118k file refaults and reads
+  below 50 MB/s in all four). Averaged over a run, a stall reads as a high
+  `blk` and a large read rate, as in the first set. A run that outgrows
+  memory plus swap in a system container therefore measures either the
+  workload or a stalled tenant, by chance; size it to fit.
 - Kubernetes (k3s 1.37, containerd 2.3, its data on the ext4 partition). The
   pod mounted the run's directory as a `hostPath`, and app13 read `blk`
   100 %. In `engine` mode it also read 100 %, and `run.json` recorded
@@ -1885,3 +1908,78 @@ CPUs, 41 GiB limit, 16 GiB swap device):
 4. On ext4, `auto_da_alloc` (on by default) makes truncate-and-rewrite
    patterns flush at close, and `noauto_da_alloc` turns that off. Know which
    one the host uses.
+
+### C44: Kubernetes pods get the OOM behaviour and swap of the other engines (2026-12-14)
+
+**What was found.** Two kubelet defaults set a pod apart from the other
+engines once a tenant reaches its memory limit:
+
+- The kubelet sets `memory.oom.group` = 1 on the container's cgroup, so the
+  kernel's first OOM kill takes the whole pod. Docker, podman, Incus and
+  bare metal leave it at 0: the kernel kills one stress-ng worker, and
+  stress-ng starts another. Under C43, app07 (`--malloc 8 --malloc-bytes
+  16G`, limit 41 GiB) ran to the end in every engine but Kubernetes, where
+  the pod died about 11 s after it started and the run was flagged
+  `workload_not_running`.
+- With the default `NoSwap` the kubelet sets `memory.swap.max` = 0, where
+  C43 gives the others as much swap as memory. `LimitedSwap` does not close
+  the gap: it gives swap only to Burstable pods, in proportion to their
+  memory request, and the harness's pods, with limits only, are Guaranteed.
+
+**Decision.** The harness writes the two values into the pod's container
+cgroup right after the pod starts, as it already writes the cpuset:
+`memory.oom.group` = 0 and `memory.swap.max` = the swap limit of the other
+engines (`--bench-mem`, unless `INTP_BENCH_SWAP_PARITY=0`). No cluster
+setting is needed, so nobody has to remember one, and it works on any
+Kubernetes whose node the harness runs on. The kubelet's
+`singleProcessOOMKill: true` would cover the OOM part only, for every pod on
+the node, and not the swap. `run.json` records `memory_oom_group` next to
+`memory_max` and `memory_swap_max` for every engine.
+
+**Validation** (k3s 1.37.3, kernel 7.3.8, host idle):
+
+- A test pod showed what the kubelet sets: container `memory.oom.group` 1
+  and `memory.swap.max` 0, while the pod-level cgroup above it has
+  `memory.swap.max` = max, so a swap limit on the container takes effect.
+  After the harness wrote 0 and 2 GiB, both values were unchanged 90 s
+  later: the kubelet does not rewrite them.
+- app07 in Kubernetes and docker, 40 s: the pod ran to the end, used up to
+  12 GiB of swap and had 9 single-process OOM kills and no group kill; the
+  docker container had 9 OOM kills as well. Both read `blk` 7, `mbw` 14,
+  `cpu` 12, with 6 to 7 MB/s read and 15 MB/s written.
+- app10 in bare, podman and Incus: `memory_oom_group` 0 in all three, as in
+  docker and the pod.
+
+This is the harness's configuration from here on. The JSA campaigns ran
+with the kubelet's defaults; their Tier-A workloads stayed below the pod
+limit, so no archived cell changes.
+
+### C45: record host load before a campaign (2026-12-14)
+
+**What was found.** A daemon left by an earlier test on the same host
+(an NFS client-tracking daemon whose server had been stopped) looped on a
+broken pipe for a day and a half: 0.8 cores for itself and 1.5 cores for
+the journal services it flooded, which wrote to the disk under the work
+directory. Every campaign of that window ran beside it, and nothing in
+the harness or in its records showed it.
+
+**Decision.** Before each campaign, `preflight_idle` reads `/proc/stat`,
+every `/proc/<pid>/stat` and the work directory's disk in
+`/proc/diskstats` over 2 s. `metadata.txt` records the busy cores
+(`host_busy_cores`, guest time excluded), the three busiest processes
+(`host_top_cpu`), the disk and its utilization (`host_disk`,
+`host_disk_util_pct`). The harness warns above
+`INTP_BENCH_IDLE_MAX_CORES` (default 0.5) or 5 % disk utilization and
+goes on; the operator decides.
+
+**Validation.** On a desktop with a spinning shell loop the check
+reported 3.28 busy cores with the loop among the three busiest processes,
+and warned. On the quiet test host it recorded 0.02 to 0.03 busy cores.
+The C43 app07 runs of that window were repeated on the quiet host and
+under the recreated load; the load did not change their outcome (C43).
+
+**Also.** `incus launch` reads instance YAML from stdin when stdin is not a
+terminal, until EOF. Started from a script whose stdin was an open pipe (an
+`ssh` command run in the background), a test launch waited on it for five
+minutes and never created the instance. The harness's launcher now gives it
+`</dev/null`.

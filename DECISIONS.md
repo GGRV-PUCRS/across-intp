@@ -909,9 +909,10 @@ Not ported:
 ## D27 - Audit on the two-socket host: per-CPU LL-cache events, llcocc denominator, netp interface; eBPF cpu and nets limits recorded (2026-12-12)
 
 An audit of v2, v2.1, v3.x and the harness on the 2x Xeon Silver 4514Y
-host (Emerald Rapids, kernel 7.3.8, two L3 domains) found three defects
-fixed here and two limits recorded without a code change. None changes a
-published row beyond what item 4 states.
+host (Emerald Rapids, kernel 7.3.8, two L3 domains) found the defects
+below. All are fixed but the per-cgroup nets proxy (item 6), which is
+recorded without a code change. None changes a published row beyond what
+item 4 states.
 
 1. **System-wide LL-cache events on CPU 0 only (v2, v2.1).**
    `perfev_open_llc_cache()` opened a system-wide event pair with
@@ -963,22 +964,67 @@ published row beyond what item 4 states.
    classes). Bare metal, the VM and the other applications do not change,
    and every application still activates at least two classes.
 
-5. **eBPF cpu credits on-CPU time at switch-out (v3, v3.2, v3.3; not
-   changed).** The BPF programs start a task's clock when it is switched
-   in and credit the time when it is switched out. A CPU-bound task that
-   is rarely switched out is under-counted, and a thread already on a CPU
-   when the programs attach is not counted until its next switch. On the
-   host (kernel 7.3, lazy preemption) four `stress-ng --cpu` workers in a
-   container pinned to four CPUs read 26 % of the cgroup capacity in v3.3
-   (v2.1: 100 %), and four threads spinning before the profiler started
-   read 0 % in v3, v3.2 and v3.3 (v2.1: 6.0 % of 64 CPUs, expected
-   6.25 %). The JSA archive (kernel 6.17) shows no such gap on bare metal
-   (v2.1/v3.3 `cpu` medians 18.5/19.0, 25/25, 33/33, 33/33, 3/2), and the
-   JSA already reports the in-guest case (section 6.1.2). intp 0.10.0
-   prefers `cpu.stat` and `/proc/stat` over the eBPF backend under
-   `--engine=auto`. The variants keep their reading, so results stay
-   comparable with the archive; a fix inside the BPF programs (for
-   example from `sched_stat_runtime`) is future work.
+5. **cpu credited at switch-out (v3, v3.1, v3.2, v3.3) or keyed by
+   process (v1, v1.1); fixed.** The BPF programs started a task's clock
+   when it was switched in and credited the time when it was switched
+   out. A CPU-bound task that was rarely switched out was credited
+   seconds late, in one lump that the 100 % cap of its sample then cut,
+   and a thread already on a CPU when the programs attached was not
+   counted until its next switch. On the host (kernel 7.3), four
+   `stress-ng --cpu` workers pinned to four CPUs read 26 % of the cgroup
+   capacity in v3.3 (v2.1: 100 %); four threads spinning before the
+   profiler started read 43 %, in a 4-s cycle of 25, 25, 25 and 100.
+   Kernel 7.3 offers only the full and lazy preemption modes, switchable
+   at run time: under full the same workers read 47 % to 52 %, so lazy
+   preemption makes it worse but is not the cause. Without contention a
+   CPU switches tasks only every few seconds, for periodic kernel work,
+   under either mode.
+   v3, v3.2 and v3.3 now sum `sched_stat_runtime` (`tp_btf`), which the
+   kernel fires in `update_curr()`, where it adds to the task's runtime
+   and to its cgroup's `cpu.stat`: on every tick of a running task and
+   when it leaves the CPU. v3.1 sums the same tracepoint (and item 10).
+   v3 and v3.2 also filter on the task's TGID: the old code passed the
+   thread id, so a thread other than the main one counted only if the
+   fork tracker had added it, and threads already running at attach
+   never did. On the host the patched v3, v3.1, v3.2 and v3.3 read what
+   `cpu.stat` and `/proc/stat` read in every case, in both modes.
+   v1 and v1.1 (SystemTap) already closed open intervals at each report,
+   but keyed the interval's start by TGID (the tapset's `prev_pid`), so
+   two threads of one process running at once shared one start time and
+   a process with threads on several CPUs read at most about one CPU;
+   they now key by thread. SystemTap 5.3 resolves no tracepoint on the
+   host's kernel 7.x, so v1 and v1.1 were checked by `stap -p1 -g` only.
+   v0, v0.1 and v0.2 sample with `timer.profile` (v0.1 has no `cpu`) and
+   are not affected; v0 is not changed in any case.
+   *Effect on the archives.* What decides it is contention, not the
+   kernel. The JSA campaigns (kernel 6.17) gave each tenant 16 CPUs, so
+   app10's 24 workers shared CPUs and were switched out often: v2.1 and
+   v3.3 `cpu` medians are equal for every Tier-A workload on bare metal
+   and in every container engine (18.5/19.0, 25/25, 33/33, 33/33, 3/2).
+   The JSA reports the in-guest case (section 6.1.2), where app05 read
+   42.5 against 75. The SBAC-PAD campaign (kernel 6.8) ran the solo
+   workloads on all 48 CPUs, with at most one worker per CPU, and its
+   v3.2 `cpu` shows the cycle: three low samples and one at the 100 %
+   cap for app06, app08, app09 and app10, bursts for app03 to app05. A
+   rep mean keeps the late credit as long as the lump stays under the
+   cap, so app03, app04, app05, app08 and app09 read within 1.1 points
+   of v2 (24.1 to 32.1 against 25 to 33). The cap cut app06 (27.6
+   against 33) and app10 (28.9 against 50). The per-second Pearson r of
+   v3.2 against `/proc/stat` busy time (0.23) does not rise when the v3.2
+   series is averaged over 4 s (0.20), so the cycle does not explain the
+   weak correlation the paper reports. app13 to app15 (DuckDB, one
+   process with many threads) read 1.4 to 2.2 against 3.1 to 4.0, the
+   thread filter above. The v1.1 rows of the SBAC-PAD artifact (v1.1 is
+   not one of the paper's three measured versions) show the TGID keying:
+   stress-ng runs one process per worker, so the synthetic rows read
+   within 0.5 points of v2, but HiBench's executors are JVMs with many
+   threads, and v1.1 reads `cpu` 14.8 on average over the 42 HiBench
+   cells, against 25.2 in v0.2 and 30.4 in v2; kmeans without an
+   antagonist reads 3.9 against 36.7 in v2. Replacing that column with
+   v0.2's moves the v1.1-v2 correlation of the five HiBench families
+   from 0.59 to 0.60; the gap stays in the cache family. intp 0.10.0
+   takes the same BPF change and still prefers `cpu.stat` and
+   `/proc/stat` under `--engine=auto`.
 
 6. **Per-cgroup nets proxy (v3.3; not changed).** `nets` is
    `nets_sys x bytes(cgroup) / bytes(every non-loopback device)` (C2).
@@ -1008,6 +1054,36 @@ published row beyond what item 4 states.
    lacks. The archived campaigns ran long-lived stress-ng workers forked
    inside the cgroup and are not affected. v2, v3 and v3.2 enroll the
    target only at startup; they stay as they are.
+
+10. **Lost updates in the bpftrace scripts (v3.1; fixed).** Every
+    accumulator was `@x = @x + v`, a read and a write of one shared map
+    value, so updates from CPUs that fired at the same time were lost.
+    Ticks of busy CPUs arrive together: with four CPUs busy, the CPU
+    script summed 2.25 s of runtime per second against 4.00 s from a
+    per-CPU `sum()`, and v3.1 read `cpu` 3 % where 6.25 % was expected.
+    `blk`, `netp`, `nets` and `llcmr` used the same pattern. All five
+    scripts now use per-CPU aggregations (`sum()`, `count()`), printed
+    each interval with `print()`, which sums them over CPUs, before the
+    JSON line; the orchestrator merges the two. bpftrace before 0.21
+    (0.20 on Ubuntu 24.04) cannot read an aggregation's value in
+    `printf`, so the scripts still run there. On the host, under eight to
+    ten busy CPUs with disk and cache load, the old CPU script read 0.86
+    and 0.91 of `/proc/stat` in two runs and the new one 1.01 and 1.02.
+    `blk` (about 1,000 requests/s) and `llcmr` (2.2e8 to 2.7e8
+    references/s, sampled every 10,000) agreed with `/proc/diskstats`
+    and `perf stat -a` within 5 % in both, so the loss matters where
+    events on several CPUs coincide, as ticks do. `netp` and `nets` were
+    not measured.
+    *Effect on the archive:* no data release holds v3.1 runs. In the
+    exploratory runs of May 2026 behind the dissertation (kernel 6.8,
+    the SBAC-PAD host), v3.1 `cpu` read a median 0.84 of v2 on the
+    synthetic workloads (0.75 to 0.98) and 0.78 on HiBench, where v3,
+    with the same attach point and the sum taken in user space, read
+    0.97 to 1.0 outside the cases of item 5. `blk`, `netp` and `nets`
+    sit near their cap and correlate with v2 at 1.00 per metric. The
+    fingerprint correlations of those runs barely move without `cpu`
+    (with v2 0.934 to 0.939, with v3.2 0.875 to 0.877, the HiBench
+    families 0.957 to 0.972).
 
 *Validation.* The five variants build with their Makefiles and pass their
 unit tests on kernel 7.0. On the host the defects were measured with the

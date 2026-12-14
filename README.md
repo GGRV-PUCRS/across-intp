@@ -44,6 +44,8 @@ figure changes.
 | `blk` gated on the task current at request completion (interrupt context) | v3.2 per-PID `blk` (SBAC-PAD) and v3.3 per-cgroup `blk` (JSA) | lower bound; v3.2 reads 0 where the submitter is not current | D25, items 3 and 4 |
 | v2/v2.1 ceiling counted the free-running IMC PMUs as channels | variants left to detect their own ceiling: v2 `mbw` of the SBAC-PAD campaign, v2.1 `mbw` of the JSA campaign (`resctrl_mbm`) | ceiling 1.5x too high: multiply by 1.5 | D26 |
 | `netp` denominator from an unrecorded interface, and the `nets` proxy counting bridge traffic more than once | JSA real-application class counts (`max(netp, nets) >= 10`) | worst case: web-search in containers activates 4 classes instead of 3; no other count changes | D27, items 3, 4 and 6 |
+| eBPF `cpu` credited at switch-out, the lump capped at 100 % | v3.2 `cpu` of the SBAC-PAD solo runs, where workers did not share CPUs; no JSA row | rep means of app06 and app10 read 27.6 and 28.9 where v2 reads 33 and 50; others within 1.1 points; per-second values come in bursts | D27, item 5 |
+| SystemTap on-CPU start keyed by process, not thread | v1.1 `cpu` of the SBAC-PAD HiBench runs (multithreaded JVMs; v1.1 is not one of the paper's measured versions); no JSA row | reads 14.8 on average where v2 reads 30.4; the stress-ng rows are unaffected | D27, item 5 |
 
 The `mbw` factors scale magnitudes and point differences. A per-metric
 correlation and the sign of each delta do not change; a correlation over
@@ -54,9 +56,10 @@ the published rows unchanged: system-wide LL-cache events opened on CPU 0
 only (v2, v2.1; every banked metric row used a cgroup or PID target), the
 v3.x `llcocc` denominator on multi-socket hosts (the testbed has one
 socket), and the `netp` interface choice (row above). It also records
-that the eBPF `cpu` of v3.x under-counts tasks that are rarely switched
-out on kernels with lazy preemption; the archive (kernel 6.17) shows no
-such gap on bare metal. The harness also passed the memory limit to
+that the eBPF `cpu` of v3.x credited a task's time only when it was
+switched out (row above, now fixed; the JSA rows read as v2.1 because
+their workers shared CPUs), and v3.1, which has no published row, lost
+concurrent updates to its counters (D27 item 10). The harness also passed the memory limit to
 Kubernetes pods as written ("83G"), which Kubernetes reads in decimal
 units, so the Kubernetes pods of the JSA campaigns had 77.3 GiB instead of
 83 GiB. No Tier-A workload comes near either limit (the largest, app05,
@@ -175,7 +178,7 @@ Needs Python 3 with `pip install -r bench/plot/requirements.txt`; no root, no
 RDT hardware. From an empty directory:
 
 ```bash
-git clone --branch v0.2.2 https://github.com/GGRV-PUCRS/across-intp.git
+git clone --branch v0.2.4 https://github.com/GGRV-PUCRS/across-intp.git
 mkdir jsa-data && cd jsa-data
 for f in IntP-JSA-complete-data-20260918.tar.xz SHA256SUMS; do
   curl -LO "https://zenodo.org/records/23071202/files/$f"
@@ -276,16 +279,18 @@ them in each run's `run.json` (decision C43 in
   gives none, and the kubelet none by default. At its memory limit a tenant
   without swap evicts and re-reads its own file pages, which the profilers
   see as disk and memory-bandwidth load. The harness gives bare metal,
-  docker, podman and Incus the same swap limit as `--bench-mem`
-  (`INTP_BENCH_SWAP_PARITY=0` to leave each engine's default). Kubernetes
-  swap is node configuration; `run.json` records what the pod had. Parity
+  docker, podman, Incus and Kubernetes the same swap limit as `--bench-mem`
+  (`INTP_BENCH_SWAP_PARITY=0` to leave each engine's default). A pod gets
+  it, and `memory.oom.group` = 0 like the other engines, written into its
+  container's cgroup after it starts (C44): with the kubelet's defaults the
+  pod has no swap and its first OOM kill takes the whole pod. Parity
   holds while the host's swap device has room, and the preflight warns
   when the device is smaller than the limit. Past memory plus swap, an
   Incus tenant's own init and daemons re-read their executables from disk,
   while a docker tenant loses workers to the OOM killer.
 
 Each run records `workdir`, `workdir_fstype`, `workdir_source` (the device),
-`memory_max` and `memory_swap_max`. The same two checks apply to any
+`memory_max`, `memory_swap_max` and `memory_oom_group`. The same two checks apply to any
 measurement with intp: compare tenants whose scratch files sit on the same
 filesystem, and read each tenant's `memory.swap.max` before reading its disk
 or memory-bandwidth metrics.
@@ -414,6 +419,7 @@ In [docs/READER-MAP.md](docs/READER-MAP.md) every row is tagged **repo:** or
 | [`v0.2.1`](https://github.com/GGRV-PUCRS/across-intp/releases/tag/v0.2.1) | The JSA article's data record (Zenodo 23071202); its code is superseded by v0.2.2. Fixes v2.1 per-thread scheduler metrics (`schedlat`, `psp`) and recursive RDT enrollment (C38); the affected cells are not re-measured. The data assets are the v0.2.0 ones, unchanged; see [provenance/v0.2.0/](provenance/v0.2.0/README.md) and DECISIONS.md D16 to D18. |
 | [`v0.2.2`](https://github.com/GGRV-PUCRS/across-intp/releases/tag/v0.2.2) | The JSA article's code (version DOI 10.5281/zenodo.24507470). Rescales the banked v3.3 `mbw` cells in the analysis (C39), renders the figures in the revised manuscript's vocabulary (D22) and adds the opt-in `--cpu-norm cgroup` (C40); nothing re-measured, data in the v0.2.1 record. See DECISIONS.md D23. |
 | [`v0.2.3`](https://github.com/GGRV-PUCRS/across-intp/releases/tag/v0.2.3) | Code fixes for the [defects found after publication](#defects-found-after-publication): IMC encoding, uncore reads on every socket, request-owner `blk` (D25) and the populated-channel `mbw` ceiling of v2/v2.1 (D26), ported from intp 0.10.0; built binaries removed from the repository (D26). Nothing re-measured; the JSA results stay those of v0.2.2 and the v0.2.1 data record. |
+| [`v0.2.4`](https://github.com/GGRV-PUCRS/across-intp/releases/tag/v0.2.4) | Code and analysis fixes from the audit on the two-socket host (D27, C42 to C45): LL-cache events on every CPU, `llcocc` over every socket, the default-route `netp` interface, the resctrl rescan, eBPF `cpu` from `sched_stat_runtime`, per-CPU sums in v3.1, thread-keyed intervals in v1/v1.1; harness fixes for containers, LXC, Kubernetes, VM overlays, one ext4 work directory and equal swap; the 15 Incus init.scope runs excluded by a checked table, and the JSA figures rendered with or without them. The JSA data and its code citation (v0.2.2) do not change. |
 
 The production profiler built from V2.1 and V3.3 is `intp`, packaged for
 Ubuntu in [`ppa:norohim/intp`](https://launchpad.net/~norohim/+archive/ubuntu/intp);
