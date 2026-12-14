@@ -24,7 +24,12 @@ from __future__ import annotations
 import argparse
 import glob
 import os
+import sys
 from collections import defaultdict
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                "..", ".."))
+import intp_metrics as M  # noqa: E402  (llcocc reconstruction, DECISIONS.md D31)
 
 # canonical portable.tsv column order (15 metrics)
 ALL = ["netp", "nets", "blk", "mbw", "llcmr", "llcocc", "cpu",
@@ -55,8 +60,11 @@ CSV_NAME = {"cpu": "cpu100.csv", "mem": "memory100.csv", "disk": "disk100.csv",
 def parse_portable(path, rep_id=None):
     """yield dict(metric->float) per data row; '--'/missing -> 0.0. If rep_id is
     given, it's stamped onto every row under '_rep_id' (kept out of the feature
-    set consumed downstream -- see write_csv/eval-tiers.R's cv_eval grouping)."""
+    set consumed downstream -- see write_csv/eval-tiers.R's cv_eval grouping).
+    An llcocc that came from the miss-ratio proxy is rebuilt from the row's
+    llcmr (DECISIONS.md D31; INTP_LLCOCC_RAW=1 keeps the archived reading)."""
     hdr = None
+    rebuild = M.llcocc_is_reconstructed(path)
     for line in open(path, errors="ignore"):
         line = line.rstrip("\n")
         if not line or line.startswith("#"):
@@ -79,6 +87,8 @@ def parse_portable(path, rep_id=None):
                 row[m] = float(v) if v not in ("--", "") else 0.0
             except ValueError:
                 row[m] = 0.0
+        if rebuild and "llcocc" in row and "llcmr" in row:
+            row["llcocc"] = M.llcocc_from_llcmr(row["llcmr"])
         if rep_id is not None:
             row["_rep_id"] = rep_id
         yield row

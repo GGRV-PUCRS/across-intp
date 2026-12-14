@@ -16,6 +16,10 @@ timestamp, which pandas maps to the index when told there is one extra
 column); ``--`` for source-unavailable (kept as NaN, so a metric absent in an
 environment stays absent rather than becoming zero).
 
+Where a capture's ``llcocc`` came from the miss-ratio proxy, the column is
+rebuilt from ``llcmr`` as in ``intp_metrics.reconstruct_llcocc`` (DECISIONS.md
+D31); ``INTP_LLCOCC_RAW=1`` keeps the archived readings.
+
     python3 bench/plot/make-aggregate-means.py results/p2-15metric-xdeploy-1of3
 """
 from __future__ import annotations
@@ -52,6 +56,9 @@ def main() -> int:
         except Exception as e:                      # unreadable capture: report, keep going
             print(f"[skip] {cap}: {e}", file=sys.stderr)
             continue
+        if ({"llcocc", "llcmr"} <= set(df.columns)
+                and M.llcocc_is_reconstructed(str(cap))):   # DECISIONS.md D31
+            df["llcocc"] = df["llcmr"].clip(0, M.LLCOCC_PROXY_MAX)
         rows.append({"env": env, "variant": variant, "stage": stage,
                      "workload": workload, "rep": rep_dir.replace("rep", ""),
                      **df.mean(numeric_only=True).round(3).to_dict()})
