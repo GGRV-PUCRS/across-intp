@@ -51,6 +51,9 @@ identifiers:
     value: "10.5281/zenodo.25205568"
     description: "Version DOI of release v0.2.6: the ctxsw amplification test on medians of 1 s samples (D30)"
   - type: doi
+    value: "10.5281/zenodo.25218281"
+    description: "Version DOI of release v0.2.7: the guest llcocc rebuilt from llcmr in the analysis and the guest netp in the aggregate means (D31, D32)"
+  - type: doi
     value: "10.5281/zenodo.21959350"
     description: "Concept DOI, resolves to the latest release"
 license: MIT
