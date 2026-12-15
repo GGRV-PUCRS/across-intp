@@ -22,7 +22,11 @@ abstract: >
   unchanged from v0.2.0. Release 0.2.2 rescales the banked v3.3 memory-bandwidth
   cells onto the audited ceiling in the analysis, renders the JSA figures in
   the revised manuscript's vocabulary, and adds an opt-in cgroup CPU
-  normalization; campaign data unchanged.
+  normalization; campaign data unchanged. Releases 0.2.3 to 0.2.7 correct
+  defects found after publication in the code and in the analysis; release
+  0.2.7, the code the JSA article cites, renders its figures without the
+  excluded Incus runs and with the guest LLC-occupancy estimate rebuilt from
+  the archived miss ratio. Nothing is re-measured.
 authors:
   - family-names: "Sacilotto"
     given-names: "André"
@@ -30,11 +34,11 @@ authors:
     email: "andre.santos01@edu.pucrs.br"
     orcid: "https://orcid.org/0000-0002-1639-3238"
 repository-code: "https://github.com/GGRV-PUCRS/across-intp"
-doi: "10.5281/zenodo.24507470"
+doi: "10.5281/zenodo.25218281"
 identifiers:
   - type: doi
     value: "10.5281/zenodo.24507470"
-    description: "Version DOI of release v0.2.2, the code the JSA article cites"
+    description: "Version DOI of release v0.2.2: the mbw ceiling rescaling in the analysis, the cpu-norm option and the figure vocabulary (C39, C40, D22)"
   - type: doi
     value: "10.5281/zenodo.23071202"
     description: "Version DOI of release v0.2.1: the JSA data (and the v0.2.1 code)"
@@ -52,7 +56,7 @@ identifiers:
     description: "Version DOI of release v0.2.6: the ctxsw amplification test on medians of 1 s samples (D30)"
   - type: doi
     value: "10.5281/zenodo.25218281"
-    description: "Version DOI of release v0.2.7: the guest llcocc rebuilt from llcmr in the analysis and the guest netp in the aggregate means (D31, D32)"
+    description: "Version DOI of release v0.2.7, the code the JSA article cites: the guest llcocc rebuilt from llcmr in the analysis and the guest netp in the aggregate means (D31, D32)"
   - type: doi
     value: "10.5281/zenodo.21959350"
     description: "Concept DOI, resolves to the latest release"
@@ -67,8 +71,8 @@ keywords:
   - eBPF
   - performance monitoring
   - cloud computing
-version: "0.2.2"
-date-released: "2026-11-24"
+version: "0.2.7"
+date-released: "2026-12-15"
 preferred-citation:
   type: conference-paper
   title: "Cross-Application Interference Profiling in Consolidated Cloud Servers: Improving Portability, Overhead and Fidelity in IntP"

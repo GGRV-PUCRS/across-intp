@@ -119,7 +119,7 @@ Replace each file in Overleaf `figs/` by hand.
 
 Figs. 6, 9 and 10 are unchanged.
 
-## v0.2.2 (C39 / C40 / D22 / D23): release referenced by the revised manuscript
+## v0.2.2 (C39 / C40 / D22 / D23): release referenced by the revised manuscript until v0.2.7
 
 | Section | Manuscript text | Source |
 |---|---|---|
@@ -166,9 +166,9 @@ change.
 The four D31 rows and the D32 row of the first table are the whole change. To
 do after the release that carries them:
 
-- [ ] Its version DOI in Data availability and in the Supplementary S2 item on the `llcocc` estimate.
-- [ ] Replace `fig_cadence.pdf` (Figure 8, also `submission/figures/Figure_8.pdf`), `fig_anomaly.pdf` and `figA_anomaly_v33.pdf` (Figure S2) in the manuscript's `figs/` with the release's renders; the other figures do not change (DECISIONS.md D31 and D32).
-- [ ] Recompile the Supplementary Material and replace `submission/Supplementary_Material.pdf`.
+- [x] Its version DOI in Data availability and in the Supplementary S2 item on the `llcocc` estimate: v0.2.7, 10.5281/zenodo.25218281, which is also the code the manuscript now cites.
+- [x] Replace `fig_cadence.pdf` (Figure 8, also `submission/figures/Figure_8.pdf`), `fig_anomaly.pdf` and `figA_anomaly_v33.pdf` (Figure S2) in the manuscript's `figs/` with the release's renders; the other figures do not change (DECISIONS.md D31 and D32).
+- [x] Recompile the Supplementary Material and replace `submission/Supplementary_Material.pdf`.
 
 ## Not requiring any `.tex` change
 
