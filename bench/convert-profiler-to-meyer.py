@@ -9,6 +9,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterable
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import intp_metrics as M  # noqa: E402  (llcocc reconstruction, DECISIONS.md D31)
+
 
 METRICS = ("netp", "nets", "blk", "mbw", "llcmr", "llcocc", "cpu")
 CLAMP = True   # clamp values to [0,100]; disabled (--no-clamp) for proxy columns
@@ -170,6 +173,7 @@ def parse_metric_row(
     line_no: int,
     source: Path,
     header_cols: list[str] | None = None,
+    rebuild_llcocc: bool = False,
 ) -> list[int] | None:
     stripped = line.strip()
     if not stripped:
@@ -181,6 +185,7 @@ def parse_metric_row(
     if len(fields) < 7:
         return None
 
+    llcmr_field = None
     if header_cols and all(metric in header_cols for metric in METRICS):
         # Header-mapped extraction: portable.tsv carries the canonical 7 FIRST
         # plus portable/scheduling-regime columns after them, and the harness
@@ -191,6 +196,8 @@ def parse_metric_row(
         if offset < 0:
             return None
         tail = [fields[offset + header_cols.index(metric)] for metric in METRICS]
+        if rebuild_llcocc and "llcocc" in METRICS and "llcmr" in header_cols:
+            llcmr_field = fields[offset + header_cols.index("llcmr")]
     else:
         tail = fields[-7:]
     try:
@@ -198,6 +205,11 @@ def parse_metric_row(
         # in a KVM guest) -> 0, matching campaign-to-trainsets.py. Without this
         # the canonical 7 of a vm-guest capture abort the whole conversion.
         values = [0 if field in ("--", "") else round(float(field)) for field in tail]
+        if llcmr_field is not None:
+            # D31: the fixed miss-ratio proxy repeats the row's llcmr, at most 99.
+            values[METRICS.index("llcocc")] = (
+                0 if llcmr_field in ("--", "")
+                else round(M.llcocc_from_llcmr(float(llcmr_field))))
     except ValueError as exc:
         raise ValueError(f"{source}:{line_no}: could not parse metrics from {tail}") from exc
 
@@ -245,6 +257,7 @@ def convert_one(source: Path, output_root: Path | None, force: bool, dry_run: bo
 
     rows: list[list[int]] = []
     header_cols: list[str] | None = None
+    rebuild = M.llcocc_is_reconstructed(str(source))
     with source.open("r", encoding="utf-8") as handle:
         for line_no, line in enumerate(handle, start=1):
             stripped = line.strip()
@@ -253,7 +266,7 @@ def convert_one(source: Path, output_root: Path | None, force: bool, dry_run: bo
                 cols = split_fields(stripped)
                 header_cols = cols[1:] if cols and cols[0] == "ts" else cols
                 continue
-            record = parse_metric_row(line, line_no, source, header_cols)
+            record = parse_metric_row(line, line_no, source, header_cols, rebuild)
             if record is not None:
                 rows.append(record)
 

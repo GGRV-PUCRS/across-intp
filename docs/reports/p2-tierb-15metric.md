@@ -73,7 +73,7 @@ Number of IADA classes each real app activates (✓ = active). >1 ⇒ the single
 | blk (disk) | 0.000 | 0.000 | 0.000 | 0.000 | 0.000 | 0.000 |
 | mbw (mem) | 0.000 | 0.000 | 0.000 | 0.000 | — | — |
 | llcmr (cache) | 0.000 | 0.000 | 0.000 | 0.000 | 1.0 | 1.0 |
-| llcocc (cache) | 6.0 | 6.0 | 7.5 | 8.0 | 3.0 | — |
+| llcocc (cache) | 6.0 | 6.0 | 7.5 | 8.0 | 1.0 | — |
 | cpu (cpu) | 2.0 | 2.0 | 2.0 | 2.0 | 6.0 | 6.0 |
 | schedlat (cpu) | 0.000 | 0.000 | 0.000 | 0.000 | 0.000 | 0.000 |
 | psi_mem (mem) | 0.000 | 0.000 | 0.000 | 0.000 | 0.000 | 0.000 |
@@ -93,7 +93,7 @@ Number of IADA classes each real app activates (✓ = active). >1 ⇒ the single
 | blk (disk) | 0.000 | 0.000 | 0.000 | 0.000 | 0.000 | 0.000 |
 | mbw (mem) | 0.000 | 0.000 | 0.000 | 0.000 | — | — |
 | llcmr (cache) | 16.0 | 16.0 | 16.0 | 16.0 | 15.5 | 14.0 |
-| llcocc (cache) | 0.000 | 52.0 | 0.000 | 51.0 | 15.0 | — |
+| llcocc (cache) | 0.000 | 52.0 | 0.000 | 51.0 | 15.5 | — |
 | cpu (cpu) | 7.0 | 7.0 | 7.0 | 7.0 | 22.5 | 23.0 |
 | schedlat (cpu) | 0.000 | 0.000 | 0.000 | 0.000 | 0.000 | 0.000 |
 | psi_mem (mem) | 0.000 | 0.000 | 0.000 | 0.000 | 0.000 | 0.000 |
@@ -113,7 +113,7 @@ Number of IADA classes each real app activates (✓ = active). >1 ⇒ the single
 | blk (disk) | 0.000 | 0.000 | 0.000 | 0.000 | 0.000 | 0.000 |
 | mbw (mem) | 0.000 | 6.0 | 0.000 | 7.0 | — | — |
 | llcmr (cache) | 9.0 | 10.0 | 10.0 | 10.0 | 30.0 | 30.0 |
-| llcocc (cache) | 0.000 | 69.0 | 0.000 | 70.0 | 0.000 | — |
+| llcocc (cache) | 0.000 | 69.0 | 0.000 | 70.0 | 30.0 | — |
 | cpu (cpu) | 33.0 | 33.0 | 33.0 | 33.0 | 3.0 | 3.0 |
 | schedlat (cpu) | 0.000 | 97.5 | 0.000 | 88.0 | 0.000 | 0.000 |
 | psi_mem (mem) | 0.000 | 0.000 | 0.000 | 0.000 | 0.000 | 0.000 |
@@ -133,7 +133,7 @@ Number of IADA classes each real app activates (✓ = active). >1 ⇒ the single
 | blk (disk) | 0.000 | 0.000 | 0.000 | 0.000 | 0.000 | 0.000 |
 | mbw (mem) | 0.000 | 4.0 | 0.000 | 4.0 | — | — |
 | llcmr (cache) | 46.0 | 46.0 | 46.0 | 46.0 | 30.0 | 30.0 |
-| llcocc (cache) | 0.000 | 92.0 | 0.000 | 92.0 | 17.0 | — |
+| llcocc (cache) | 0.000 | 92.0 | 0.000 | 92.0 | 30.0 | — |
 | cpu (cpu) | 27.0 | 27.0 | 27.0 | 27.0 | 42.0 | 42.0 |
 | schedlat (cpu) | 0.000 | 4.0 | 0.000 | 4.0 | 0.000 | 3.0 |
 | psi_mem (mem) | 0.000 | 0.000 | 0.000 | 0.000 | 0.000 | 0.000 |
@@ -153,7 +153,7 @@ Where mbw/llcocc/llcmr are unavailable in the guest, do the portable mem/cache/s
 | metric | app18 redis kv | app19 cs datacaching | app20 cs websearch | app21 cs imanalytics |
 |---|---|---|---|---|
 | mbw (RDT) | — | — | — | — |
-| llcocc (RDT) | 3.0 | 15.0 | 0.000 | 17.0 |
+| llcocc (RDT) | 1.0 | 15.5 | 30.0 | 30.0 |
 | llcmr (RDT) | 1.0 | 15.5 | 30.0 | 30.0 |
 | membw_est (proxy) | 12.0 | 943 | 374 | 5424 |
 | psi_mem (proxy) | 0.000 | 0.000 | 0.000 | 0.000 |

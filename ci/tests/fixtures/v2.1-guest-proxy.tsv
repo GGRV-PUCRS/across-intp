@@ -1,0 +1,9 @@
+# v2 backends: netp=sysfs nets=procfs_softirq blk=diskstats mbw=none llcmr=cgroup llcocc=proxy_from_miss_ratio cpu=cgroup | portable: schedlat=schedstat_pid psi_mem=psi_mem_cgroup membw_est=membw_cgroup psi_io=psi_io_cgroup schedthr=cpu.stat steal=proc_stat psp=nonvol_ctxt_pid idle_preempt=none
+# portable metrics (C26 / DESIGN §10; SEPARATE benchmark): schedlat psi_mem psi_io schedthr steal are % of interval; membw_est is MB/s; psp/idle_preempt are events/s (scheduling-regime; idle_preempt is eBPF-only -> '--' here); '--' = source unavailable on this host
+netp	nets	blk	mbw	llcmr	llcocc	cpu	schedlat	psi_mem	membw_est	psi_io	schedthr	steal	psp	idle_preempt
+0	0	0	--	89	89	75	0	0	82963	0	0	0	9	--
+0	0	0	--	89	93	75	0	0	82709	0	0	0	26	--
+0	0	0	--	89	89	75	0	0	82689	0	0	0	8	--
+0	0	0	--	89	86	75	0	0	82703	0	0	0	27	--
+0	0	0	--	89	92	75	0	0	82599	0	0	0	7	--
+0	0	0	--	87	90	75	0	0	79868	0	0	0	13	--

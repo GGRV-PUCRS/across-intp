@@ -76,7 +76,7 @@ Counts of significant victim-delta cells by direction. `host` pools bare+contain
 | mbw | v3.3 | 7 | 2 | 5 | 0 | 0 | 0 |
 | llcmr | v2.1 | 9 | 0 | 9 | 5 | 1 | 4 |
 | llcmr | v3.3 | 10 | 0 | 10 | 5 | 1 | 4 |
-| llcocc | v2.1 | 8 | 8 | 0 | 4 | 0 | 4 |
+| llcocc | v2.1 | 8 | 8 | 0 | 5 | 1 | 4 |
 | llcocc | v3.3 | 9 | 8 | 1 | 0 | 0 | 0 |
 | cpu | v2.1 | 3 | 2 | 1 | 3 | 2 | 1 |
 | cpu | v3.3 | 6 | 4 | 2 | 1 | 1 | 0 |

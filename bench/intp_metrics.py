@@ -245,6 +245,8 @@ def parse_capture(path):
     per row from the field-count delta, so 7-col and 13-col, ts and no-ts, all
     parse. Returns per-row dicts keyed by the column names present (whichever of
     the 13 metrics the capture carries), warmup row dropped. '--' -> None.
+    Where llcocc came from the miss-ratio proxy it is rebuilt from the row's
+    llcmr (reconstruct_llcocc, DECISIONS.md D31).
     """
     names = None
     rows = []
@@ -270,7 +272,8 @@ def parse_capture(path):
                 except ValueError:
                     row[nm] = None            # '--'
             rows.append(row)
-    return rows[1:]   # drop the warmup/priming first sample
+    # warmup/priming first sample dropped, then the D31 reconstruction
+    return reconstruct_llcocc(rows[1:], path)
 
 
 # metric=backend (v2.x) and metric:backend (v3.x) tokens in a header comment line
@@ -333,6 +336,47 @@ def parse_backend_status(path):
         else:
             status[m] = "UNAVAILABLE"
     return status
+
+
+# ----------------------------------------- llcocc proxy reconstruction (D31)
+#
+# Where resctrl is missing, v2 and v2.1 report llcocc from the LLC miss ratio
+# (backend proxy_from_miss_ratio); in the archives that is v2.1 in the KVM
+# guest. Up to v0.2.4 the proxy read the LL-cache counters a second time
+# within the sample, so its values cover the microseconds between the two
+# reads (DECISIONS.md D29). The fixed proxy repeats the sample's llcmr, clamped
+# to [0, 99], and llcmr is in the same archived row, so the value the fixed
+# proxy reports is rebuilt here from the row, in the one reader the analyses
+# share. A capture written by a fixed build already satisfies the identity, so
+# rebuilding it changes nothing. The archive itself is never modified.
+
+LLCOCC_PROXY_MAX = 99.0
+
+
+def llcocc_from_llcmr(llcmr):
+    """What the fixed miss-ratio proxy reports for a sample whose llcmr is
+    `llcmr`: the same value clamped to [0, 99] (None stays None)."""
+    if llcmr is None or llcmr != llcmr:
+        return None
+    return min(max(llcmr, 0.0), LLCOCC_PROXY_MAX)
+
+
+def llcocc_is_reconstructed(path):
+    """True when this capture's llcocc is rebuilt from its llcmr: its header
+    declares a proxy backend for llcocc (parse_backend_status 'PROXY').
+    INTP_LLCOCC_RAW=1 keeps every archived reading."""
+    if os.environ.get("INTP_LLCOCC_RAW") == "1":
+        return False
+    return parse_backend_status(path).get("llcocc") == "PROXY"
+
+
+def reconstruct_llcocc(rows, path):
+    """Rebuild llcocc in the rows of a capture read from `path` when
+    llcocc_is_reconstructed(path); returns `rows` (changed in place)."""
+    if rows and llcocc_is_reconstructed(path):
+        for r in rows:
+            r["llcocc"] = llcocc_from_llcmr(r.get("llcmr"))
+    return rows
 
 
 def parse_gt(path):

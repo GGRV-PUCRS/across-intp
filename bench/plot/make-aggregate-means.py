@@ -10,11 +10,16 @@ campaign tree instead holds 1008 per-rep ``portable.tsv`` captures. This
 adapter closes that gap: walk the tree, average each rep, emit the schema the
 renderers already parse, now with the full 15-metric set.
 
-Per-rep format quirks handled here: three ``#`` comment lines; a header of 15
-metric names over 16-field data rows (the leading field is an unlabelled epoch
-timestamp, which pandas maps to the index when told there is one extra
-column); ``--`` for source-unavailable (kept as NaN, so a metric absent in an
-environment stays absent rather than becoming zero).
+Per-rep format quirks handled here: ``#`` comment lines; a header of 15 metric
+names over data rows that carry an unlabelled leading epoch timestamp on the
+host (16 fields, the first mapped to the index) and none inside the guest (15
+fields, every one a metric; DECISIONS.md D32); ``--`` for source-unavailable
+(kept as NaN, so a metric absent in an environment stays absent rather than
+becoming zero).
+
+Where a capture's ``llcocc`` came from the miss-ratio proxy, the column is
+rebuilt from ``llcmr`` as in ``intp_metrics.reconstruct_llcocc`` (DECISIONS.md
+D31); ``INTP_LLCOCC_RAW=1`` keeps the archived readings.
 
     python3 bench/plot/make-aggregate-means.py results/p2-15metric-xdeploy-1of3
 """
@@ -28,6 +33,19 @@ import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import intp_metrics as M  # noqa: E402
+
+
+def leading_timestamp(cap: Path) -> bool:
+    """True when the data rows have one field more than the header names, the
+    unlabelled timestamp of host captures. Guest captures have none."""
+    widths = []
+    with open(cap, errors="ignore") as fh:
+        for line in fh:
+            if line.strip() and not line.startswith("#"):
+                widths.append(len(line.rstrip("\n").split("\t")))
+                if len(widths) == 2:
+                    break
+    return len(widths) == 2 and widths[1] == widths[0] + 1
 
 
 def main() -> int:
@@ -47,11 +65,14 @@ def main() -> int:
         if M.excluded_rule(str(cap.parent)):        # provenance/excluded-runs.tsv
             continue
         try:
-            df = pd.read_csv(cap, sep="\t", comment="#", index_col=0,
-                             na_values=["--"])
+            df = pd.read_csv(cap, sep="\t", comment="#", na_values=["--"],
+                             index_col=0 if leading_timestamp(cap) else False)
         except Exception as e:                      # unreadable capture: report, keep going
             print(f"[skip] {cap}: {e}", file=sys.stderr)
             continue
+        if ({"llcocc", "llcmr"} <= set(df.columns)
+                and M.llcocc_is_reconstructed(str(cap))):   # DECISIONS.md D31
+            df["llcocc"] = df["llcmr"].clip(0, M.LLCOCC_PROXY_MAX)
         rows.append({"env": env, "variant": variant, "stage": stage,
                      "workload": workload, "rep": rep_dir.replace("rep", ""),
                      **df.mean(numeric_only=True).round(3).to_dict()})

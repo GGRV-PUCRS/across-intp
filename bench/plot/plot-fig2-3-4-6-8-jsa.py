@@ -111,6 +111,8 @@ def load_capture(path: Path) -> dict[str, float]:
                     cols.setdefault(m, []).append(float(v))
                 except ValueError:
                     pass
+    if "llcocc" in cols and M.llcocc_is_reconstructed(str(path)):   # D31
+        cols["llcocc"] = [M.llcocc_from_llcmr(v) for v in cols.get("llcmr", [])]
     return {m: statistics.median(vs) for m, vs in cols.items() if vs}
 
 

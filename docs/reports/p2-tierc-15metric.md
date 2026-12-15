@@ -61,7 +61,7 @@ Number of IADA classes each real app activates (✓ = active). >1 ⇒ the single
 | blk (disk) | 0.000 | 0.000 | 0.000 | 0.000 | 1.0 | 0.000 |
 | mbw (mem) | 0.000 | 7.0 | 0.000 | 1.0 | — | — |
 | llcmr (cache) | 21.0 | 27.0 | 18.0 | 18.0 | 9.0 | 9.0 |
-| llcocc (cache) | 0.000 | 74.0 | 0.000 | 69.0 | 6.0 | — |
+| llcocc (cache) | 0.000 | 74.0 | 0.000 | 69.0 | 9.0 | — |
 | cpu (cpu) | 12.0 | 27.0 | 9.0 | 10.0 | 34.0 | 32.0 |
 | schedlat (cpu) | 0.000 | 6.0 | 0.000 | 0.000 | 1.0 | 3.0 |
 | psi_mem (mem) | 0.000 | 0.000 | 0.000 | 0.000 | 0.000 | 0.000 |
@@ -81,7 +81,7 @@ Where mbw/llcocc/llcmr are unavailable in the guest, do the portable mem/cache/s
 | metric | app22 dsb socialnet |
 |---|---|
 | mbw (RDT) | — |
-| llcocc (RDT) | 6.0 |
+| llcocc (RDT) | 9.0 |
 | llcmr (RDT) | 9.0 |
 | membw_est (proxy) | 1464 |
 | psi_mem (proxy) | 0.000 |

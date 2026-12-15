@@ -1,15 +1,24 @@
 #!/usr/bin/env bash
-# render-jsa-paper-figures.sh -- one-shot reproduction of all 19 JSA paper
+# render-jsa-paper-figures.sh -- one-shot reproduction of the JSA paper
 # figure PDFs from the consolidated data archive.
 #
 # Usage:
-#   bench/render-jsa-paper-figures.sh [--all-runs] [DATA_ROOT] [OUT_DIR]
+#   bench/render-jsa-paper-figures.sh [--all-runs] [--raw-llcocc] [DATA_ROOT] [OUT_DIR]
 #
-# The runs listed in provenance/excluded-runs.tsv (profiler attached to the
-# wrong target) are left out of every analysis; the archive itself is not
-# modified. The list is checked against the data first, and the render stops
-# if they disagree. --all-runs keeps those runs (INTP_ALL_RUNS=1), which
-# reproduces the figures of the manuscript before that correction.
+# Two corrections are applied in the analysis; the archive itself is not
+# modified, and each has a flag that renders the figures without it:
+#
+#   - The runs listed in provenance/excluded-runs.tsv (profiler attached to
+#     the wrong target, C42) are left out of every analysis. The list is
+#     checked against the data first, and the render stops if they disagree.
+#     --all-runs keeps those runs (INTP_ALL_RUNS=1).
+#   - An llcocc that came from the miss-ratio proxy (v2.1 in the KVM guest)
+#     is rebuilt from the llcmr of the same row (DECISIONS.md D29 and D31).
+#     --raw-llcocc keeps the archived readings (INTP_LLCOCC_RAW=1).
+#
+# With both flags the figures are those of the manuscript before the
+# corrections, except the netp panels of Figure S2, which lacked the KVM
+# guest (DECISIONS.md D32).
 #
 # Defaults:
 #   DATA_ROOT = $HOME/IntP-JSA-consolidated-data
@@ -17,28 +26,40 @@
 #
 # The archive is treated as read-only: renderers whose inputs must sit inside
 # the campaign directory (tagged TSVs, aggregate-means.tsv) run against
-# symlink farms under /tmp (cp -rs makes real dirs over symlinked files, so
-# derived files land in the farm, not the archive). All other scratch output
-# goes to a staging dir and only the 19 final PDFs are copied into OUT_DIR.
+# symlink farms (cp -rs makes real dirs over symlinked files, so derived files
+# land in the farm, not the archive). All other scratch output goes to a
+# staging dir and only the final PDFs are copied into OUT_DIR. The farms and
+# the staging dir are created under JSASTAGE (default /tmp) as jsa-camp-01,
+# jsa-camp-02 and jsa-fig-render, and replaced on every run.
 #
 # Reference-only validation: regenerated derived TSVs are diffed against the
-# old-name reference tree under ~/results (never used as pipeline input).
+# old-name reference tree under JSAREF (default ~/results; never used as
+# pipeline input). That tree predates both corrections, so it matches only
+# with both flags; where it is absent the comparison is skipped.
 
 set -euo pipefail
 
 ALL_RUNS=0
-if [[ "${1:-}" == "--all-runs" ]]; then
-    ALL_RUNS=1; shift
-fi
+RAW_LLCOCC=0
+while [[ "${1:-}" == --* ]]; do
+    case "$1" in
+        --all-runs)   ALL_RUNS=1 ;;
+        --raw-llcocc) RAW_LLCOCC=1 ;;
+        *) echo "unknown option: $1" >&2; exit 2 ;;
+    esac
+    shift
+done
 if [[ $ALL_RUNS -eq 1 ]]; then export INTP_ALL_RUNS=1; else unset INTP_ALL_RUNS; fi
+if [[ $RAW_LLCOCC -eq 1 ]]; then export INTP_LLCOCC_RAW=1; else unset INTP_LLCOCC_RAW; fi
 
 DATA="${1:-$HOME/IntP-JSA-consolidated-data}"
 OUT="${2:-$HOME/paper/figs}"
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 REF="${JSAREF:-$HOME/results}"           # validation reference only
-WORK=/tmp/jsa-fig-render                 # staging
-FARM1=/tmp/jsa-camp-01                   # 01-tier-a-cross-deployment
-FARM2=/tmp/jsa-camp-02                   # 02-w5-colocation
+STAGE="${JSASTAGE:-/tmp}"
+WORK="$STAGE/jsa-fig-render"             # staging
+FARM1="$STAGE/jsa-camp-01"               # 01-tier-a-cross-deployment
+FARM2="$STAGE/jsa-camp-02"               # 02-w5-colocation
 
 cd "$REPO"
 echo "== excluded runs (provenance/excluded-runs.tsv)"
@@ -46,8 +67,11 @@ python3 bench/check-excluded-runs.py "$DATA/final/01-tier-a-cross-deployment" "$
 if [[ $ALL_RUNS -eq 1 ]]; then
     echo "--all-runs: the listed runs are KEPT (manuscript version before the correction)"
 fi
+if [[ $RAW_LLCOCC -eq 1 ]]; then
+    echo "--raw-llcocc: the archived llcocc proxy readings are KEPT (manuscript version before the correction)"
+fi
 rm -rf "$WORK" "$FARM1" "$FARM2"
-mkdir -p "$WORK" "$OUT"
+mkdir -p "$STAGE" "$WORK" "$OUT"
 cp -rs "$DATA/final/01-tier-a-cross-deployment" "$FARM1"
 cp -rs "$DATA/final/02-w5-colocation" "$FARM2"
 
@@ -55,7 +79,9 @@ WARN=()
 warn() { WARN+=("$1"); echo "WARN: $1" >&2; }
 
 diff_check() { # diff_check <fresh> <reference> <label>
-    if diff -q "$2" "$1" >/dev/null 2>&1; then
+    if [[ ! -r "$2" ]]; then
+        echo "VALIDATION SKIPPED: $3 (no reference at $2)"
+    elif diff -q "$2" "$1" >/dev/null 2>&1; then
         echo "VALIDATION OK: $3 matches $2"
     elif [[ -z "$(diff "$1" "$2" | grep '^>')" ]]; then
         local n
@@ -88,15 +114,24 @@ cp "$WORK/figset1/Figure_3.pdf"  "$WORK/fig_psi.pdf"
 cp "$WORK/figset1/Figure_4.pdf"  "$WORK/fig_membwproxy.pdf"
 cp "$WORK/figset1/Figure_14.pdf" "$WORK/fig_preempt.pdf"
 
-echo "== [3/9] fig_arch (no data)"
-python3 bench/plot/plot-fig-arch.py --out "$WORK/fig_arch.pdf"
+echo "== [3/9] fig_arch (no data; the attribution path, Figure 1 of the revised manuscript)"
+python3 bench/plot/plot-fig-arch.py --attribution-only --out "$WORK/fig_arch.pdf"
 
 echo "== [4/9] fig_cadence (merged: pooled + sensitivity)"
+# The fidelity table is regenerated from the sweep, so that the llcocc
+# reconstruction reaches the figure; the archive's copy holds the archived
+# proxy readings, and with --raw-llcocc the regenerated table must equal it.
+python3 bench/analyze-cadence.py "$DATA/final/03-cadence-sweep" \
+    --tsv "$WORK/cadence-fidelity.tsv" --out "$WORK/cadence-report.md" >/dev/null
+if [[ $RAW_LLCOCC -eq 1 ]]; then
+    diff_check "$WORK/cadence-fidelity.tsv" \
+        "$DATA/final/03-cadence-sweep/cadence-fidelity.tsv" \
+        "cadence-fidelity.tsv"
+fi
 # --out must be passed explicitly: its default mkdir trips over the repo's
 # dangling 'results' symlink. No --by-env-tsv: the manuscript's figure has no
-# per-environment row, and the archive does not carry that TSV.
-python3 bench/plot/plot-cadence-curves.py \
-    "$DATA/final/03-cadence-sweep/cadence-fidelity.tsv" \
+# per-environment row.
+python3 bench/plot/plot-cadence-curves.py "$WORK/cadence-fidelity.tsv" \
     --out "$WORK/cadence-scratch" --jsa-merged "$WORK/fig_cadence.pdf"
 
 echo "== [5/9] fig_overhead (F9 JSA style; all side outputs redirected)"
@@ -129,18 +164,18 @@ cp "$WORK/fig9/Figure_A3.pdf" "$WORK/figA_anomaly_v33.pdf"
 echo "== [8b/9] fig_truthscore + fig_idi_decomp (S16 sim TSVs, \\figph{S1}/\\figph{S2})"
 # Sim-side figures: sources of record are the S16 rerun TSVs (see
 # bench/iada/DECISIONS-sim-experiments.md S1/S2 entries). Intervals 2-5 of
-# fig_idi_decomp re-parse the S3 gate campaign's cloudsim.log "Algorithm: SAO"
-# blocks from JSAS3WORK (default /tmp/s3-work); when that tree is gone the
-# renderer degrades to the s2-decomp.tsv endpoints and warns, so this step
-# stays runnable on a fresh checkout of the TSVs alone.
+# fig_idi_decomp come from s2-intervals.tsv, the tracked extract of the S3
+# gate campaign's cloudsim.log "Algorithm: SAO" blocks. Without it they are
+# re-parsed from JSAS3WORK (default /tmp/s3-work), and when that tree is gone
+# too the renderer draws the s2-decomp.tsv endpoints only and warns.
 SIM16="${JSASIM16:-$REPO/bench/iada/results/sim-experiments-20260917-s16}"
 S3WORK="${JSAS3WORK:-/tmp/s3-work}"
 python3 bench/plot/plot-fig-truthscore-jsa.py --data-root "$SIM16" --out "$WORK"
-if [[ -d "$S3WORK" ]]; then
+if [[ -s "$SIM16/s2-intervals.tsv" ]]; then
     python3 bench/plot/plot-fig-idi-decomp-jsa.py --data-root "$SIM16" \
-        --out "$WORK" --s3-work-root "$S3WORK"
+        --out "$WORK" --intervals-tsv "$SIM16/s2-intervals.tsv"
 else
-    warn "fig_idi_decomp: $S3WORK not found; rendering intervals 1 and 6 only"
+    [[ -d "$S3WORK" ]] || warn "fig_idi_decomp: no s2-intervals.tsv and no $S3WORK; rendering intervals 1 and 6 only"
     python3 bench/plot/plot-fig-idi-decomp-jsa.py --data-root "$SIM16" \
         --out "$WORK" --s3-work-root "$S3WORK"
 fi
@@ -233,31 +268,64 @@ for f in "${FIGS[@]}"; do
 done
 
 echo
+echo "== llcocc reconstruction (DECISIONS.md D31) in the derived tables"
+python3 - "$FARM1/aggregate-means.tsv" "$WORK/cadence-fidelity.tsv" <<'EOF'
+import csv, os, sys
+raw = os.environ.get("INTP_LLCOCC_RAW") == "1"
+mode = "archived proxy (--raw-llcocc)" if raw else "rebuilt from llcmr"
+rows = [r for r in csv.DictReader(open(sys.argv[1]), delimiter="\t")
+        if r["env"] == "vm-guest" and r["variant"] == "v2.1"]
+same = sum(1 for r in rows if r["llcocc"] == r["llcmr"])
+ok = bool(rows) and (same < len(rows) if raw else same == len(rows))
+print(f"  aggregate-means.tsv: v2.1 guest llcocc equals llcmr in {same} of "
+      f"{len(rows)} rows, {mode}: {'OK' if ok else 'UNEXPECTED -- CHECK'}")
+dev = max(abs(float(r["dref"]))
+          for r in csv.DictReader(open(sys.argv[2]), delimiter="\t")
+          if (r["variant"], r["workload"], r["metric"]) == ("v2.1", "app05_streaming", "llcocc")
+          and r["dref"])
+want = 0.105 if raw else 0.092
+ok = abs(dev - want) < 0.0005
+print(f"  cadence-fidelity.tsv: v2.1 streaming llcocc deviates by up to {dev:.3f} "
+      f"(expected {want}), {mode}: {'OK' if ok else 'UNEXPECTED -- CHECK'}")
+EOF
+
+echo
 echo "== in-figure value checks"
 python3 - "$OUT" <<'EOF'
-import sys, pymupdf
+import os, shutil, subprocess, sys
+try:
+    import pymupdf
+    def text(pdf):
+        return pymupdf.open(pdf)[0].get_text()
+except ImportError:
+    if not shutil.which("pdftotext"):
+        print("  skipped: neither pymupdf nor pdftotext is installed")
+        sys.exit(0)
+    def text(pdf):
+        return subprocess.run(["pdftotext", "-layout", "-l", "1", pdf, "-"],
+                              check=True, capture_output=True, text=True).stdout
 out = sys.argv[1]
-t = pymupdf.open(f"{out}/fig_membwproxy.pdf")[0].get_text()
+t = text(f"{out}/fig_membwproxy.pdf")
 ok = all(s in t for s in ("0.81", "413", "412"))
 print(f"  fig_membwproxy rho=0.81 n=413/412: {'OK' if ok else 'MISSING -- CHECK'}")
-t = pymupdf.open(f"{out}/fig_truthscore.pdf")[0].get_text()
+t = text(f"{out}/fig_truthscore.pdf")
 ok = all(s in t for s in ("6966", "7365", "6495", "6947", "EVEN 8482", "EVEN 8085"))
 print(f"  fig_truthscore Y5/Y6 IASA means + EVEN lines: {'OK' if ok else 'MISSING -- CHECK'}")
-t = pymupdf.open(f"{out}/fig_idi_decomp.pdf")[0].get_text()
+t = text(f"{out}/fig_idi_decomp.pdf")
 ok = all(s in t for s in ("8371", "3348", "6074", "4957", "3378", "3466"))
 print(f"  fig_idi_decomp closed-form + final-interval values: {'OK' if ok else 'MISSING -- CHECK'}")
-import os
 # Incus values that differ with and without provenance/excluded-runs.tsv.
-t = pymupdf.open(f"{out}/fig_preempt.pdf")[0].get_text().split()
+t = text(f"{out}/fig_preempt.pdf").split()
 kept, dropped = ("+535", "+994", "+20k", "+695"), ("+540", "+21k", "+705")
 want, other = (kept, dropped) if os.environ.get("INTP_ALL_RUNS") == "1" else (dropped, kept)
 ok = all(s in t for s in want) and not any(s in t for s in other)
 print(f"  fig_preempt Incus column {want}: {'OK' if ok else 'MISSING -- CHECK'}")
-for name, want in (("fig_fingerprint_v33", ("v3.3", "unavailable")),
-                   ("fig_fingerprint_v21_prefix", ("v2.1", "pre-fix, not interpreted"))):
-    t = pymupdf.open(f"{out}/{name}.pdf")[0].get_text()
-    ok = all(s in t for s in want)
-    print(f"  {name} contains {want}: {'OK' if ok else 'MISSING -- CHECK'}")
+# Variant header (C for v2.1, eBPF for v3.3; DECISIONS.md D22) and one legend entry.
+for name, header, legend in (("fig_fingerprint_v33", "eBPF", "unavailable"),
+                             ("fig_fingerprint_v21_prefix", "C", "pre-fix, not interpreted")):
+    t = text(f"{out}/{name}.pdf")
+    ok = header in t.split() and legend in t
+    print(f"  {name} header {header!r}, legend {legend!r}: {'OK' if ok else 'MISSING -- CHECK'}")
 EOF
 
 echo
@@ -267,4 +335,4 @@ if [[ ${#WARN[@]} -gt 0 ]]; then
 else
     echo "== all derived-TSV validations passed"
 fi
-[[ $fail -eq 0 ]] && echo "ALL 19 FIGURES RENDERED" || { echo "FAILURES PRESENT" >&2; exit 1; }
+[[ $fail -eq 0 ]] && echo "ALL ${#FIGS[@]} FIGURES RENDERED" || { echo "FAILURES PRESENT" >&2; exit 1; }

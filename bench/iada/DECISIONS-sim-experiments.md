@@ -1757,3 +1757,30 @@ here; coordinator applies).
 correction to the low/mod split; re-key effect measured on one build at about
 −898 IDI; the index is monotone in the regime multiplier over 1.0 to 2.5 while
 the known-class yardstick is flat across the sweep.
+
+## S4 addendum -- v2.1 transfer gate with the rebuilt guest llcocc (2026-12-14)
+
+The v2.1 gate of S4 tested on guest captures whose `llcocc` came from the
+miss-ratio proxy, which read a window of microseconds (DECISIONS.md D29). The
+analysis now rebuilds that column from `llcmr` (D31), and
+`campaign-to-trainsets.py` follows the same rule.
+
+With `INTP_LLCOCC_RAW=1` the regenerated sets reproduce `s4-transfer-v21.tsv`
+and `s4-confusion-v21.tsv` of the S16 pass byte for byte. With the rule, the
+host train sets are the same files and only the guest test sets change:
+
+| config | accuracy, archived proxy | accuracy, rebuilt | disk recall | memory precision |
+|---|---|---|---|---|
+| T1 | 0.644 | 0.619 | 0.872 to 0.717 | 0.915 to 0.802 |
+| A | 0.489 | 0.449 | 0.773 to 0.573 | 0.424 to 0.231 |
+| B | 0.879 | 0.883 | 0.581 to 0.613 | 0.827 to 0.838 |
+
+The samples that move are app13_query_scan's (disk class): 221 more of them are
+classified as memory in T1 and 269 more in A, and 45 fewer in B. Its guest
+`llcocc` goes from 0 to its `llcmr`, about 61. All three accuracies stay above
+those of v3.3 (0.508, 0.426, 0.780), so the ordering S4 reported holds. Its
+reading, that v2.1 carries "a real, if proxy, `llcocc` signal", does not: in
+the guest that column is `llcmr` a second time.
+
+Outputs: `results/s4-llcocc-rebuilt-20261214/` (commands in its README). The
+S16 files and `values-s4.tsv` keep their values as the record of that pass.

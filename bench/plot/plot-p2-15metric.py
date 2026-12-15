@@ -38,6 +38,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import fig_names  # noqa: E402  (figure naming registry)
 import p2_figio  # noqa: E402  (shared {png,pdf} output layout)
 import sa_style  # noqa: E402  (Seminario de Andamento printed geometry)
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+import intp_metrics as M  # noqa: E402  (llcocc reconstruction, DECISIONS.md D31)
 import numpy as np
 import pandas as pd
 
@@ -73,7 +75,8 @@ def vlabel(v: str) -> str:
 
 def load_capture(path: Path) -> dict[str, float]:
     """Median per metric of one portable.tsv (header-mapped, ts-offset aware).
-    '--' columns are absent from the result (metric unavailable)."""
+    '--' columns are absent from the result (metric unavailable). An llcocc
+    that came from the miss-ratio proxy is rebuilt from llcmr (D31)."""
     hdr, cols = None, {}
     for line in path.open(encoding="utf-8", errors="replace"):
         s = line.strip()
@@ -93,6 +96,8 @@ def load_capture(path: Path) -> dict[str, float]:
                     cols.setdefault(m, []).append(float(v))
                 except ValueError:
                     pass
+    if "llcocc" in cols and M.llcocc_is_reconstructed(str(path)):   # D31
+        cols["llcocc"] = [M.llcocc_from_llcmr(v) for v in cols.get("llcmr", [])]
     return {m: statistics.median(vs) for m, vs in cols.items() if vs}
 
 
