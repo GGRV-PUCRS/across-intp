@@ -1397,3 +1397,24 @@ against the new values. The manuscript's text cites none of them. No
 option restores the old panels, so with `--all-runs --raw-llcocc` the
 render of Figure S2 now differs from the manuscript's earlier file in
 its two `netp` panels; the other figures D31 lists stay pixel-identical.
+
+## D33 - v0.2.7: the revised JSA manuscript's code release (2026-12-15)
+
+The revised manuscript, in internal review and not yet submitted, cites
+release v0.2.7 for the code (version DOI 10.5281/zenodo.25218281)
+instead of v0.2.2 (D23). v0.2.7 renders its figures with the corrections
+found after publication that change them: the 15 Incus runs excluded by
+C42 and the guest `llcocc` rebuilt from the archived `llcmr` (D31), with
+the guest's `netp` in Figure S2 (D32). The data citation stays the
+v0.2.1 record, 10.5281/zenodo.23071202.
+
+`CITATION.cff` takes the v0.2.7 DOI as its top-level `doi` and `0.2.7`
+as its version, which has followed the cited release since v0.2.2; the v0.2.2 DOI
+stays among its identifiers. README.md's "What to cite" and Releases
+table and `PAPER-SYNC.md` say the same. v0.2.2 remains the code of the
+figures before those corrections, and `render-jsa-paper-figures.sh
+--all-runs --raw-llcocc` renders them from v0.2.7 as v0.2.2 did, except
+the two `netp` panels of Figure S2. If the internal review leads to
+another release before submission, the entry that moves the citation
+again supersedes this one.
+
