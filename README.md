@@ -15,7 +15,7 @@ repository as a whole.
 | --- | --- |
 | The JSA article's code | **Version DOI [10.5281/zenodo.24507470](https://doi.org/10.5281/zenodo.24507470)** (release [`v0.2.2`](https://github.com/GGRV-PUCRS/across-intp/releases/tag/v0.2.2)) |
 | The JSA article's data | **Version DOI [10.5281/zenodo.23071202](https://doi.org/10.5281/zenodo.23071202)**, the record of release [`v0.2.1`](https://github.com/GGRV-PUCRS/across-intp/releases/tag/v0.2.1), which holds the data files; v0.2.2 does not change them |
-| The code with the fixes found after publication | **Version DOI [10.5281/zenodo.25205568](https://doi.org/10.5281/zenodo.25205568)** (release [`v0.2.6`](https://github.com/GGRV-PUCRS/across-intp/releases/tag/v0.2.6)), which also renders the JSA figures without the 15 excluded Incus runs (C42), fixes the v2/v2.1 `llcocc` proxy (D29) and keeps the ctxsw amplification test of v3.2 and v3.3 stable on an idle many-core host (D30); v0.2.5 is [10.5281/zenodo.25199861](https://doi.org/10.5281/zenodo.25199861), v0.2.4 is [10.5281/zenodo.25195982](https://doi.org/10.5281/zenodo.25195982) and v0.2.3 is [10.5281/zenodo.25133106](https://doi.org/10.5281/zenodo.25133106) |
+| The code with the fixes found after publication | **Version DOI [10.5281/zenodo.25218281](https://doi.org/10.5281/zenodo.25218281)** (release [`v0.2.7`](https://github.com/GGRV-PUCRS/across-intp/releases/tag/v0.2.7)), which also renders the JSA figures without the 15 excluded Incus runs (C42) and with the guest `llcocc` rebuilt from the archived `llcmr` (D31), fixes the v2/v2.1 `llcocc` proxy (D29) and keeps the ctxsw amplification test of v3.2 and v3.3 stable on an idle many-core host (D30); v0.2.6 is [10.5281/zenodo.25205568](https://doi.org/10.5281/zenodo.25205568), v0.2.5 is [10.5281/zenodo.25199861](https://doi.org/10.5281/zenodo.25199861), v0.2.4 is [10.5281/zenodo.25195982](https://doi.org/10.5281/zenodo.25195982) and v0.2.3 is [10.5281/zenodo.25133106](https://doi.org/10.5281/zenodo.25133106) |
 | The latest release, whatever it is | Concept DOI [10.5281/zenodo.21959350](https://doi.org/10.5281/zenodo.21959350) (the badge above); it moves with every release, so do not use it to cite the JSA results |
 | The SBAC-PAD 2026 paper and its artifact | Paper: **DOI [10.1109/SBAC-PAD70266.2026.00014](https://doi.org/10.1109/SBAC-PAD70266.2026.00014)** (full citation in [SBAC-PAD 2026 paper](#sbac-pad-2026-paper)). Artifact: release [`v0.1.0`](https://github.com/GGRV-PUCRS/across-intp/releases/tag/v0.1.0). It predates the Zenodo integration and has no version DOI; cite it by its tag, never by the concept DOI |
 
@@ -205,7 +205,7 @@ Needs Python 3 with `pip install -r bench/plot/requirements.txt`; no root, no
 RDT hardware. From an empty directory:
 
 ```bash
-git clone --branch v0.2.6 https://github.com/GGRV-PUCRS/across-intp.git
+git clone --branch v0.2.7 https://github.com/GGRV-PUCRS/across-intp.git
 mkdir jsa-data && cd jsa-data
 for f in IntP-JSA-complete-data-20260918.tar.xz SHA256SUMS; do
   curl -LO "https://zenodo.org/records/23071202/files/$f"
@@ -454,6 +454,7 @@ In [docs/READER-MAP.md](docs/READER-MAP.md) every row is tagged **repo:** or
 | [`v0.2.4`](https://github.com/GGRV-PUCRS/across-intp/releases/tag/v0.2.4) | Version DOI 10.5281/zenodo.25195982. Code and analysis fixes from the audit on the two-socket host (D27, C42 to C45): LL-cache events on every CPU, `llcocc` over every socket, the default-route `netp` interface, the resctrl rescan, eBPF `cpu` from `sched_stat_runtime`, per-CPU sums in v3.1, thread-keyed intervals in v1/v1.1; harness fixes for containers, LXC, Kubernetes, VM overlays, one ext4 work directory and equal swap; the 15 Incus init.scope runs excluded by a checked table, and the JSA figures rendered with or without them. The JSA data and its code citation (v0.2.2) do not change. |
 | [`v0.2.5`](https://github.com/GGRV-PUCRS/across-intp/releases/tag/v0.2.5) | Version DOI 10.5281/zenodo.25199861. The v2/v2.1 `llcocc` proxy repeats `llcmr` instead of reading a window of microseconds, ported from intp 0.10.1; records two guest effects on LLC readings (D29). Nothing re-measured; data in the v0.2.1 record. |
 | [`v0.2.6`](https://github.com/GGRV-PUCRS/across-intp/releases/tag/v0.2.6) | Version DOI 10.5281/zenodo.25205568. The ctxsw amplification test of v3.2 and v3.3 compares medians of 1 s samples under a stress-ng switch pair, with the baseline split around the profiler, ported from intp (D30). No profiler code changes; nothing re-measured; data in the v0.2.1 record. |
+| [`v0.2.7`](https://github.com/GGRV-PUCRS/across-intp/releases/tag/v0.2.7) | Version DOI 10.5281/zenodo.25218281. The analysis rebuilds the v2.1 guest `llcocc`, recorded with the proxy D29 fixed, from the archived `llcmr` of the same rows (D31; `INTP_LLCOCC_RAW=1` keeps the archived readings), and `make-aggregate-means.py` keeps the guest's `netp` column (D32). No profiler code changes; nothing re-measured; data in the v0.2.1 record. |
 
 The production profiler built from V2.1 and V3.3 is `intp`, packaged for
 Ubuntu in [`ppa:norohim/intp`](https://launchpad.net/~norohim/+archive/ubuntu/intp);
