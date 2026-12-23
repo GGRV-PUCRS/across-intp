@@ -226,6 +226,8 @@ and the graphical abstract, which are not in the revised manuscript.
 | Table 6, original and complementary metrics in the VM | [docs/reports/portable-faithfulness.md](docs/reports/portable-faithfulness.md), [docs/reports/w5-victim-delta.md](docs/reports/w5-victim-delta.md) |
 | Table S1, corrections and open findings | [docs/DECISIONS-container.md](docs/DECISIONS-container.md) (C-entries, including C39) and [DECISIONS.md](DECISIONS.md) D16 to D18 (the v0.2.1 fix) |
 | Table S2, evidence for the reliability levels | [docs/reports/W4-faithfulness-r2.md](docs/reports/W4-faithfulness-r2.md), [docs/reports/portable-faithfulness.md](docs/reports/portable-faithfulness.md) |
+| Table S4, correlation between the conference releases | `bench/analyze-conference-agreement.py` on `aggregate-means.tsv` of the v0.1.0 artifact (DECISIONS.md D36) |
+| Section 6.4.1, and Section S2, items (xvi) and (xvii): one load under both variants | `bench/analyze-variant-pairs.py` on `01-tier-a-cross-deployment/` (DECISIONS.md D35 and D36) |
 
 Table 1 (comparison with prior systems) is drawn from the literature and has no
 data source here. [PAPER-SYNC.md](PAPER-SYNC.md) records how each figure and

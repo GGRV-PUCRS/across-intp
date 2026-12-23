@@ -1743,3 +1743,79 @@ library of Ubuntu 26.04 makes `strchr()` a generic macro, which
 compile and pass. The load test of v3 now counts its own programs only
 and gives the kernel time to free them, as those of v3.2 and v3.3 do
 (D12).
+
+## D36 - A network load under both variants, and the scripts behind the article's comparisons (2026-12-23)
+
+The overhead set of the JSA campaign has a CPU, a streaming and a disk load,
+but none that uses the network. The revised manuscript states this limit and
+what the campaign shows of such a load. This entry holds the evidence. No
+profiler code changes.
+
+**In the campaign.** `bench/analyze-variant-pairs.py` compares the operations
+per second that stress-ng reports for one load under v2.1 and under v3.3. Only
+the logs of bare metal have them. Ratio of v3.3 to v2.1, medians of 12 runs:
+
+| Load | reported set | the same, with the v2.1 runs of the same day | set of 2026-06-08 |
+| --- | ---: | ---: | ---: |
+| app11, network (32 processes) | 0.859 | 0.870 | 1.006 |
+| app13, disk | 0.854 | 0.982 | 1.000 |
+| app01, app05, app10, app16, app17 | 0.991 to 1.053 | 0.987 to 1.009 | 0.990 to 1.002 |
+
+The reported set has v2.1 runs of 12 June and v3.3 runs of 10 June. With the
+v2.1 runs of 10 June (`superseded/p2-15metric-xdeploy-1of3-prerun-banked`) the
+difference of app13 goes away, and that of app11 stays. In the set of 8 June
+(`superseded/p2-15metric-xdeploy`) app11 had 32 CPUs, one for each process, and
+not 16. Next to app05 it completes 8 % fewer operations under v3.3. The
+campaign has no run of app11 without a profiler, so it cannot say which of the
+two variants changes the load.
+
+**On a second host** (2x Xeon Silver 4514Y, kernel 7.3.8), app11 with the
+command of the campaign, 8 runs of 5 s per case in rotating order. Operations
+per second:
+
+| app11 | no profiler | v2.1 | v2.1, the seven original metrics | the same without `llcmr` | v3.3 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| on 16 CPUs, median | 14,892 | 15,854 | 15,765 | 15,145 | 14,771 |
+| range | 14,614 to 14,963 | 15,404 to 15,980 | 15,426 to 16,282 | 14,735 to 15,470 | 14,508 to 15,296 |
+| against no profiler | | +6.5 % | +5.9 % | +1.7 % | -0.8 % |
+| on 32 CPUs, median | 17,441 | 19,252 | | | 17,257 |
+| range | 17,300 to 19,557 | 18,729 to 19,967 | | | 16,577 to 18,385 |
+| against no profiler | | +10.4 % | | | -1.1 % |
+
+v3.3 leaves the throughput as it is, to about 1 %, and v2.1 raises it. On 16
+CPUs, each run with v2.1 is above every run without a profiler. Without
+`llcmr`, the only one of the seven metrics that opens hardware counters for the
+cgroup, most of the gain goes away. Why these counters speed the load up was
+not looked into. On this host, the difference between the variants is therefore
+not a cost of v3.3, and in the campaign it may not be one either. The throughput
+of a network load should be compared only between runs under the same profiler.
+
+The kernel counts the run time of the eBPF programs: with app11 on 16 CPUs,
+those of v3.3 take 0.54 of a CPU together (3.4 % of the 16), and the two that
+see each packet of the cgroup 0.11. All sets of the campaign, the overhead set
+included, ran a v3.3 built from 607e868, which also asked for a wake-up at every
+cache sample (D11). That changes nothing here: 15,759 operations per second
+against 15,794 without it (medians of 5 runs).
+
+**The conference releases.** `bench/analyze-conference-agreement.py` recomputes
+the correlations of the SBAC-PAD paper from `aggregate-means.tsv` of v0.1.0,
+with the readings that each defect reaches corrected or left out: `mbw` (D25,
+D26), `blk` of the disk loads (D25, item 4), `llcmr` of v2 where it counted one
+thread or one CPU (D34, item 2; D27, item 1) and `cpu` of v3.2 in app06, app10
+and app12b (D27, item 5). Pearson's r:
+
+| Corrected or left out | v2 and v3.2 | the same, each metric standardized | SystemTap with modern | all four | v2 and v3.2, HiBench |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| nothing, as published | 0.909 | 0.815 | 0.714 | 0.775 | 0.976 |
+| `mbw`, `blk` | 0.934 | 0.884 | 0.711 | 0.774 | 0.974 |
+| `mbw`, `blk`, `llcmr` | 0.940 | 0.890 | 0.716 | 0.779 | 0.985 |
+| `mbw`, `blk`, `llcmr`, `cpu` | 0.946 | 0.906 | 0.716 | 0.780 | 0.985 |
+
+The agreement between v2 and v3.2 that the paper reports holds, and rises.
+Taken alone, `llcmr` goes from 0.960 to 0.995 and `cpu` from 0.903 to 0.997.
+
+**The `cpu` defect on the second host.** D27 shows it on other loads. With 24
+workers of `stress-ng --cpu`, the load of app10, `cpu.stat` gives 37.5 % of the
+CPUs. The v3.2 of v0.2.3 reads 32.2, 26.6 and 20.3 in three runs, and that of
+this release 37.5 in each. For one process with eight threads (12.5 %), they
+read 0 and 12.5.
