@@ -245,15 +245,14 @@ The local build of the separate `--portable-metrics` benchmark is **complete and
 compiles clean** (steps 1–4 below); remote validation (step 5) and the v2/v3.2
 back-port (step 6) remain. See DECISIONS-container.md **C27**.
 
-**`membw_est` net-path caveat (C31):** on net-heavy workloads the eBPF variant
-(v3.3) can over-report `membw_est`, because per-packet eBPF net hooks add cache
-misses to the counter it integrates, and an independent counter on the host sees
-more misses too. The ratios measured on app11 differ much between campaigns and are
-in C31. Where the net load moves little memory, the **canonical 7 are unaffected**
-(`mbw`/`llcmr` are %-normalized → the footprint rounds to 0). Mitigation is
-**document + the `analyze-portable.py` §4 corroboration gate** (flag cells where
-`membw_est`>0 but `mbw`≈0 and `llcmr`≈0), NOT sampling (which would cost `netp`/`nets`
-accuracy). See **C31**.
+**`membw_est` net-path caveat (C31):** on net-heavy workloads v2.1 and v3.3 can read
+`membw_est` far apart, because a profiler can itself change the cache misses of the
+workload, as an independent counter on the host shows. The ratios and the causes
+measured on app11 are in C31. Where the net load moves little memory, the **canonical 7
+are unaffected** (`mbw`/`llcmr` are %-normalized → the footprint rounds to 0).
+Mitigation is **document + the `analyze-portable.py` §4 corroboration gate** (flag cells
+where `membw_est`>0 but `mbw`≈0 and `llcmr`≈0), NOT sampling the packets (which would
+cost `netp`/`nets` accuracy and not reduce the gap). See **C31**.
 
 1. **v3.3 loader (`variants/v3.3-ebpf-core-cgroup/src/intp_agg.c`) — DONE.** schedlat
    (eBPF, already in the BPF object + counter) was moved out of the diagnostic

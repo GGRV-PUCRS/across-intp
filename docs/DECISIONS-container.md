@@ -963,10 +963,15 @@ alone, v2.1 / v3.3, medians of 12 runs:
 
 In the published set `llcmr` of app11 is above 0 in both variants, and so is `mbw`
 wherever it was measured (C38), so the "verified" of the next item holds for the
-5 June set only, and the gate flags no cell. The hooks are the same in the five
-deployments, but the gap of `membw_est` is 1.5–1.6× in Docker and Podman and at most
-1.1× in the other three, so that set does not show how much of it they cause. The
-decision to document and gate does not depend on these figures.
+5 June set only, and the gate flags no cell. The decision to document and gate does
+not depend on these figures.
+
+At the load of the published set, the root cause above does not hold either. D40
+(`DECISIONS.md`) has the test: app11 with and without a profiler, and v3.3 with and
+without its network programs. These do not change the misses, so sampling the packets
+would not reduce the gap. It comes from v2.1: the counters that it opens for the cgroup
+lower the misses of app11. v3.3 lowers them too, but by much less. The load of the 5 June
+set was not run again.
 
 - **The canonical 7 are UNAFFECTED.** `mbw`/`llcmr` are %-normalized (against the
   ~281 GB/s ceiling / as a miss ratio) and clamped 0–99, so the ~0.02%-of-ceiling
@@ -987,7 +992,8 @@ decision to document and gate does not depend on these figures.
   that duplicates `agg_global` for a single-target attach; netp from `agg_global` ==
   per-cgroup for single-target) but it is NOT the membw_est fix — the footprint is the
   per-packet hook EXECUTION across all the net hooks, not that one write. The commit
-  message overclaimed; this entry is the correction.
+  message overclaimed; this entry is the correction. *Corrected on 2026-12-23:* it is
+  not the hooks either, as said above.
 
 ### C32 — 15-metric campaign workload set: augmented stress-ng spine + tiered real-world; drop HiBench (2026-06-08)
 
