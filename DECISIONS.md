@@ -1819,3 +1819,19 @@ workers of `stress-ng --cpu`, the load of app10, `cpu.stat` gives 37.5 % of the
 CPUs. The v3.2 of v0.2.3 reads 32.2, 26.6 and 20.3 in three runs, and that of
 this release 37.5 in each. For one process with eight threads (12.5 %), they
 read 0 and 12.5.
+
+## D37 - v0.2.8: the revised JSA manuscript's code release (2026-12-23)
+
+Supersedes D33. The internal review of the revised manuscript led to one more
+release before submission: it now cites v0.2.8 for the code (version DOI
+10.5281/zenodo.25579627) instead of v0.2.7. The data citation stays the v0.2.1
+record, 10.5281/zenodo.23071202.
+
+v0.2.8 renders Figures 9, S2 and S4 without the `mbw` and `llcocc` of v2.1 in
+Incus, which the campaign did not measure (C38), and has the scripts behind
+the comparisons of the variants and of the conference releases (D36). The
+other figures are pixel-identical to those of v0.2.7.
+
+`CITATION.cff` takes the v0.2.8 DOI as its top-level `doi` and `0.2.8` as its
+version, as D33 did for v0.2.7, whose DOI stays among its identifiers.
+README.md and `PAPER-SYNC.md` say the same.
