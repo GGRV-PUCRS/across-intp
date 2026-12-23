@@ -27,7 +27,7 @@ fingerprint table is `IntP-JSA-consolidated-data/derived/p2-realapps-combined/fi
 
 ## Which readings are pre-fix
 
-Only **v2.1** cells of the compose-based suites:
+Only **v2.1** cells. Those of the compose-based suites:
 
 - `schedlat` and `psp` read the thread-group leader only (C38 F1), so they
   read about 0 on the multi-threaded apps (data-caching, web-search,
@@ -41,9 +41,19 @@ Only **v2.1** cells of the compose-based suites:
 This is the rule `C38_PREFIX_MASK` in `bench/plot/plot-tierb-fingerprint.py`
 hatches in `fig_fingerprint_v21_prefix.pdf`.
 
-Not affected: every v3.3 cell, the stress-ng spine (`01-tier-a-cross-deployment/`,
-`03-cadence-sweep/`), the colocation campaign (`02-w5-colocation/`), and the
-other v2.1 metrics.
+Those of the stress-ng spine in Incus (added on 2026-12-23; this file listed
+them as not affected until then):
+
+- `mbw` and `llcocc` read 0 in the 84 runs of
+  `01-tier-a-cross-deployment/container-lxc/v2.1/`, and in their copies in
+  `02-w5-colocation/container-lxc/v2.1/`, because Incus keeps the processes in a
+  child of the target cgroup (C38 F2). No figure hatches them and the analysis
+  reads the zeros as values. `cross-deployment.tsv` compares them with bare
+  metal.
+
+Not affected: every v3.3 cell; outside Incus, the stress-ng spine
+(`01-tier-a-cross-deployment/`, `03-cadence-sweep/`) and the colocation campaign
+(`02-w5-colocation/`); and the other v2.1 metrics.
 
 Keep these trees as they are. If the v2.1 re-run of C38 is done later, it lands
 in fresh `04-tier-b-realapps-v021/` and `05-tier-c-dsb-v021/` directories and

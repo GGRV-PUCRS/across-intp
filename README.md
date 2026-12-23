@@ -57,6 +57,7 @@ figure changes.
 | `netp` of v2 and v2.1 subtracted the sum over all interfaces | v2.1 `netp` of `app21_cs_imanalytics` in the KVM guest (JSA) | reads 99 for one sample each time the job's container restarts, eight per run; the median of a run, which the article uses, stays 0 | D34, item 3 |
 | `mbw` of the first sample always 0 in v3.x | v3.2 `mbw` means of the SBAC-PAD campaign; the JSA analysis drops the first sample | low by 1.1 % of its value in the solo runs and 2.4 % in HiBench | D34, item 8 |
 | The cache counters of v3.x take one sample per 1,000 events, and the kernel drops the samples over its limit. Not fixed | v3.3 `llcmr` of app11 and `membw_est` of app17 on the host (JSA) | app11 reads up to 2.1 times what v2.1 reads, in part from the misses of the programs of v3.3 themselves; the median `membw_est` of app17 is up to 34 % lower than that of v2.1; the other loads, the KVM guest and the conclusions are unaffected | D35 |
+| v2.1 put no task of an Incus container in its monitoring group | v2.1 `mbw` and `llcocc` of the 84 Incus runs of the JSA campaign: 14 rows of `cross-deployment.tsv` and the Incus cells of the C variant in Figures 9, S2 and S4 | reads 0 instead of the target; not a measurement, and not an effect of Incus: v3.3 reads `llcocc` in Incus within 7 points of bare metal | docs/DECISIONS-container.md C38, F2 in Incus |
 
 The `mbw` factors scale magnitudes and point differences. A per-metric
 correlation and the sign of each delta do not change; a correlation over

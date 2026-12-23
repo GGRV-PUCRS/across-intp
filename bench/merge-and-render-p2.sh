@@ -136,6 +136,11 @@ NOTE_BLOCK='> **NOTE (mbw ceiling, C34/C39):** v2.1 `mbw` is correctly scoped (p
 > the audited ceiling. INTP_MBW_RAW=1 reproduces the as-logged values.
 > Within-variant ratios-vs-bare and rank correlations are ceiling-invariant.'
 fi
+NOTE_BLOCK+='
+
+> **NOTE (Incus, C38):** v2.1 `mbw` and `llcocc` read 0 under `container-lxc`
+> because the profiler had no task in its monitoring group there. These zeros
+> are not measurements: their deltas, q-values and marks do not hold.'
 
 regen_report() {  # $1 analyzer  $2 out-report
     local raw="$RES/.report.raw.md"
