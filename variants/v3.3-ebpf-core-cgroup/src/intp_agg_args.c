@@ -34,7 +34,7 @@ void intp_args_usage(const char *prog, FILE *out)
         "\n"
         "Target selection:\n"
         "  --pids PID[,PID...]     monitor specific PIDs (default: system-wide)\n"
-        "  --cgroup PATH           monitor PIDs listed in <PATH>/cgroup.procs\n"
+        "  --cgroup PATH           monitor the cgroup and the ones below it\n"
         "  --target-container PATH container cgroup (alias of --cgroup)\n"
         "  --target-vm IFACE       VM netp from host tap/vnet iface (tc/XDP); scope the\n"
         "                          other 6 metrics via --cgroup <qemu scope>\n"

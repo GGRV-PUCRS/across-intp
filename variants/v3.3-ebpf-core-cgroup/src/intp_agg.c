@@ -65,13 +65,16 @@ static void on_signal(int sig) { (void)sig; g_running = 0; }
 
 /* Resolve a cgroup directory path to its cgroup v2 id (== directory inode)
  * and its depth under /sys/fs/cgroup (for the ancestor gate). Returns 0 on
- * success. The kernfs id bpf_get_current_cgroup_id() returns equals st_ino
- * for cgroup v2 (DESIGN §3). */
+ * success, or -1 when there is no such cgroup. The kernfs id
+ * bpf_get_current_cgroup_id() returns equals st_ino for cgroup v2 (DESIGN §3). */
 static int resolve_cgroup_identity(const char *path, __u64 *out_cgid,
                                    __u32 *out_level)
 {
+    char procs[PATH_MAX];
     struct stat st;
-    if (stat(path, &st) != 0) return -1;
+    if ((size_t)snprintf(procs, sizeof(procs), "%s/cgroup.procs", path) >=
+            sizeof(procs) || stat(procs, &st) != 0 || stat(path, &st) != 0)
+        return -1;
     /* target_cgid comes from stat() on the (possibly non-canonical) input
      * path: stat() already follows symlinks, so st_ino is the real cgroup v2
      * inode regardless of how the path was spelled. Exact-mode gating relies
@@ -745,21 +748,20 @@ int main(int argc, char **argv)
     memset(&cfg, 0, sizeof(cfg));
     int have_cgroup = 0;
     if (args.cgroup) {
+        /* Not the whole host in its place (D34). */
         if (resolve_cgroup_identity(args.cgroup, &cfg.target_cgid,
                                     &cfg.target_level) != 0) {
-            fprintf(stderr,
-                "warning: cannot stat cgroup '%s' (%s) -- falling back to "
-                "system-wide\n", args.cgroup, strerror(errno));
-        } else {
-            have_cgroup = 1;
-            cfg.exact_flag = args.exact_match ? 1 : 0;
-            /* Per-cgroup blk: the request owner (bio->bi_blkg) decides when
-             * the target has its own io css; otherwise the blkcg is an
-             * ancestor and the submitter stamped at block_rq_insert decides
-             * (D25). Read once, at attach. */
-            cfg.target_has_io =
-                cgroup_has_controller(args.cgroup, "io") == 1 ? 1 : 0;
+            fprintf(stderr, "no such cgroup: %s\n", args.cgroup);
+            return 1;
         }
+        have_cgroup = 1;
+        cfg.exact_flag = args.exact_match ? 1 : 0;
+        /* Per-cgroup blk: the request owner (bio->bi_blkg) decides when the
+         * target has its own io css; otherwise the blkcg is an ancestor and
+         * the submitter stamped at block_rq_insert decides (D25). Read once,
+         * at attach. */
+        cfg.target_has_io =
+            cgroup_has_controller(args.cgroup, "io") == 1 ? 1 : 0;
     }
     cfg.system_wide = have_cgroup ? 0 : 1;
 

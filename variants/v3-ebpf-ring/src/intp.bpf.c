@@ -80,8 +80,9 @@ struct {
 /* Dynamically-tracked TGIDs of processes descended from any of the
  * configured target PIDs. Populated from two places:
  *
- *   1. Userspace seeds it at attach time by walking /proc to enumerate
- *      pre-existing descendants. Workloads like stress-ng spawn their
+ *   1. Userspace seeds it at attach time with the processes of the target,
+ *      which may be more than target_pids holds, and by walking /proc with
+ *      their pre-existing descendants. Workloads like stress-ng spawn their
  *      stressor children before the profiler attaches; without the seed
  *      those children are invisible to the PID filter even though their
  *      parent is in target_pids.

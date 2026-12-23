@@ -26,7 +26,8 @@
 #endif
 
 /* Kept small so the in-kernel PID filter loop stays under the 5.8 verifier's
- * instruction budget on the first pass. Same value as V3. */
+ * instruction budget on the first pass. Same value as V3; the rest of a longer
+ * list of processes is in descendant_tgids. */
 #define INTP_MAX_PIDS        64
 
 /* Upper bound on tracked TGIDs in the per-PID hash. Sized to cover the

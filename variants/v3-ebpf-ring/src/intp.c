@@ -20,7 +20,6 @@
 
 #include <bpf/bpf.h>
 #include <bpf/libbpf.h>
-#include <dirent.h>
 #include <errno.h>
 #include <math.h>
 #include <signal.h>
@@ -35,6 +34,7 @@
 #include "intp.skel.h"
 #include "cache_counters.h"
 #include "intp_args.h"
+#include "target.h"
 
 #include "../detect/detect.h"
 #include "../resctrl/resctrl.h"
@@ -63,71 +63,6 @@ static int kernel_has_symbol(const char *sym)
 
     fclose(f);
     return 0;
-}
-
-/* Populate the descendant_tgids BPF map with every transitive descendant
- * of root_pid currently visible in /proc. Mirror of v3.1's
- * ResctrlReader._collect_descendants -- workloads such as stress-ng
- * --cache 24 fork their stressor children before the profiler attaches,
- * and without this seed the in-kernel PID filter rejects all child
- * activity. dir_fd-based traversal keeps the open-file count bounded.
- *
- * Returns the number of descendants successfully written into the map
- * (excluding root_pid itself, which is already in target_pids). */
-static int seed_descendants_from_proc(int map_fd, pid_t root_pid, int verbose)
-{
-    if (map_fd < 0 || root_pid <= 0) return 0;
-
-    /* BFS queue stays small since stress-ng-class workloads top out at
-     * ~32 stressors and HiBench peaks ~few hundred Spark executor
-     * threads (which share TGID anyway, so they collapse to one entry). */
-    enum { QMAX = 4096 };
-    pid_t queue[QMAX];
-    int head = 0, tail = 0;
-    queue[tail++] = root_pid;
-
-    int written = 0;
-    while (head < tail) {
-        pid_t pid = queue[head++];
-
-        char taskdir[64];
-        snprintf(taskdir, sizeof(taskdir), "/proc/%d/task", (int)pid);
-        DIR *td = opendir(taskdir);
-        if (!td) continue;
-
-        struct dirent *e;
-        while ((e = readdir(td)) != NULL) {
-            if (e->d_name[0] == '.') continue;
-            /* Worst case: "/proc/" + INT_MIN (11 chars w/ sign) + "/task/"
-             * + NAME_MAX (255) + "/children" + NUL = 288. Round up to
-             * 320 to satisfy -Wformat-truncation under -Werror without
-             * relying on the runtime fact that /proc/<pid>/task/<tid>
-             * names are short numeric strings. */
-            char children_path[320];
-            snprintf(children_path, sizeof(children_path),
-                     "/proc/%d/task/%s/children", (int)pid, e->d_name);
-            FILE *cf = fopen(children_path, "r");
-            if (!cf) continue;
-            int child;
-            while (fscanf(cf, "%d", &child) == 1) {
-                if (child <= 0) continue;
-                if (tail < QMAX) queue[tail++] = (pid_t)child;
-                if (child == (int)root_pid) continue;
-                __u32 key = (__u32)child;
-                __u8  one = 1;
-                if (bpf_map_update_elem(map_fd, &key, &one, BPF_ANY) == 0) {
-                    written++;
-                } else if (verbose) {
-                    fprintf(stderr,
-                            "warn: descendant_tgids update failed for tgid=%u: %s\n",
-                            key, strerror(errno));
-                }
-            }
-            fclose(cf);
-        }
-        closedir(td);
-    }
-    return written;
 }
 
 /* ------------------------------------------------------------------ state */
@@ -250,20 +185,6 @@ static int handle_event(void *ctx, void *data, size_t size)
         break;
     }
     return 0;
-}
-
-/* ------------------------------------------------------------------ cgroup -> PID list */
-
-static int read_cgroup_pids(const char *cgroup, pid_t *out, int max)
-{
-    char path[512];
-    snprintf(path, sizeof(path), "%s/cgroup.procs", cgroup);
-    FILE *f = fopen(path, "r");
-    if (!f) return 0;
-    int n = 0, pid;
-    while (n < max && fscanf(f, "%d", &pid) == 1) out[n++] = (pid_t)pid;
-    fclose(f);
-    return n;
 }
 
 /* ------------------------------------------------------------------ metric math */
@@ -424,17 +345,8 @@ int main(int argc, char **argv)
 
     if (!args.verbose) libbpf_set_print(libbpf_quiet);
 
-    /* If --cgroup was given, resolve its procs into the pid list (unless
-     * --pids was also specified, which takes precedence). */
-    int by_cgroup = args.cgroup && args.num_pids == 0;
-    if (by_cgroup) {
-        args.num_pids = read_cgroup_pids(args.cgroup, args.pids, INTP_MAX_PIDS);
-        if (args.num_pids == 0) {
-            fprintf(stderr,
-                "warning: no pids read from cgroup '%s' -- falling back to system-wide\n",
-                args.cgroup);
-        }
-    }
+    target_t target;
+    if (target_set(&target, args.pid_list, args.cgroup) != 0) return 1;
 
     /* ------- open + load BPF skeleton ------- */
     struct intp_bpf *skel = intp_bpf__open();
@@ -486,11 +398,11 @@ int main(int argc, char **argv)
     /* ------- push config into the BPF map ------- */
     struct intp_config cfg;
     memset(&cfg, 0, sizeof(cfg));
-    cfg.system_wide      = args.num_pids == 0 ? 1 : 0;
-    cfg.num_target_pids  = args.num_pids > INTP_MAX_PIDS
-                              ? INTP_MAX_PIDS : args.num_pids;
+    cfg.system_wide      = target.n == 0 ? 1 : 0;
+    /* The rest of a longer list is in descendant_tgids only. */
+    cfg.num_target_pids  = target.n < INTP_MAX_PIDS ? target.n : INTP_MAX_PIDS;
     for (int i = 0; i < (int)cfg.num_target_pids; i++)
-        cfg.target_pids[i] = (unsigned int)args.pids[i];
+        cfg.target_pids[i] = (unsigned int)target.pids[i];
 
     unsigned int cfg_key = 0;
     if (bpf_map__update_elem(skel->maps.intp_cfg_map, &cfg_key, sizeof(cfg_key),
@@ -507,23 +419,11 @@ int main(int argc, char **argv)
         return 1;
     }
 
-    /* ------- seed descendant_tgids from /proc -------
-     * Pre-existing fork tree: children spawned before attach won't fire
-     * the sched_process_fork tracepoint, so we walk /proc once here to
-     * capture them. Skipped in system_wide mode where the filter is a
-     * no-op anyway. */
-    if (!cfg.system_wide && cfg.num_target_pids > 0) {
-        int desc_fd = bpf_map__fd(skel->maps.descendant_tgids);
-        int total = 0;
-        for (__u32 i = 0; i < cfg.num_target_pids; i++) {
-            total += seed_descendants_from_proc(
-                desc_fd, (pid_t)cfg.target_pids[i], args.verbose);
-        }
-        if (args.verbose) {
-            fprintf(stderr,
-                    "info: descendant_tgids seeded with %d pre-existing tgid(s)\n",
-                    total);
-        }
+    /* ------- the processes of the target, in descendant_tgids ------- */
+    if (target.n > 0 &&
+        target_track(&target, bpf_map__fd(skel->maps.descendant_tgids)) != 0) {
+        intp_bpf__destroy(skel);
+        return 1;
     }
 
     /* ------- perf_event programs for llcmr ------- */
@@ -545,9 +445,9 @@ int main(int argc, char **argv)
      * system — including any co-runner injecting interference. */
     resctrl_group_t *rg = NULL;
     if (!args.no_resctrl && caps.resctrl_usable) {
-        if (args.num_pids > 0) {
-            rg = resctrl_target_group(GROUP_NAME, by_cgroup ? args.cgroup : NULL,
-                                      args.pids, (size_t)args.num_pids);
+        if (target.n > 0) {
+            rg = resctrl_target_group(GROUP_NAME, target.cgroup, target.pids,
+                                      (size_t)target.n);
         } else {
             rg = resctrl_use_root_group();
             if (!rg && args.verbose)
@@ -641,5 +541,6 @@ int main(int argc, char **argv)
     cache_counters_close(&llc);
     resctrl_destroy_group(rg);
     intp_bpf__destroy(skel);
+    target_free(&target);
     return 0;
 }

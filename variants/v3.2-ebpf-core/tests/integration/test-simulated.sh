@@ -44,8 +44,11 @@ printf 'llc_occupancy\nmbm_total_bytes\nmbm_local_bytes\n' > $RDT/info/L3_MON/mo
 echo 3000000 > $RDT/mon_data/mon_L3_00/llc_occupancy
 : > $RDT/mon_data/mon_L3_00/mbm_total_bytes
 : > $RDT/tasks
-mkdir "$CG" || exit 1
+mkdir -p "$CG"/{busy,idle}/x "$CG/empty" || exit 1
 trap cleanup EXIT
+# v3.3 measures by cgroup, v3 and v3.2 by process.
+by_pid=1
+"$BIN" --help | grep -q -e --exact && by_pid=0
 
 # start CGROUP COMMAND...: the command in the background, in that cgroup
 start()
@@ -84,19 +87,67 @@ $(cat "$out")"
 # What the target did while the group was made is not of the first interval.
 test_slow_start()
 {
-    local i
-    for ((i = 0; i < ($(nproc) + 1) / 2; i++)); do
-        start "$CG" bash -c 'while :; do :; done'
-    done
-    run --cgroup "$CG"
+    run --cgroup "$CG/busy/x"
     { between 4 45 55 && between 6 30 30; } || fail "mbw and llcocc of a cgroup:
 $(cat "$out")"
     between 7 25 75 || fail "cpu of a cgroup is not about 50 at every sample:
 $(cat "$out")"
 }
 
+# A target that does not exist is refused; the whole host was measured instead.
+test_bad_targets()
+{
+    refuse --cgroup "$CG/none"
+    refuse --cgroup /tmp
+    if [ $by_pid = 1 ]; then
+        refuse --cgroup "$CG/empty"
+        refuse --pids 999999999
+        refuse --pids "$$,x"
+    else
+        # A container may start later than its cgroup.
+        run --no-resctrl --cgroup "$CG/empty"
+        between 7 0 0 || fail "an empty cgroup:
+$(cat "$out")"
+    fi
+}
+
+refuse()
+{
+    local rc
+    run --no-resctrl "$@" 2> /dev/null
+    rc=$?
+    if [ $rc -ne 1 ] || [ -s "$out" ]; then
+        fail "exit $rc instead of 1, or samples: $*"
+    fi
+}
+
+# Every process of the target counts, and no other: those of the cgroups below
+# it, as in a container, and those after the first 64 of a list.
+test_every_process()
+{
+    run --no-resctrl --cgroup "$CG/busy"
+    between 7 25 75 || fail "cpu of a cgroup with its processes below it:
+$(cat "$out")"
+    run --no-resctrl --cgroup "$CG/idle"
+    between 7 0 10 || fail "cpu of an idle cgroup next to a busy one:
+$(cat "$out")"
+    [ $by_pid = 1 ] || return
+    run --no-resctrl --pids "$(IFS=,; echo "${idle[*]},${busy[*]}")"
+    between 7 25 75 || fail "cpu of a list of ${#idle[@]} idle processes and the busy ones:
+$(cat "$out")"
+}
+
+for ((i = 0; i < ($(nproc) + 1) / 2; i++)); do
+    start "$CG/busy/x" bash -c 'while :; do :; done'
+done
+busy=("${started[@]}")
+for ((i = 0; i < 70; i++)); do start "$CG/idle/x" sleep 100; done
+idle=("${started[@]:${#busy[@]}}")
+
 test_bandwidth_from_the_start
 test_slow_start
+test_bad_targets
+test_every_process
 
 [ "$fails" -eq 0 ] || exit 1
 echo "OK: test-simulated.sh"
