@@ -106,6 +106,32 @@ int procutil_read_netdev(netdev_entry_t *entries, size_t max)
     return procutil_read_netdev_at("/proc/net/dev", entries, max);
 }
 
+int procutil_read_all_netdev(const char *path, netdev_entry_t **out)
+{
+    netdev_entry_t *e = NULL;
+    *out = NULL;
+    for (size_t max = 32;; max *= 2) {
+        netdev_entry_t *p = realloc(e, max * sizeof(*e));
+        int n = p ? procutil_read_netdev_at(path, p, max) : -1;
+        e = p ? p : e;
+        if (n < 0) { free(e); return -1; }
+        if ((size_t)n < max) { *out = e; return n; }
+    }
+}
+
+int procutil_read_all_diskstats(diskstats_entry_t **out)
+{
+    diskstats_entry_t *e = NULL;
+    *out = NULL;
+    for (size_t max = 64;; max *= 2) {
+        diskstats_entry_t *p = realloc(e, max * sizeof(*e));
+        int n = p ? procutil_read_diskstats(p, max) : -1;
+        e = p ? p : e;
+        if (n < 0) { free(e); return -1; }
+        if ((size_t)n < max) { *out = e; return n; }
+    }
+}
+
 int procutil_read_cgroup_procs(const char *cgroup_path, pid_t *out, size_t max)
 {
     if (!cgroup_path || !out || max == 0) return 0;

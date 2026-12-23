@@ -65,9 +65,9 @@ int procutil_read_diskstats(diskstats_entry_t *entries, size_t max)
     return (int)n;
 }
 
-int procutil_read_netdev(netdev_entry_t *entries, size_t max)
+int procutil_read_netdev_at(const char *path, netdev_entry_t *entries, size_t max)
 {
-    FILE *f = fopen("/proc/net/dev", "r");
+    FILE *f = fopen(path, "r");
     if (!f) return -1;
     char line[512];
     /* Skip the two header lines. */
@@ -98,6 +98,37 @@ int procutil_read_netdev(netdev_entry_t *entries, size_t max)
     }
     fclose(f);
     return (int)n;
+}
+
+int procutil_read_netdev(netdev_entry_t *entries, size_t max)
+{
+    return procutil_read_netdev_at("/proc/net/dev", entries, max);
+}
+
+int procutil_read_all_netdev(const char *path, netdev_entry_t **out)
+{
+    netdev_entry_t *e = NULL;
+    *out = NULL;
+    for (size_t max = 32;; max *= 2) {
+        netdev_entry_t *p = realloc(e, max * sizeof(*e));
+        int n = p ? procutil_read_netdev_at(path, p, max) : -1;
+        e = p ? p : e;
+        if (n < 0) { free(e); return -1; }
+        if ((size_t)n < max) { *out = e; return n; }
+    }
+}
+
+int procutil_read_all_diskstats(diskstats_entry_t **out)
+{
+    diskstats_entry_t *e = NULL;
+    *out = NULL;
+    for (size_t max = 64;; max *= 2) {
+        diskstats_entry_t *p = realloc(e, max * sizeof(*e));
+        int n = p ? procutil_read_diskstats(p, max) : -1;
+        e = p ? p : e;
+        if (n < 0) { free(e); return -1; }
+        if ((size_t)n < max) { *out = e; return n; }
+    }
 }
 
 int procutil_read_proc_tasks(pid_t pid, pid_t *out, size_t max)
