@@ -47,6 +47,7 @@ static pid_t refused, ended;            /* a thread of another control group,
                                          * and one that is gone */
 static int  zeros;                      /* readings of cgroup.threads that
                                          * still show a thread that ended */
+static const char *fresh = "0\n";       /* the counts of a new group */
 
 static FILE *real_fopen(const char *path, const char *mode)
 {
@@ -172,8 +173,8 @@ __attribute__((weak)) int mkdir(const char *path, mode_t mode)
         mkdirat(AT_FDCWD, p, mode);
         snprintf(p, sizeof(p), "%s/mon_data/mon_L3_00", path);
         mkdirat(AT_FDCWD, p, mode);
-        put_counter(n_groups, "mbm_total_bytes", 0);
-        put_counter(n_groups, "llc_occupancy", 0);
+        put_text(n_groups, "mbm_total_bytes", fresh);
+        put_text(n_groups, "llc_occupancy", fresh);
         n_groups++;
     }
     return 0;
@@ -365,6 +366,35 @@ static int test_domains(void)
     return 0;
 }
 
+/* On AMD a new group has no counts before its first traffic. */
+static int test_idle_target(void)
+{
+    ASSERT(put_resctrl() == 0 && sandbox_dir("/proc") == 0);
+    put_process(1000, 1, 0, 0, 0);
+    target.pids[0] = 1000;
+    target.n_pids  = 1;
+    intp_target_set(&target);
+    fresh = "Unavailable\n";
+    metric_t *bw = start(metric_mbw(), "resctrl_mbm");
+    metric_t *oc = start(metric_llcocc(), "resctrl");
+    ASSERT(bw && oc);
+    ASSERT(isnan(sample(bw, 1)) && isnan(sample(oc, 0)));
+    put_counter(group_of[1000], "mbm_total_bytes", 250000);
+    put_counter(group_of[1000], "llc_occupancy", 400000);
+    ASSERT(isnan(sample(bw, 1)) && near(sample(oc, 0), 40.0));
+    put_counter(group_of[1000], "mbm_total_bytes", 500000);
+    ASSERT(near(sample(bw, 1), 25.0));
+    metric_cleanup(bw);
+    metric_cleanup(oc);
+
+    /* The default group always has counts. */
+    target.n_pids = 0;
+    intp_target_set(&target);
+    put_text(0, "mbm_total_bytes", fresh);
+    ASSERT(start(bw, "resctrl_mbm") == NULL);
+    return 0;
+}
+
 /* The threads first, first + 1, ... in the file of a cgroup. */
 static void put_threads(const char *path, pid_t first, int n)
 {
@@ -417,6 +447,7 @@ int main(void)
     static const struct { const char *name; int (*fn)(void); } cases[] = {
         { "process tree", test_process_tree },
         { "L3 domains", test_domains },
+        { "idle target", test_idle_target },
         { "cgroup", test_cgroup },
     };
     int n = (int)(sizeof(cases) / sizeof(cases[0])), skipped = 0;

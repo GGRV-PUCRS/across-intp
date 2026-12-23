@@ -66,7 +66,9 @@ static int resctrl_init_(void)
                                      st.group, sizeof(st.group)) != 0)
         return -1;
     long b = resctrl_read_llc_occupancy(st.group, &st.fewest);
-    if (b < 0) { resctrl_target_group_release(); return -1; }
+    /* On AMD the group of a target has no count before its first traffic. */
+    int  idle = st.fewest > 0 && t && (t->n_pids > 0 || t->cgroup_path);
+    if (b < 0 && !idle) { resctrl_target_group_release(); return -1; }
     st.llc_size_bytes = resolve_llc_bytes();
     st.valid = 1;
     return 0;

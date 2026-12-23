@@ -64,7 +64,9 @@ static int resctrl_init_(void)
                                      mb.group, sizeof(mb.group)) != 0)
         return -1;
     long b = resctrl_read_mbm_total(mb.group, &mb.without);
-    if (b < 0) { resctrl_target_group_release(); return -1; }
+    /* On AMD the group of a target has no count before its first traffic. */
+    int  idle = mb.without > 0 && t && (t->n_pids > 0 || t->cgroup_path);
+    if (b < 0 && !idle) { resctrl_target_group_release(); return -1; }
     mb.prev_bytes = b;
     mb.fewest     = mb.without;
     mb.max_bps    = resolve_mem_bw_bps();
