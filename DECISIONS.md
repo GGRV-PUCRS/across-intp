@@ -1982,31 +1982,52 @@ compared one by one.
 *D35 corrected: app13 loses cache events too.* D35 says that only app11 and
 app17 lose part of them in v3.3. Here `perf stat` counted the same two
 events of the same cgroup while the profiler ran. Share that v3.3 counted,
-two runs of each load, with the kernel's limit at 20,000 samples per second:
+over two runs of each load (six of app13 alone), with the kernel's limit at
+20,000 samples per second:
 
 | Load | references | misses | `llcmr` of v3.3 | `llcmr` of `perf stat` |
 | --- | ---: | ---: | ---: | ---: |
 | app05 | 100 to 101 % | 100 to 101 % | 97 | 97 |
 | app11 | 58 to 59 % | 93 to 94 % | 40 to 41 | 25 to 26 |
-| app13 | 45 % | 32 % | 57 | 79 |
+| app13 | 42 to 52 % | 32 to 38 % | 57 to 63 | 78 to 83 |
+| app13 next to app05 | 79 to 86 % | 74 to 83 % | 71 to 74 | 74 to 79 |
 | app17, run at 1 GB/s | 100 % | 100 % | 94 | 94 |
 | app17, run at 4 to 16 GB/s | 57 % | 57 % | 100 | 99 |
 
-The limit makes v3.3 lose more references than misses, as in app11. In app13
-it is the other way round, so there is another cause too, which was not
-looked for. The eBPF engine of intp 0.12.0 counts instead of sampling and
-had 98 to 102 % of both events in app05, app11 and app13. In app17, which
-changes within a second, its two runs had 98 and 120 % (`perf stat` itself
-was counted 79 % of the time there).
+The limit explains the loss of app13. It has few events on average, but
+they come in bursts: a CPU reaches 100 M per second for some milliseconds,
+and the limit lets 20 M pass, at 1,000 events per sample. Applied to the
+counts of each CPU in steps of 5 ms, it leaves 32 to 34 % of the misses and
+44 % of the references. app05 slows the bursts down to 38 M per second at
+most, so less is lost.
+
+The eBPF engine of intp 0.12.0 counts instead of sampling and had 98 to
+102 % of both events in app05, app11 and app13. In app17, which changes
+within a second, its two runs had 98 and 120 % (`perf stat` itself was
+counted 79 % of the time there).
 
 In the campaign, v3.3 reads `membw_est` of app13 lower than v2.1 in four of
 the five host deployments: 55 against 94 MB/s on bare metal, 48 against 52
 in Docker, 64 against 97 in Podman and 66 against 85 in Incus. In k3s it is
-64 against 59. Its `llcmr` is 12 or 13 against 14 to 17. Part of this can be
-the load itself, whose v2.1 runs are of another day (D36). No conclusion of
-the article changes: with the values of v2.1 for the three loads, the rank
-correlations of D35 are 0.86 and 0.82, as with two. The real applications
-app19 to app21 agree within 9 %.
+64 against 59. Its `llcmr` is 12 or 13 against 14 to 17. The load has a part
+in it: on bare metal the host counted 19 % fewer misses too in the runs of
+v3.3. Relative to the misses of the host, the mean `membw_est` of v3.3 is 17
+to 24 % lower than that of v2.1 in the four, and equal in k3s. The same
+comparison over all loads, deployments and stages of the archive shows no
+fourth load.
+
+Next to app05 both variants read the same for app13: 82.5 and 81.5 MB/s on
+bare metal, and 74.5 in Docker. So its change under colocation reads too
+high in v3.3, and on bare metal it has the opposite sign: from 94 to 82.5
+in v2.1 (Cliff's delta of -0.97) and from 55 to 81.5 in v3.3 (1.00).
+`docs/reports/w5-victim-delta.md` has both.
+
+No conclusion of the article changes. With the values of v2.1 for the three
+loads, the rank correlations of D35 are 0.86 and 0.82, as with two. The text
+does not use that change of app13, and with the values of v2.1 the two
+figures of the colocation effects have the same pixels, since they show the
+median over the five victims. The real applications app19 to app21 agree
+within 9 %.
 
 *Effect on the archives: no published value changes* for items 1 to 20.
 
