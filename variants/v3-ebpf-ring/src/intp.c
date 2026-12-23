@@ -22,20 +22,18 @@
 #include <bpf/libbpf.h>
 #include <dirent.h>
 #include <errno.h>
-#include <linux/perf_event.h>
 #include <math.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/ioctl.h>
-#include <sys/syscall.h>
 #include <sys/types.h>
 #include <time.h>
 #include <unistd.h>
 
 #include "intp.bpf.h"
 #include "intp.skel.h"
+#include "cache_counters.h"
 #include "intp_args.h"
 
 #include "../detect/detect.h"
@@ -252,89 +250,6 @@ static int handle_event(void *ctx, void *data, size_t size)
         break;
     }
     return 0;
-}
-
-/* ------------------------------------------------------------------ perf_event for llcmr */
-
-typedef struct {
-    int *fds;
-    int  n_fds;
-    struct bpf_link **links;
-} perf_attach_t;
-
-static long sys_perf_event_open(struct perf_event_attr *a,
-                                pid_t pid, int cpu, int group_fd,
-                                unsigned long flags)
-{
-    return syscall(__NR_perf_event_open, a, pid, cpu, group_fd, flags);
-}
-
-static int open_cache_counters(struct bpf_program *prog,
-                               unsigned long cache_result,
-                               perf_attach_t *out,
-                               int n_cpus, int verbose)
-{
-    out->fds   = calloc(n_cpus, sizeof(int));
-    out->links = calloc(n_cpus, sizeof(struct bpf_link *));
-    out->n_fds = 0;
-    if (!out->fds || !out->links) return -1;
-
-    struct perf_event_attr attr;
-    memset(&attr, 0, sizeof(attr));
-    attr.type   = PERF_TYPE_HW_CACHE;
-    attr.size   = sizeof(attr);
-    attr.config = (PERF_COUNT_HW_CACHE_LL)
-                | (PERF_COUNT_HW_CACHE_OP_READ << 8)
-                | (cache_result << 16);
-    /* sample_period was 10000 — too high for cache-friendly workloads that
-     * never accumulate enough events within the 1Hz sample interval, leaving
-     * llcmr=0 even though the counter is being incremented. Lower to 1000
-     * so even ~1k LLC events/sec triggers at least one BPF invocation per
-     * interval. The accumulated value is still scaled by sample_period in
-     * userspace, so the absolute count stays correct. */
-    attr.sample_period = 1000;
-    attr.wakeup_events = 1;
-    attr.disabled      = 0;
-
-    int opened = 0;
-    for (int cpu = 0; cpu < n_cpus; cpu++) {
-        int fd = (int)sys_perf_event_open(&attr, -1, cpu, -1, 0UL);
-        if (fd < 0) {
-            if (verbose)
-                fprintf(stderr,
-                        "warn: perf_event_open on cpu %d failed: %s\n",
-                        cpu, strerror(errno));
-            continue;
-        }
-        struct bpf_link *link = bpf_program__attach_perf_event(prog, fd);
-        if (!link) {
-            if (verbose)
-                fprintf(stderr,
-                        "warn: attach perf_event on cpu %d failed: %s\n",
-                        cpu, strerror(errno));
-            close(fd);
-            continue;
-        }
-        out->fds[opened]   = fd;
-        out->links[opened] = link;
-        opened++;
-    }
-    out->n_fds = opened;
-    return opened > 0 ? 0 : -1;
-}
-
-static void close_cache_counters(perf_attach_t *p)
-{
-    if (!p) return;
-    for (int i = 0; i < p->n_fds; i++) {
-        if (p->links[i]) bpf_link__destroy(p->links[i]);
-        if (p->fds[i] >= 0) close(p->fds[i]);
-    }
-    free(p->fds);
-    free(p->links);
-    p->fds = NULL;
-    p->links = NULL;
-    p->n_fds = 0;
 }
 
 /* ------------------------------------------------------------------ cgroup -> PID list */
@@ -612,22 +527,14 @@ int main(int argc, char **argv)
     }
 
     /* ------- perf_event programs for llcmr ------- */
-    perf_attach_t perf_refs = {0}, perf_miss = {0};
-    if (!args.no_perf_events) {
-        int n_cpus = detect_num_cores();
-        if (open_cache_counters(skel->progs.perf_llc_refs,
-                                PERF_COUNT_HW_CACHE_RESULT_ACCESS,
-                                &perf_refs, n_cpus, args.verbose) != 0
-            && args.verbose) {
-            fprintf(stderr, "warn: no LLC-refs counters opened\n");
-        }
-        if (open_cache_counters(skel->progs.perf_llc_misses,
-                                PERF_COUNT_HW_CACHE_RESULT_MISS,
-                                &perf_miss, n_cpus, args.verbose) != 0
-            && args.verbose) {
-            fprintf(stderr, "warn: no LLC-miss counters opened\n");
-        }
-    }
+    cache_counters_t llc = {0};
+    if (!args.no_perf_events
+        && cache_counters_open(&llc, skel->progs.perf_llc_refs,
+                               skel->progs.perf_llc_misses, -1,
+                               CACHE_COUNTERS_WAKEUP
+                               | (args.verbose ? CACHE_COUNTERS_VERBOSE : 0)) != 0
+        && args.verbose)
+        fprintf(stderr, "warn: no cache counters; llcmr will read '--'\n");
 
     /* ------- resctrl for mbw / llcocc -------
      * With explicit --pid (or --cgroup): create our own mon_group and assign
@@ -660,8 +567,7 @@ int main(int argc, char **argv)
                          handle_event, NULL, NULL);
     if (!rb) {
         fprintf(stderr, "failed to create ring_buffer: %s\n", strerror(errno));
-        close_cache_counters(&perf_refs);
-        close_cache_counters(&perf_miss);
+        cache_counters_close(&llc);
         resctrl_destroy_group(rg);
         intp_bpf__destroy(skel);
         return 1;
@@ -697,6 +603,7 @@ int main(int argc, char **argv)
 
         intp_sample_t sample;
         compute_sample(&state, &caps, tick_elapsed, caps.num_cores, &sample);
+        if (llc.n == 0) sample.llcmr = NAN;     /* not a ratio of 0 (D34) */
 
         if (rg) {
             sample.mbw    = resctrl_read_mbm_delta(rg, &caps, tick_elapsed);
@@ -725,8 +632,7 @@ int main(int argc, char **argv)
 
     /* ------- cleanup ------- */
     ring_buffer__free(rb);
-    close_cache_counters(&perf_refs);
-    close_cache_counters(&perf_miss);
+    cache_counters_close(&llc);
     resctrl_destroy_group(rg);
     intp_bpf__destroy(skel);
     return 0;

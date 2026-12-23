@@ -49,6 +49,7 @@ VMLINUX_H   := $(SRC_DIR)/vmlinux.h
 
 USER_SRCS   := $(SRC_DIR)/intp_agg.c $(SRC_DIR)/intp_agg_args.c \
                $(SRC_DIR)/cgroup_cap.c $(SRC_DIR)/idset.c \
+               $(SRC_DIR)/cache_counters.c \
                $(RESCTRL_DIR)/resctrl.c $(DETECT_DIR)/detect.c
 USER_OBJS   := $(USER_SRCS:.c=.o)
 
@@ -102,12 +103,17 @@ skeleton: $(BPF_SKEL)
 
 # Step 4: userspace objects depend on the skeleton.
 $(SRC_DIR)/intp_agg.o: $(SRC_DIR)/intp_agg.c $(BPF_SKEL) $(SRC_DIR)/intp_agg.bpf.h \
-                       $(SRC_DIR)/intp_agg_args.h $(RESCTRL_DIR)/resctrl.h \
-                       $(DETECT_DIR)/detect.h
+                       $(SRC_DIR)/intp_agg_args.h $(SRC_DIR)/cache_counters.h \
+                       $(RESCTRL_DIR)/resctrl.h $(DETECT_DIR)/detect.h
 	@echo "  CC       $@"
 	@$(CC) $(CFLAGS) $(INCLUDES) -c $< -o $@
 
 $(SRC_DIR)/intp_agg_args.o: $(SRC_DIR)/intp_agg_args.c $(SRC_DIR)/intp_agg_args.h
+	@echo "  CC       $@"
+	@$(CC) $(CFLAGS) $(INCLUDES) -c $< -o $@
+
+$(SRC_DIR)/cache_counters.o: $(SRC_DIR)/cache_counters.c \
+                             $(SRC_DIR)/cache_counters.h
 	@echo "  CC       $@"
 	@$(CC) $(CFLAGS) $(INCLUDES) -c $< -o $@
 
@@ -153,6 +159,9 @@ test-unit:
 	@$(UNIT_CC) -o tests/unit/test-resctrl \
 	  tests/unit/test-resctrl.c $(RESCTRL_DIR)/resctrl.c $(SRC_DIR)/idset.c -ldl
 	@./tests/unit/test-resctrl
+	@$(UNIT_CC) -o tests/unit/test-cache-counters \
+	  tests/unit/test-cache-counters.c $(SRC_DIR)/cache_counters.c -ldl
+	@./tests/unit/test-cache-counters
 
 test-full: $(BINARY) test-unit
 	@bash tests/integration/test-load-attach.sh

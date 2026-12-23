@@ -36,21 +36,19 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
-#include <linux/perf_event.h>
 #include <math.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/ioctl.h>
 #include <sys/stat.h>
-#include <sys/syscall.h>
 #include <sys/types.h>
 #include <time.h>
 #include <unistd.h>
 
 #include "intp_agg.bpf.h"
 #include "intp_agg.skel.h"
+#include "cache_counters.h"
 #include "cgroup_cap.h"
 #include "intp_agg_args.h"
 
@@ -251,125 +249,6 @@ static int read_proc_stat_steal(unsigned long long *steal,
     }
     fclose(f);
     return rc;
-}
-
-/* ------------------------------------------------------------------ perf_event for llcmr */
-
-typedef struct {
-    int *fds;
-    int  n_fds;
-    struct bpf_link **links;
-} perf_attach_t;
-
-static long sys_perf_event_open(struct perf_event_attr *a,
-                                pid_t pid, int cpu, int group_fd,
-                                unsigned long flags)
-{
-    return syscall(__NR_perf_event_open, a, pid, cpu, group_fd, flags);
-}
-
-/* Open one HW_CACHE_LL counter per CPU and attach prog to each. When
- * cgroup_fd >= 0 the counter is opened in cgroup mode (PERF_FLAG_PID_CGROUP,
- * pid==cgroup_fd) so it only accrues while a task of that cgroup is on-CPU
- * -- the per-cgroup llcmr attribution (DESIGN §4). Otherwise it is opened
- * system-wide (pid=-1), matching V3.2. */
-static int open_cache_counters(struct bpf_program *prog,
-                               unsigned long cache_result,
-                               perf_attach_t *out,
-                               int n_cpus, int cgroup_fd, int verbose)
-{
-    out->fds   = calloc((size_t)n_cpus, sizeof(int));
-    out->links = calloc((size_t)n_cpus, sizeof(struct bpf_link *));
-    out->n_fds = 0;
-    if (!out->fds || !out->links) return -1;
-
-    struct perf_event_attr attr;
-    memset(&attr, 0, sizeof(attr));
-    attr.type   = PERF_TYPE_HW_CACHE;
-    attr.size   = sizeof(attr);
-    attr.config = (PERF_COUNT_HW_CACHE_LL)
-                | (PERF_COUNT_HW_CACHE_OP_READ << 8)
-                | (cache_result << 16);
-    /* Match V3: sample_period 1000 so even ~1k LLC events/sec trigger at
-     * least one BPF invocation per interval. The kernel-side increment
-     * scales by sample_period so the absolute count stays correct. */
-    attr.sample_period = 1000;
-    /* wakeup_events deliberately NOT set (D11, 2026-06-11): the attached
-     * BPF program handles every overflow and the counts live in the
-     * counter maps -- nothing ever consumes this perf fd, so per-overflow
-     * wakeups are pure waste (~6.7k ctxsw/s on a hybrid client CPU,
-     * 6.84x on the amplification gate; invisible on the Sapphire Rapids
-     * testbed). Metric values are unchanged: the handler still runs per
-     * overflow, scaled by the period. */
-    attr.disabled      = 0;
-
-    pid_t pid_arg        = cgroup_fd >= 0 ? (pid_t)cgroup_fd : -1;
-    unsigned long flags  = cgroup_fd >= 0 ? PERF_FLAG_PID_CGROUP : 0UL;
-
-    /* vm-guest fallback (C25/P5): the model-specific LL-read events are <not
-     * supported> under a KVM vPMU even with pmu=on, while the ARCHITECTURAL
-     * PERF_COUNT_HW_CACHE_REFERENCES/_MISSES are virtualized (and match the W4
-     * ground-truth). Probe the LL event on cpu 0; if it cannot open, switch all
-     * CPUs to the architectural event (raise sample_period: it is much higher
-     * rate, and the BPF side scales by the period so counts stay correct).
-     * bare/host keeps the LL events -- the probe succeeds there. */
-    {
-        int probe = (int)sys_perf_event_open(&attr, pid_arg, 0, -1, flags);
-        if (probe < 0) {
-            attr.type   = PERF_TYPE_HARDWARE;
-            attr.config = (cache_result == PERF_COUNT_HW_CACHE_RESULT_MISS)
-                        ? PERF_COUNT_HW_CACHE_MISSES
-                        : PERF_COUNT_HW_CACHE_REFERENCES;
-            attr.sample_period = 100000;
-            if (verbose)
-                fprintf(stderr, "warn: HW_CACHE LL perf unsupported (vPMU?); "
-                        "using architectural cache %s\n",
-                        cache_result == PERF_COUNT_HW_CACHE_RESULT_MISS
-                        ? "misses" : "references");
-        } else {
-            close(probe);
-        }
-    }
-
-    int opened = 0;
-    for (int cpu = 0; cpu < n_cpus; cpu++) {
-        int fd = (int)sys_perf_event_open(&attr, pid_arg, cpu, -1, flags);
-        if (fd < 0) {
-            if (verbose)
-                fprintf(stderr,
-                        "warn: perf_event_open on cpu %d failed: %s\n",
-                        cpu, strerror(errno));
-            continue;
-        }
-        struct bpf_link *link = bpf_program__attach_perf_event(prog, fd);
-        if (!link) {
-            if (verbose)
-                fprintf(stderr,
-                        "warn: attach perf_event on cpu %d failed: %s\n",
-                        cpu, strerror(errno));
-            close(fd);
-            continue;
-        }
-        out->fds[opened]   = fd;
-        out->links[opened] = link;
-        opened++;
-    }
-    out->n_fds = opened;
-    return opened > 0 ? 0 : -1;
-}
-
-static void close_cache_counters(perf_attach_t *p)
-{
-    if (!p) return;
-    for (int i = 0; i < p->n_fds; i++) {
-        if (p->links[i]) bpf_link__destroy(p->links[i]);
-        if (p->fds[i] >= 0) close(p->fds[i]);
-    }
-    free(p->fds);
-    free(p->links);
-    p->fds = NULL;
-    p->links = NULL;
-    p->n_fds = 0;
 }
 
 /* ------------------------------------------------------------------ aggregate snapshot */
@@ -957,25 +836,15 @@ int main(int argc, char **argv)
     }
 
     /* ------- perf_event programs for llcmr (cgroup mode when targeted) ------- */
-    perf_attach_t perf_refs = {0}, perf_miss = {0};
-    if (!args.no_perf_events) {
-        int n_cpus = detect_num_cores();
-        int perf_cgroup_fd = (have_cgroup && cgroup_fd >= 0) ? cgroup_fd : -1;
-        if (open_cache_counters(skel->progs.perf_llc_refs,
-                                PERF_COUNT_HW_CACHE_RESULT_ACCESS,
-                                &perf_refs, n_cpus, perf_cgroup_fd,
-                                args.verbose) != 0
-            && args.verbose) {
-            fprintf(stderr, "warn: no LLC-refs counters opened\n");
-        }
-        if (open_cache_counters(skel->progs.perf_llc_misses,
-                                PERF_COUNT_HW_CACHE_RESULT_MISS,
-                                &perf_miss, n_cpus, perf_cgroup_fd,
-                                args.verbose) != 0
-            && args.verbose) {
-            fprintf(stderr, "warn: no LLC-miss counters opened\n");
-        }
-    }
+    cache_counters_t llc = {0};
+    if (!args.no_perf_events
+        && cache_counters_open(&llc, skel->progs.perf_llc_refs,
+                               skel->progs.perf_llc_misses,
+                               (have_cgroup && cgroup_fd >= 0) ? cgroup_fd : -1,
+                               CACHE_COUNTERS_ARCH
+                               | (args.verbose ? CACHE_COUNTERS_VERBOSE : 0)) != 0
+        && args.verbose)
+        fprintf(stderr, "warn: no cache counters; llcmr will read '--'\n");
 
     /* ------- resctrl for mbw / llcocc -------
      * RDT, not eBPF (DESIGN §4): a targeted run gets its own mon_group with
@@ -1121,6 +990,7 @@ int main(int argc, char **argv)
         intp_sample_t sample;
         compute_sample(&delta_c, &delta_g, &caps, interval_real,
                        caps.num_cores, cpu_basis, vm_netp_pct, &sample);
+        if (llc.n == 0) sample.llcmr = NAN;     /* not a ratio of 0 (D34) */
 
         /* ------- VM-portable block (C26 / DESIGN §10). schedlat is already
          * filled by compute_sample from the BPF counter; here we add the five
@@ -1147,12 +1017,11 @@ int main(int argc, char **argv)
              * llc_misses counter, which falls back to the architectural
              * cache-misses event in a vPMU guest (so this survives in-guest
              * where the LL-read llcmr does not). Emits "--" (NaN), never a fake
-             * 0, when the miss counter never opened (--no-perf-events, or
+             * 0, when the counters never opened (--no-perf-events, or
              * perf_event_open failed) so llc_misses would be a permanent 0. */
             unsigned long long miss =
                 have_cgroup ? delta_c.llc_misses : delta_g.llc_misses;
-            int membw_ok = !args.no_perf_events && perf_miss.n_fds > 0;
-            sample.membw_est = (membw_ok && interval_real > 0.0)
+            sample.membw_est = (llc.n > 0 && interval_real > 0.0)
                 ? ((double)miss * 64.0 / interval_real) / 1e6 : NAN;
 
             /* scheduling-regime rates (psp + idle_preempt; psp is not Volpert's
@@ -1257,8 +1126,7 @@ int main(int argc, char **argv)
     }
 
     /* ------- cleanup ------- */
-    close_cache_counters(&perf_refs);
-    close_cache_counters(&perf_miss);
+    cache_counters_close(&llc);
     if (skb_egress_link)  bpf_link__destroy(skb_egress_link);
     if (skb_ingress_link) bpf_link__destroy(skb_ingress_link);
     if (cgroup_fd >= 0)   close(cgroup_fd);
