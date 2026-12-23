@@ -929,7 +929,8 @@ item 4 states.
    cgroup, whose PIDs v2 reads at start, and v2.1 opens cgroup-mode
    events per CPU. Only the SBAC-PAD overhead runs of v2
    (`overhead/bare/v2`, 36 runs) were system-wide; their cost covers one
-   event pair instead of one per CPU.
+   event pair instead of one per CPU. *Corrected by D34:* the HiBench runs
+   of v2 were system-wide too.
 
 2. **llcocc denominator on multi-socket hosts (v3, v3.2, v3.3).**
    `resctrl_read_llcocc()` divided the occupancy summed over every L3
@@ -1503,6 +1504,13 @@ re-measured, and releases and DOIs stay as they are.
   0.96 as published and 0.995 without `app11b_tcp_veth`. The r of their
   whole fingerprints is 0.910 as published and 0.915 with v3.2's value in
   that cell.
+- **HiBench `llcmr` of v2: CPU 0 alone (corrects D27, item 1).** That item
+  says that every published metric row had a cgroup or PID target.
+  `run-hibench-subset.sh` passes none, so the 504 HiBench captures of v2
+  are system-wide (`cpu=procfs_system`), and v2 counted the cache events of
+  CPU 0 only until v0.2.3. Its `llcmr` is 14.1 on average over the 42
+  cells, where v0.2 and v3.2 both read 24.6. The r between v2 and v3.2 is
+  0.43, as published; between v0.2 and v3.2 it is 0.87.
 - **JSA `netp` of v2.1: 99 in one cell.** `app21_cs_imanalytics` in the KVM
   guest reads 99 in 96 of 1,428 samples, eight in each of its 12 runs, and
   0 in all the others; v3.3 reads 0 throughout. The container of that batch
