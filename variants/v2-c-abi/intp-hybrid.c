@@ -298,6 +298,23 @@ static void timespec_add_sec(struct timespec *ts, double secs)
     }
 }
 
+/* Read every metric, in the order of the output. metric_read fills UNAVAILABLE
+ * ("--") for any without an active backend. */
+static void read_all(metric_t **all, int n_metrics, metric_sample_t samples[7],
+                     metric_t **port, int n_port, metric_sample_t *port_samples,
+                     double interval_sec)
+{
+    for (int i = 0; i < 7; i++) {
+        metric_t *m = NULL;
+        for (int j = 0; j < n_metrics; j++)
+            if (strcmp(all[j]->metric_name, metric_order_names[i]) == 0)
+                m = all[j];
+        metric_read(m, &samples[i], interval_sec);
+    }
+    for (int i = 0; i < n_port; i++)
+        metric_read(port[i], &port_samples[i], interval_sec);
+}
+
 int main(int argc, char *argv[])
 {
     intp_target_t target;
@@ -493,10 +510,18 @@ int main(int argc, char *argv[])
     }
     if (is_tsv && want_header) emit_header_tsv(stdout, want_portable);
 
+    metric_sample_t samples[7];
+    metric_sample_t port_samples[INTP_N_PORTABLE];
     struct timespec start, wake;
     clock_gettime(CLOCK_MONOTONIC, &start);
     wake = start;
     timespec_add_sec(&wake, interval_sec);
+
+    /* Start the first interval now, for every metric at once. A backend takes
+     * its baseline when it starts, but opening the counters of a process with
+     * many threads takes a while: the first sample covered more than an
+     * interval, and read high (D34). The values read here are discarded. */
+    read_all(all, n_metrics, samples, port, n_port, port_samples, interval_sec);
 
     while (g_running) {
         if (clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &wake, NULL) != 0) {
@@ -509,20 +534,8 @@ int main(int argc, char *argv[])
         double t = (double)(now.tv_sec - start.tv_sec)
                  + (double)(now.tv_nsec - start.tv_nsec) / 1.0e9;
 
-        metric_sample_t samples[7];
-        for (int i = 0; i < 7; i++) {
-            metric_t *m = NULL;
-            for (int j = 0; j < n_metrics; j++)
-                if (strcmp(all[j]->metric_name, metric_order_names[i]) == 0)
-                    m = all[j];
-            metric_read(m, &samples[i], interval_sec);
-        }
-
-        /* Portable metrics in canonical order; metric_read fills UNAVAILABLE
-         * ("--") for any with no active backend. */
-        metric_sample_t port_samples[INTP_N_PORTABLE];
-        for (int i = 0; i < n_port; i++)
-            metric_read(port[i], &port_samples[i], interval_sec);
+        read_all(all, n_metrics, samples, port, n_port, port_samples,
+                 interval_sec);
 
         if (is_tsv)  emit_tsv(stdout, samples, port_samples, n_port);
         if (is_json) emit_json(stdout, samples, t, port_samples, n_port);
