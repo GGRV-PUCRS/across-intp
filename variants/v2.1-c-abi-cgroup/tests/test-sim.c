@@ -138,7 +138,10 @@ static int test_partition(void)
     intp_target_set(&t);
     metric_t *m = start(metric_blk(), "sysfs");
     ASSERT(m != NULL);
-    ASSERT(!isnan(sample(m)));
+    /* 3 requests in flight, and busy for 200 ms more. */
+    ASSERT(sandbox_write("/tmp/dev/sda/sda1/stat",
+                         "1 0 2 3 4 0 5 6 3 1200 7\n") == 0);
+    ASSERT(near(sample(m), 20.0));
     return 0;
 }
 

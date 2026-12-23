@@ -247,11 +247,13 @@ static unsigned long read_sysfs_io_ticks(const char *path)
 {
     FILE *f = fopen(path, "r");
     if (!f) return 0;
-    unsigned long a, b, c, d, e, g, h, i, j, k;
-    int n = fscanf(f, "%lu %lu %lu %lu %lu %lu %lu %lu %lu %lu",
-                   &a, &b, &c, &d, &e, &g, &h, &i, &j, &k);
+    /* The 10th field is io_ticks. The 9th, which this returned, is the number
+     * of requests in flight (D35). */
+    unsigned long v[10];
+    int n = 0;
+    while (n < 10 && fscanf(f, "%lu", &v[n]) == 1) n++;
     fclose(f);
-    return n >= 10 ? j : 0;     /* j = io_ticks */
+    return n == 10 ? v[9] : 0;
 }
 
 static int sysfs_init(void)
