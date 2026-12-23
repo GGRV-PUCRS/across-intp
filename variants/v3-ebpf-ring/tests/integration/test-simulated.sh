@@ -104,6 +104,8 @@ test_bad_targets()
         refuse --pids 999999999
         refuse --pids "$$,x"
     else
+        "$BIN" --pids 1 --list-capabilities 2>&1 | grep -q 'no effect' ||
+            fail "no word on --pids"
         # A container may start later than its cgroup.
         run --no-resctrl --cgroup "$CG/empty"
         between 7 0 0 || fail "an empty cgroup:

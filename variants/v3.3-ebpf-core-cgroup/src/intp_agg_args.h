@@ -16,11 +16,7 @@
 #include <stdio.h>
 #include <sys/types.h>
 
-#include "intp_agg.bpf.h"     /* INTP_MAX_PIDS */
-
 typedef struct {
-    pid_t  pids[INTP_MAX_PIDS];
-    int    num_pids;
     const char *cgroup;
 
     double interval_sec;    /* default 1.0 */

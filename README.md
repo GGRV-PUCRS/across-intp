@@ -765,9 +765,7 @@ byte-compatible with ebpf-ring.
 ```bash
 cd variants/v3.3-ebpf-core-cgroup
 make
-# system-wide / per-PID (like v3.2):
-sudo ./intp-ebpf-core-cgroup --pids <PID> --interval <seconds>
-# per-cgroup (child-inclusive) -- e.g. a container's cgroup:
+# per-cgroup (child-inclusive) -- e.g. a container's cgroup; --pids has no effect:
 sudo ./intp-ebpf-core-cgroup --cgroup /sys/fs/cgroup/<path> --interval <seconds>
 # container alias / VM guest:
 sudo ./intp-ebpf-core-cgroup --target-container /sys/fs/cgroup/<path> --interval <seconds>

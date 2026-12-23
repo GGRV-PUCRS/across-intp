@@ -32,10 +32,6 @@
 #include <linux/types.h>
 #endif
 
-/* Retained for the userspace --pids buffer (intp_args_t) and the resctrl
- * PID-assignment path; the in-kernel PID filter loop is gone in V3.3. */
-#define INTP_MAX_PIDS        64
-
 /* Upper bound on tracked cgroup ids in the per-cgroup hash. A single
  * --cgroup run uses exactly one slot (target_cgid); the headroom is for the
  * DESIGN §6 "attribute every cgroup at once" generalization (the IADA
