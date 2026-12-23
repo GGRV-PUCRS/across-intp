@@ -166,9 +166,23 @@ change.
 The four D31 rows and the D32 row of the first table are the whole change. To
 do after the release that carries them:
 
-- [x] Its version DOI in Data availability and in the Supplementary S2 item on the `llcocc` estimate: v0.2.7, 10.5281/zenodo.25218281, which is also the code the manuscript now cites.
+- [x] Its version DOI in Data availability and in the Supplementary S2 item on the `llcocc` estimate: v0.2.7, 10.5281/zenodo.25218281, which was also the code the manuscript cited until v0.2.8 (D37).
 - [x] Replace `fig_cadence.pdf` (Figure 8, also `submission/figures/Figure_8.pdf`), `fig_anomaly.pdf` and `figA_anomaly_v33.pdf` (Figure S2) in the manuscript's `figs/` with the release's renders; the other figures do not change (DECISIONS.md D31 and D32).
 - [x] Recompile the Supplementary Material and replace `submission/Supplementary_Material.pdf`.
+
+## v0.2.8 (C38, D34 to D37): release referenced by the revised manuscript
+
+| Section | Manuscript text | Source |
+|---|---|---|
+| Data availability, reference list | code: release v0.2.8, version DOI 10.5281/zenodo.25579627; data: unchanged, the v0.2.1 record | D37 |
+| Section 4.2 and Table 2 | five defects of the conference releases, with two more: `llcmr` of v2 on one thread, `cpu` of v3.2 credited at switch-out | D27 item 5, D34 item 2, D36 |
+| Section 6.1.1; Figures 9, S2 and S4; Section S3 | `mbw` and `llcocc` of the C variant in Incus were not measured, and are shown as unavailable | C38, F2 in Incus |
+| Section 6.4.1; Section S2, item (xvii) | a network workload under both variants, on the campaign and on a second host | D36 |
+| Section 7; Section S2, item (xvi) | the eBPF variant samples cache events, and loses part of them in two workloads | D35 |
+| Table S4 | correlation between the conference releases with the readings of each defect left out | D36 |
+
+Figures 9 (`fig_claimclass.pdf`), S2 (`fig_anomaly.pdf`) and S4
+(`fig_availability.pdf`) change; the others are pixel-identical to v0.2.7.
 
 ## Not requiring any `.tex` change
 
