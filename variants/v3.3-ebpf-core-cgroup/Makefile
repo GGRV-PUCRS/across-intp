@@ -111,7 +111,12 @@ $(SRC_DIR)/intp_agg_args.o: $(SRC_DIR)/intp_agg_args.c $(SRC_DIR)/intp_agg_args.
 	@echo "  CC       $@"
 	@$(CC) $(CFLAGS) $(INCLUDES) -c $< -o $@
 
-$(RESCTRL_DIR)/resctrl.o: $(RESCTRL_DIR)/resctrl.c $(RESCTRL_DIR)/resctrl.h
+$(SRC_DIR)/idset.o: $(SRC_DIR)/idset.c $(SRC_DIR)/idset.h
+	@echo "  CC       $@"
+	@$(CC) $(CFLAGS) $(INCLUDES) -c $< -o $@
+
+$(RESCTRL_DIR)/resctrl.o: $(RESCTRL_DIR)/resctrl.c $(RESCTRL_DIR)/resctrl.h \
+                          $(SRC_DIR)/idset.h
 	@echo "  CC       $@"
 	@$(CC) $(CFLAGS) $(INCLUDES) -c $< -o $@
 
@@ -139,13 +144,15 @@ test-unit:
 	  -o tests/unit/test-cgroup-cap \
 	  tests/unit/test-cgroup-cap.c $(SRC_DIR)/cgroup_cap.c -lm
 	@./tests/unit/test-cgroup-cap
-	@$(CC) -Wall -Wextra -Wpedantic -Werror -std=c11 $(INCLUDES) \
-	  -o tests/unit/test-idset \
-	  tests/unit/test-idset.c $(SRC_DIR)/idset.c
-	@./tests/unit/test-idset
 	@$(UNIT_CC) -o tests/unit/test-detect \
 	  tests/unit/test-detect.c $(DETECT_DIR)/detect.c
 	@./tests/unit/test-detect
+	@$(UNIT_CC) -o tests/unit/test-idset \
+	  tests/unit/test-idset.c $(SRC_DIR)/idset.c
+	@./tests/unit/test-idset
+	@$(UNIT_CC) -o tests/unit/test-resctrl \
+	  tests/unit/test-resctrl.c $(RESCTRL_DIR)/resctrl.c $(SRC_DIR)/idset.c -ldl
+	@./tests/unit/test-resctrl
 
 test-full: $(BINARY) test-unit
 	@bash tests/integration/test-load-attach.sh

@@ -37,7 +37,6 @@
 #include <fcntl.h>
 #include <limits.h>
 #include <linux/perf_event.h>
-#include <dirent.h>
 #include <math.h>
 #include <signal.h>
 #include <stdio.h>
@@ -373,64 +372,6 @@ static void close_cache_counters(perf_attach_t *p)
     p->n_fds = 0;
 }
 
-/* ------------------------------------------------------------------ cgroup -> PID list */
-
-/* Used only for the resctrl mon_group PID assignment (mbw/llcocc), which is
- * RDT, not eBPF (DESIGN §4). The eBPF gate no longer needs a PID list. */
-/* Read cgroup.procs of `dir` AND, recursively, of every descendant cgroup.
- * cgroup v2's "no internal processes" rule means a PARENT cgroup whose children
- * hold the tasks has an EMPTY cgroup.procs. An incus/LXD system container puts
- * its PIDs in lxc.payload.<n>/init.scope (+ exec scopes), not in the top
- * lxc.payload.<n> the harness targets -> a non-recursive read of that parent
- * seeds NOTHING, so the resctrl mon_group gets no tasks and llcocc/mbw read 0
- * (docker/k8s targets are leaf scopes, so they were unaffected). Recursing fixes
- * the seed; resctrl_assign_pid_threads' /proc descendant walk still expands the
- * process tree. */
-static int read_cgroup_ids_rec(const char *dir, const char *file, pid_t *out,
-                               int max, int n)
-{
-    char path[512];
-    snprintf(path, sizeof(path), "%s/%s", dir, file);
-    FILE *f = fopen(path, "r");
-    if (f) {
-        int pid;
-        while (n < max && fscanf(f, "%d", &pid) == 1) out[n++] = (pid_t)pid;
-        fclose(f);
-    }
-    DIR *d = opendir(dir);
-    if (d) {
-        struct dirent *e;
-        while (n < max && (e = readdir(d)) != NULL) {
-            /* Skip only '.'/'..' -- NOT all dot-prefixed names: incus runs the
-             * container payload in a child cgroup literally named '.lxc', which
-             * holds the workload's processes. Skipping it (the previous
-             * d_name[0]=='.' test) missed every stress-ng worker -> llcocc 0. */
-            if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..")) continue;
-            /* cgroupfs (kernfs) can report d_type as DT_UNKNOWN, so stat() to
-             * detect child cgroups instead of trusting d_type. */
-            char sub[512];
-            struct stat stb;
-            if ((size_t)snprintf(sub, sizeof(sub), "%s/%s", dir, e->d_name) >= sizeof(sub))
-                continue;
-            if (stat(sub, &stb) == 0 && S_ISDIR(stb.st_mode))
-                n = read_cgroup_ids_rec(sub, file, out, max, n);
-        }
-        closedir(d);
-    }
-    return n;
-}
-
-static int read_cgroup_pids(const char *cgroup, pid_t *out, int max)
-{
-    return read_cgroup_ids_rec(cgroup, "cgroup.procs", out, max, 0);
-}
-
-/* Every TID of the cgroup subtree (cgroup.threads), for the resctrl rescan. */
-static int read_cgroup_tids(const char *cgroup, pid_t *out, int max)
-{
-    return read_cgroup_ids_rec(cgroup, "cgroup.threads", out, max, 0);
-}
-
 /* ------------------------------------------------------------------ aggregate snapshot */
 
 /* Sum a per-cgroup HASH value (one struct per CPU) into out. */
@@ -743,16 +684,26 @@ static void emit_tsv_header(FILE *out,
     fflush(out);
 }
 
-/* Format one canonical metric cell: "--" when the metric is unavailable
- * (NaN sentinel, e.g. resctrl mbw/llcocc inside a stock KVM guest where RDT is
- * host-only) instead of a fake "00". The (int) cast runs only for finite
- * values, so NaN never reaches the conversion. "--" matches the missing-value
- * token stage_report and the cross-env layer already expect. */
+/* A metric that is not available is NAN (e.g. resctrl mbw/llcocc inside a stock
+ * KVM guest where RDT is host-only): "--" in TSV, null in JSON and no line in
+ * Prometheus, never a 0 that was not measured (D34). "--" matches the
+ * missing-value token stage_report and the cross-env layer already expect. */
 static const char *metric_cell(char *buf, size_t n, double v)
 {
     if (isnan(v)) snprintf(buf, n, "--");
     else          snprintf(buf, n, "%02d", (int)(v + 0.5));
     return buf;
+}
+
+static void json_metric(FILE *out, const char *name, double v)
+{
+    if (isnan(v)) fprintf(out, ",\"%s\":null", name);
+    else          fprintf(out, ",\"%s\":%.2f", name, v);
+}
+
+static void prom_metric(FILE *out, const char *name, double v)
+{
+    if (!isnan(v)) fprintf(out, "intp_v3_3{metric=\"%s\"} %.2f\n", name, v);
 }
 
 /* Portable %-of-interval cell (schedlat/psi_mem/psi_io/schedthr/steal): "--"
@@ -800,46 +751,48 @@ static void emit_tsv(FILE *out, const intp_sample_t *s, int no_diag_cols,
             metric_cell(c4, sizeof c4, s->llcmr),
             metric_cell(c5, sizeof c5, s->llcocc),
             metric_cell(c6, sizeof c6, s->cpu));
-    if (!no_diag_cols)
-        fprintf(out, "\t%02d\t%02d\t%.0f\t%.2f",
+    if (!no_diag_cols) {
+        char raw[16];
+        pcell_rate(raw, sizeof raw, s->mbw_raw_mbps);
+        fprintf(out, "\t%02d\t%02d\t%s\t%.2f",
                 (int)(s->netp_dev + 0.5),
                 (int)(s->nets_sys + 0.5),
-                s->mbw_raw_mbps,
+                raw,
                 s->blk_MBps);
+    }
     if (portable)
         emit_portable_tsv_cells(out, s);
     fputc('\n', out);
     fflush(out);
 }
 
-/* JSON number that renders NaN as null (portable sources may be unavailable). */
-static void json_num(FILE *out, double v)
-{
-    if (isnan(v)) fprintf(out, "null");
-    else          fprintf(out, "%.2f", v);
-}
-
 static void emit_json(FILE *out, const intp_sample_t *s, double t_sec,
                       int no_diag_cols, int portable)
 {
-    fprintf(out,
-        "{\"t\":%.3f,\"netp\":%.2f,\"nets\":%.2f,\"blk\":%.2f,"
-        "\"mbw\":%.2f,\"llcmr\":%.2f,\"llcocc\":%.2f,\"cpu\":%.2f",
-        t_sec, s->netp, s->nets, s->blk, s->mbw, s->llcmr, s->llcocc, s->cpu);
-    if (!no_diag_cols)
-        fprintf(out,
-            ",\"netp_dev\":%.2f,\"nets_sys\":%.2f,\"mbw_raw_mbps\":%.2f"
-            ",\"blk_MBps\":%.2f,\"nets_note\":\"PROXY:skb-share\"",
-            s->netp_dev, s->nets_sys, s->mbw_raw_mbps, s->blk_MBps);
+    fprintf(out, "{\"t\":%.3f", t_sec);
+    json_metric(out, "netp",   s->netp);
+    json_metric(out, "nets",   s->nets);
+    json_metric(out, "blk",    s->blk);
+    json_metric(out, "mbw",    s->mbw);
+    json_metric(out, "llcmr",  s->llcmr);
+    json_metric(out, "llcocc", s->llcocc);
+    json_metric(out, "cpu",    s->cpu);
+    if (!no_diag_cols) {
+        json_metric(out, "netp_dev",     s->netp_dev);
+        json_metric(out, "nets_sys",     s->nets_sys);
+        json_metric(out, "mbw_raw_mbps", s->mbw_raw_mbps);
+        json_metric(out, "blk_MBps",     s->blk_MBps);
+        fprintf(out, ",\"nets_note\":\"PROXY:skb-share\"");
+    }
     if (portable) {
-        fprintf(out, ",\"schedlat\":");  json_num(out, s->schedlat);
-        fprintf(out, ",\"psi_mem\":");   json_num(out, s->psi_mem);
-        fprintf(out, ",\"membw_est\":"); json_num(out, s->membw_est);
-        fprintf(out, ",\"psi_io\":");    json_num(out, s->psi_io);
-        fprintf(out, ",\"schedthr\":");  json_num(out, s->schedthr);
-        fprintf(out, ",\"steal\":");     json_num(out, s->steal);
-        fprintf(out, ",\"psp\":");       json_num(out, s->psp);
-        fprintf(out, ",\"idle_preempt\":"); json_num(out, s->idle_preempt);
+        json_metric(out, "schedlat",     s->schedlat);
+        json_metric(out, "psi_mem",      s->psi_mem);
+        json_metric(out, "membw_est",    s->membw_est);
+        json_metric(out, "psi_io",       s->psi_io);
+        json_metric(out, "schedthr",     s->schedthr);
+        json_metric(out, "steal",        s->steal);
+        json_metric(out, "psp",          s->psp);
+        json_metric(out, "idle_preempt", s->idle_preempt);
     }
     fprintf(out, "}\n");
     fflush(out);
@@ -848,32 +801,28 @@ static void emit_json(FILE *out, const intp_sample_t *s, double t_sec,
 static void emit_prometheus(FILE *out, const intp_sample_t *s, int no_diag_cols,
                             int portable)
 {
-    fprintf(out,
-        "intp_v3_3{metric=\"netp\"} %.2f\n"
-        "intp_v3_3{metric=\"nets\"} %.2f\n"
-        "intp_v3_3{metric=\"blk\"} %.2f\n"
-        "intp_v3_3{metric=\"mbw\"} %.2f\n"
-        "intp_v3_3{metric=\"llcmr\"} %.2f\n"
-        "intp_v3_3{metric=\"llcocc\"} %.2f\n"
-        "intp_v3_3{metric=\"cpu\"} %.2f\n",
-        s->netp, s->nets, s->blk, s->mbw, s->llcmr, s->llcocc, s->cpu);
-    if (!no_diag_cols)
-        fprintf(out,
-            "intp_v3_3{metric=\"netp_dev\"} %.2f\n"
-            "intp_v3_3{metric=\"nets_sys\"} %.2f\n"
-            "intp_v3_3{metric=\"mbw_raw_mbps\"} %.2f\n"
-            "intp_v3_3{metric=\"blk_MBps\"} %.2f\n",
-            s->netp_dev, s->nets_sys, s->mbw_raw_mbps, s->blk_MBps);
+    prom_metric(out, "netp",   s->netp);
+    prom_metric(out, "nets",   s->nets);
+    prom_metric(out, "blk",    s->blk);
+    prom_metric(out, "mbw",    s->mbw);
+    prom_metric(out, "llcmr",  s->llcmr);
+    prom_metric(out, "llcocc", s->llcocc);
+    prom_metric(out, "cpu",    s->cpu);
+    if (!no_diag_cols) {
+        prom_metric(out, "netp_dev",     s->netp_dev);
+        prom_metric(out, "nets_sys",     s->nets_sys);
+        prom_metric(out, "mbw_raw_mbps", s->mbw_raw_mbps);
+        prom_metric(out, "blk_MBps",     s->blk_MBps);
+    }
     if (portable) {
-        /* NaN-valued portable sources are omitted (Prometheus has no null). */
-        if (!isnan(s->schedlat))  fprintf(out, "intp_v3_3{metric=\"schedlat\"} %.2f\n",  s->schedlat);
-        if (!isnan(s->psi_mem))   fprintf(out, "intp_v3_3{metric=\"psi_mem\"} %.2f\n",   s->psi_mem);
-        if (!isnan(s->membw_est)) fprintf(out, "intp_v3_3{metric=\"membw_est\"} %.2f\n", s->membw_est);
-        if (!isnan(s->psi_io))    fprintf(out, "intp_v3_3{metric=\"psi_io\"} %.2f\n",    s->psi_io);
-        if (!isnan(s->schedthr))  fprintf(out, "intp_v3_3{metric=\"schedthr\"} %.2f\n",  s->schedthr);
-        if (!isnan(s->steal))     fprintf(out, "intp_v3_3{metric=\"steal\"} %.2f\n",     s->steal);
-        if (!isnan(s->psp))          fprintf(out, "intp_v3_3{metric=\"psp\"} %.2f\n",          s->psp);
-        if (!isnan(s->idle_preempt)) fprintf(out, "intp_v3_3{metric=\"idle_preempt\"} %.2f\n", s->idle_preempt);
+        prom_metric(out, "schedlat",     s->schedlat);
+        prom_metric(out, "psi_mem",      s->psi_mem);
+        prom_metric(out, "membw_est",    s->membw_est);
+        prom_metric(out, "psi_io",       s->psi_io);
+        prom_metric(out, "schedthr",     s->schedthr);
+        prom_metric(out, "steal",        s->steal);
+        prom_metric(out, "psp",          s->psp);
+        prom_metric(out, "idle_preempt", s->idle_preempt);
     }
     fflush(out);
 }
@@ -1029,23 +978,17 @@ int main(int argc, char **argv)
     }
 
     /* ------- resctrl for mbw / llcocc -------
-     * RDT, not eBPF (DESIGN §4): a targeted run gets its own mon_group seeded
-     * from cgroup.procs; system-wide uses the root group. */
+     * RDT, not eBPF (DESIGN §4): a targeted run gets its own mon_group with
+     * the threads of the cgroup; system-wide uses the root group. */
     resctrl_group_t *rg = NULL;
     if (!args.no_resctrl && caps.resctrl_usable) {
         if (have_cgroup) {
-            pid_t pids[INTP_MAX_PIDS];
-            int npids = read_cgroup_pids(args.cgroup, pids, INTP_MAX_PIDS);
-            rg = resctrl_create_group(GROUP_NAME);
-            if (rg && npids > 0
-                && resctrl_assign_pid_threads(rg, pids, npids) != 0
-                && args.verbose)
-                fprintf(stderr, "warn: failed to assign PIDs to resctrl group\n");
+            rg = resctrl_target_group(GROUP_NAME, args.cgroup, NULL, 0);
         } else {
             rg = resctrl_use_root_group();
             if (!rg && args.verbose)
                 fprintf(stderr, "warn: resctrl root group not readable; "
-                                "mbw/llcocc will be 0\n");
+                                "mbw/llcocc will read '--'\n");
         }
     }
 
@@ -1255,33 +1198,16 @@ int main(int argc, char **argv)
         }
 
         if (rg) {
-            /* Re-scan cgroup.procs into the mon_group so RDT tracks PIDs that
-             * fork or get (re)placed after startup. A one-shot startup snapshot
-             * misses the workload's forked workers and, for an incus-managed
-             * system container, PIDs whose RMID points at incus's own resctrl
-             * group -> llcocc/mbw read 0 (the original snapshot's occupancy).
-             * Eager for the first samples then periodic; mirrors v2.1's
-             * resctrl_rescan_cgroup, which the v3.3 DESIGN already assumes.
-             * Re-assigning already-tracked PIDs is a harmless no-op; the root
-             * (system-wide) group needs no rescan. */
-            if (have_cgroup) {
-                /* Every sample (D27 item 9, port of intp 0.10.0): write the
-                 * cgroup's TIDs that the group lacks. A task that enters the
-                 * cgroup from outside does not inherit the RMID, and the old
-                 * cadence (first 5 samples, then every 5th) missed most of a
-                 * loop of short-lived processes. */
-                enum { RESCAN_MAX_TIDS = 8192 };
-                pid_t *want = calloc(RESCAN_MAX_TIDS, sizeof(pid_t));
-                int nw = want ? read_cgroup_tids(args.cgroup, want, RESCAN_MAX_TIDS) : 0;
-                if (nw > 0) resctrl_add_missing_tids(rg, want, (size_t)nw);
-                free(want);
-            }
-            double pct = 0.0, raw = 0.0;
+            /* Every sample (D27 item 9): the group holds the threads that the
+             * cgroup subtree has now, and no others. While the kernel refuses
+             * one, the counters are not the target's (D34). */
+            int held = !have_cgroup || resctrl_rescan_cgroup(rg, args.cgroup) == 0;
+            double pct, raw;
             resctrl_read_mbm_pct_and_raw(rg, &caps, interval_real,
                                          args.clip_mbw, &pct, &raw);
-            sample.mbw          = pct;
-            sample.mbw_raw_mbps = raw;
-            sample.llcocc       = resctrl_read_llcocc(rg, &caps);
+            sample.mbw          = held ? pct : NAN;
+            sample.mbw_raw_mbps = held ? raw : NAN;
+            sample.llcocc       = held ? resctrl_read_llcocc(rg, &caps) : NAN;
 
             if (!args.clip_mbw && pct > 100.0 && !mbw_warned) {
                 fprintf(stderr,

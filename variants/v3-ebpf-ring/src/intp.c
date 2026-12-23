@@ -415,40 +415,64 @@ static void emit_tsv_header(FILE *out,
     fflush(out);
 }
 
+/* A metric that is not available is NAN: "--" in TSV, null in JSON and no line
+ * in Prometheus, never a 0 that was not measured (D34). */
+static const char *metric_cell(char *buf, size_t n, double v)
+{
+    if (isnan(v)) snprintf(buf, n, "--");
+    else          snprintf(buf, n, "%02d", (int)(v + 0.5));
+    return buf;
+}
+
+static void json_metric(FILE *out, const char *name, double v)
+{
+    if (isnan(v)) fprintf(out, ",\"%s\":null", name);
+    else          fprintf(out, ",\"%s\":%.2f", name, v);
+}
+
+static void prom_metric(FILE *out, const char *name, double v)
+{
+    if (!isnan(v)) fprintf(out, "intp_v3{metric=\"%s\"} %.2f\n", name, v);
+}
+
 static void emit_tsv(FILE *out, const intp_sample_t *s)
 {
     /* %02d formatting mirrors V0 (zero-padded integer percent). */
-    fprintf(out, "%02d\t%02d\t%02d\t%02d\t%02d\t%02d\t%02d\n",
-            (int)(s->netp   + 0.5),
-            (int)(s->nets   + 0.5),
-            (int)(s->blk    + 0.5),
-            (int)(s->mbw    + 0.5),
-            (int)(s->llcmr  + 0.5),
-            (int)(s->llcocc + 0.5),
-            (int)(s->cpu    + 0.5));
+    char c0[8], c1[8], c2[8], c3[8], c4[8], c5[8], c6[8];
+    fprintf(out, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
+            metric_cell(c0, sizeof c0, s->netp),
+            metric_cell(c1, sizeof c1, s->nets),
+            metric_cell(c2, sizeof c2, s->blk),
+            metric_cell(c3, sizeof c3, s->mbw),
+            metric_cell(c4, sizeof c4, s->llcmr),
+            metric_cell(c5, sizeof c5, s->llcocc),
+            metric_cell(c6, sizeof c6, s->cpu));
     fflush(out);
 }
 
 static void emit_json(FILE *out, const intp_sample_t *s, double t_sec)
 {
-    fprintf(out,
-        "{\"t\":%.3f,\"netp\":%.2f,\"nets\":%.2f,\"blk\":%.2f,"
-        "\"mbw\":%.2f,\"llcmr\":%.2f,\"llcocc\":%.2f,\"cpu\":%.2f}\n",
-        t_sec, s->netp, s->nets, s->blk, s->mbw, s->llcmr, s->llcocc, s->cpu);
+    fprintf(out, "{\"t\":%.3f", t_sec);
+    json_metric(out, "netp",   s->netp);
+    json_metric(out, "nets",   s->nets);
+    json_metric(out, "blk",    s->blk);
+    json_metric(out, "mbw",    s->mbw);
+    json_metric(out, "llcmr",  s->llcmr);
+    json_metric(out, "llcocc", s->llcocc);
+    json_metric(out, "cpu",    s->cpu);
+    fprintf(out, "}\n");
     fflush(out);
 }
 
 static void emit_prometheus(FILE *out, const intp_sample_t *s)
 {
-    fprintf(out,
-        "intp_v3{metric=\"netp\"} %.2f\n"
-        "intp_v3{metric=\"nets\"} %.2f\n"
-        "intp_v3{metric=\"blk\"} %.2f\n"
-        "intp_v3{metric=\"mbw\"} %.2f\n"
-        "intp_v3{metric=\"llcmr\"} %.2f\n"
-        "intp_v3{metric=\"llcocc\"} %.2f\n"
-        "intp_v3{metric=\"cpu\"} %.2f\n",
-        s->netp, s->nets, s->blk, s->mbw, s->llcmr, s->llcocc, s->cpu);
+    prom_metric(out, "netp",   s->netp);
+    prom_metric(out, "nets",   s->nets);
+    prom_metric(out, "blk",    s->blk);
+    prom_metric(out, "mbw",    s->mbw);
+    prom_metric(out, "llcmr",  s->llcmr);
+    prom_metric(out, "llcocc", s->llcocc);
+    prom_metric(out, "cpu",    s->cpu);
     fflush(out);
 }
 
@@ -487,7 +511,8 @@ int main(int argc, char **argv)
 
     /* If --cgroup was given, resolve its procs into the pid list (unless
      * --pids was also specified, which takes precedence). */
-    if (args.cgroup && args.num_pids == 0) {
+    int by_cgroup = args.cgroup && args.num_pids == 0;
+    if (by_cgroup) {
         args.num_pids = read_cgroup_pids(args.cgroup, args.pids, INTP_MAX_PIDS);
         if (args.num_pids == 0) {
             fprintf(stderr,
@@ -614,15 +639,13 @@ int main(int argc, char **argv)
     resctrl_group_t *rg = NULL;
     if (!args.no_resctrl && caps.resctrl_usable) {
         if (args.num_pids > 0) {
-            rg = resctrl_create_group(GROUP_NAME);
-            if (rg && resctrl_assign_pid_threads(rg, args.pids, args.num_pids) != 0
-                && args.verbose)
-                fprintf(stderr, "warn: failed to assign PIDs to resctrl group\n");
+            rg = resctrl_target_group(GROUP_NAME, by_cgroup ? args.cgroup : NULL,
+                                      args.pids, (size_t)args.num_pids);
         } else {
             rg = resctrl_use_root_group();
             if (!rg && args.verbose)
                 fprintf(stderr, "warn: resctrl root group not readable; "
-                                "mbw/llcocc will be 0\n");
+                                "mbw/llcocc will read '--'\n");
         }
     }
 
@@ -678,6 +701,8 @@ int main(int argc, char **argv)
         if (rg) {
             sample.mbw    = resctrl_read_mbm_delta(rg, &caps, tick_elapsed);
             sample.llcocc = resctrl_read_llcocc(rg, &caps);
+        } else {
+            sample.mbw = sample.llcocc = NAN;
         }
 
         if (is_tsv)  emit_tsv(stdout, &sample);
