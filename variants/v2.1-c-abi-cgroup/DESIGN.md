@@ -175,6 +175,11 @@ once per `--interval`; transient spikes shorter than that are smoothed
 into the surrounding window. V0's SystemTap probes are event-driven and
 will catch them.
 
+A value is the mean over the time since its metric was last read. That is
+one interval, or more after a reading that failed. When the profiler itself
+is held up past the time of a sample, it leaves that sample out: the next
+one covers the whole gap, and the timestamps show it (D35).
+
 V2 cannot causally attribute interference between processes. resctrl
 gives per-`mon_group` byte counters but does not say *whose* requests
 hit *whose* cache lines. V0's kprobes can tag stack frames with the

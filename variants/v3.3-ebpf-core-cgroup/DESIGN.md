@@ -47,7 +47,7 @@ no cgroup-v2 file or resctrl group exposes per-cgroup.
 - The filter. v3.2 gates on PID identity --
   `pid_in_filter()` (`intp_agg.bpf.c:131`) tests a static `target_pids[]`
   seeded from `cgroup.procs` at attach plus a `descendant_tgids` hash kept by
-  `sched_process_fork/exit`. That is membership-by-PID-lineage: a task
+  `sched_process_fork/free`. That is membership-by-PID-lineage: a task
   **migrated into** the cgroup after attach (not forked from a tracked PID) is
   missed. v3.3 replaces it with **cgroup-identity** gating (§3) -- exact and
   migration-safe, no `/proc` seed, no fork-tracking.

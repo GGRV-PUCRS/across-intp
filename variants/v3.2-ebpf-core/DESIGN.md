@@ -164,30 +164,31 @@ eBPF-CORE fixes both halves:
 
 ## 7. Per-thread attribution strategy
 
-Inherited from ebpf-ring unchanged in machinery:
+Inherited from ebpf-ring unchanged in machinery (its DESIGN.md §7.1 has
+the reasons):
 
 - `target_pids` static array, with the first 64 processes of the target.
 - `descendant_tgids` hash map populated by:
-  - `sched_process_fork` tracepoint (additions after attach).
+  - `sched_process_fork` (`tp_btf`): processes that start after the
+    attach, not threads.
   - Userspace `target_track()` right after the attach: every process of
     the target (up to 4096) and, for `--pids`, their pre-existing fork
     tree from `/proc`.
-- `sched_process_exit` removes thread-leader TGIDs.
+- `sched_process_free` (`tp_btf`) takes a TGID out when the kernel frees
+  the process (D35).
 
-The added piece in eBPF-CORE: when a TGID exits and we delete it from
+The added piece in eBPF-CORE: when a process is gone and we delete it from
 `descendant_tgids`, we also delete its slot from `agg_per_pid` so
-the hash doesn't leak entries as workloads churn. The exit handler:
+the hash doesn't leak entries as workloads churn:
 
 ```c
-SEC("tracepoint/sched/sched_process_exit")
-int tp_sched_process_exit(struct trace_event_raw_sched_process_template *ctx)
+SEC("tp_btf/sched_process_free")
+int BPF_PROG(tp_sched_process_free, struct task_struct *task)
 {
-    __u64 pt = bpf_get_current_pid_tgid();
-    __u32 tgid = pt >> 32;
-    __u32 pid  = (__u32)pt;
-    if (pid != tgid) return 0;
+    __u32 tgid = (__u32)BPF_CORE_READ(task, tgid);
+    if ((__u32)BPF_CORE_READ(task, pid) != tgid) return 0;
     bpf_map_delete_elem(&descendant_tgids, &tgid);
-    bpf_map_delete_elem(&agg_per_pid,     &tgid);
+    bpf_map_delete_elem(&agg_per_pid,      &tgid);
     return 0;
 }
 ```
@@ -199,7 +200,7 @@ The paper's workloads (stress-ng <= 32 stressors, HiBench peaks
 `INTP_AGG_HASH_MAX = 8192`. Adding LRU complicates the map type and
 introduces eviction behavior the analyst now has to reason about
 ("did this PID's contribution get evicted before I read it?"). The
-fixed-size hash + explicit exit-time delete is simpler and the
+fixed-size hash + explicit delete when a process ends is simpler and the
 paper does not motivate the additional complexity.
 
 If a future workload exceeds 8192 simultaneously-live TGIDs, the

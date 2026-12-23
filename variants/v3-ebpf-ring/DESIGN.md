@@ -222,15 +222,18 @@ ebpf-ring maintains the fork tree in two passes:
    until it finds nothing new, and the program ends with an error if the
    map cannot hold them all. See `target_track()` in `src/target.c`.
 
-2. **Dynamic tracking via tracepoint** -- a
-   `tracepoint:sched:sched_process_fork` BPF program runs on every
-   fork. It checks whether the parent's TGID is in either filter and,
-   if so, adds the child's TGID. A paired
-   `tracepoint:sched:sched_process_exit` removes thread-leader TGIDs
-   on process exit so the map doesn't grow unbounded (the gate is
-   `pid == tgid`, which only fires when the leader exits, i.e. at
-   true process exit). See `tp_sched_process_fork` /
-   `tp_sched_process_exit` in `src/intp.bpf.c`.
+2. **Dynamic tracking via tracepoints** -- the
+   `tp_btf/sched_process_fork` BPF program runs for every new task. When
+   the task is the first of a process (`pid == tgid`) and the TGID of the
+   task that starts it is in either filter, it adds the new TGID. A new
+   thread is left out: its process is in the filter already. A second
+   program, on `tp_btf/sched_process_free`, takes a TGID out when the
+   kernel frees the first task of the process. That comes after all of
+   its threads have ended and after its last switch, so a process counts
+   to its end, also when its first thread ends before the others or when
+   another thread calls `exec()`. See `tp_sched_process_fork` /
+   `tp_sched_process_free` in `src/intp.bpf.c`, and D35 for what was lost
+   with `sched_process_exit`.
 
 The order is deliberate: the BPF tracepoints attach first, so any
 fork that races with the userspace seed is captured by the dynamic
@@ -241,7 +244,8 @@ forked between `intp_bpf__attach()` returning and the
 The map is sized at 8192 entries -- sufficient for stress-ng
 (≤ 32 stressors), HiBench (≤ a few hundred Spark executor TGIDs after
 collapsing per-thread duplicates), and reasonable container densities.
-Threads of the parent share its TGID, so they don't consume map slots.
+Only processes take a slot. A process that finds none free does not
+count, and the program says so once on stderr.
 
 This shortcoming is shared with iprof per its DESIGN comparison
 (§5 below): iprof's PID filter is "limited / best-effort" because it
