@@ -192,8 +192,10 @@ paths.
 
 ### 7.1 Tracking the fork tree
 
-The static `target_pids` array gets seeded with the PIDs the user
-passed via `--pids`. Real workloads almost never stay as a single TGID:
+The target is the list of `--pids` or the processes that `--cgroup` and
+the cgroups below it have at the start, up to 4096 (`src/target.c`). The
+static `target_pids` array gets the first 64 of them and
+`descendant_tgids` all of them. Real workloads almost never stay as a single TGID:
 stress-ng `--cache 24` forks 24 stressor children, HiBench's Spark
 launches one driver process plus per-task executor processes,
 HDFS DataNode forks worker processes at startup. Each child has a
@@ -213,11 +215,12 @@ be tracked.
 ebpf-ring maintains the fork tree in two passes:
 
 1. **Static seed at attach time** -- userspace walks
-   `/proc/<pid>/task/<tid>/children` recursively for every PID in
-   `cfg.target_pids` and writes each descendant TGID into the
-   `descendant_tgids` BPF hash map via `bpf_map_update_elem`. This
-   captures pre-existing forks that completed before profiler attach.
-   See `seed_descendants_from_proc()` in `src/intp.c`.
+   `/proc/<pid>/task/<tid>/children` recursively for every process of a
+   `--pids` target (a cgroup lists its processes itself) and writes each
+   TGID into the `descendant_tgids` BPF hash map. This captures
+   pre-existing forks that completed before profiler attach. It repeats
+   until it finds nothing new, and the program ends with an error if the
+   map cannot hold them all. See `target_track()` in `src/target.c`.
 
 2. **Dynamic tracking via tracepoint** -- a
    `tracepoint:sched:sched_process_fork` BPF program runs on every
@@ -258,8 +261,11 @@ interface for those counters. ebpf-ring uses:
 - **resctrl** for hardware metrics (mbw via `mbm_total_bytes`, llcocc
   via `llc_occupancy`), summed across every `mon_L3_*` domain.
 
-One `mon_group` per ebpf-ring run (named `intp-v3`), PIDs written into its
-`tasks` file at start. On shutdown the group is removed.
+One `mon_group` per ebpf-ring run (named `intp-v3`), with every thread of
+the target written into its `tasks` file at start; what those start later
+inherits the group. mbw and llcocc read `--` when the kernel refuses a
+thread, which then is in a control group of its own (D34). On shutdown the
+group is removed.
 
 ## 9. Performance characteristics
 

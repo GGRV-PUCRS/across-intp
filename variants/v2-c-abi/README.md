@@ -94,9 +94,9 @@ MBM against uncore IMC on the same Intel host):
 
 ## Layout
 
-    include/        intp.h, backend.h, detect.h, resctrl.h, perfev.h, procutil.h
+    include/        intp.h, backend.h, detect.h, netp.h, resctrl.h, perfev.h, procutil.h
     src/            one .c per concern; metrics expose metric_<name>()
-    tests/          test-detect.c, test-procutil.c (run via `make run-tests`)
+    tests/          unit tests on simulated /proc, /sys and networks (`make run-tests`)
     scripts/        test-environments.sh, build-deb.sh, compare-environments.py
     intp-hybrid.c   CLI, polling loop, output formatters
 

@@ -105,9 +105,10 @@ work's owner. That asymmetry is the whole story of v3.3.
 | mbw    | resctrl MBM mon_group (RDT hardware; *not* eBPF) -- same as v2.1 | userspace | re-scanned* |
 | llcocc | resctrl LLC-occupancy mon_group (RDT hardware; *not* eBPF) -- same as v2.1 | userspace | re-scanned* |
 
-\* mbw/llcocc re-scan `cgroup.procs` on a cadence to re-populate the mon_group
-(v2.1's `resctrl_rescan_cgroup`: tight at startup, then periodic); v3.3 inherits
-it. True hardware continuity would need RDT features unrelated to eBPF.
+\* At every sample `resctrl_rescan_cgroup`, as in v2.1, makes the mon_group hold
+the threads that `cgroup.threads` lists for the cgroup and the ones below it,
+and no others (D34). True hardware continuity would need RDT features unrelated
+to eBPF.
 
 **Reading:** cpu/blk/llcmr reach **parity** with v2.1's continuity (eBPF adds
 sub-interval resolution and, for blk, a real svctm/queue-depth signal that
@@ -251,11 +252,10 @@ gives the ground-truth `nets` share by construction). Real multi-container
 nodes are the same machinery with the node as the "machine".
 
 ### 8.3 continuous mbw/llcocc
-v2.1 now re-scans `cgroup.procs` on a cadence to re-populate the resctrl
-mon_group (`resctrl_rescan_cgroup`), so v3.3 inherits continuous-enough RDT
-attribution -- no separate work needed. The only residual gap is a worker that
-spawns and exits entirely between re-scans; tighten `RESCAN_EVERY` if a
-campaign shows it matters.
+v2.1 and v3.3 bring the resctrl mon_group up to date from `cgroup.threads` at
+every sample (`resctrl_rescan_cgroup`; D27 item 9, D34). What a member starts
+in between inherits its RMID. The only residual gap is a task that enters the
+cgroup from outside and exits before the next sample.
 
 ## 9. Harness wiring (thin -- already stubbed)
 

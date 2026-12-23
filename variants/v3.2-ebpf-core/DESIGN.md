@@ -131,7 +131,7 @@ with three differences:
   `descendant_tgids` + static `target_pids` filter so per-process
   scoping carries across.
 - *Resctrl integration*: iprof has none; eBPF-CORE keeps ebpf-ring's
-  `resctrl_create_group` + `mbm_total_bytes` summing across
+  `resctrl_target_group` + `mbm_total_bytes` summing across
   `mon_L3_*` domains, and adds the dual mbw output described in
   section 6.
 - *Probe set coverage*: iprof covers a subset of the IntP metrics
@@ -166,11 +166,12 @@ eBPF-CORE fixes both halves:
 
 Inherited from ebpf-ring unchanged in machinery:
 
-- `target_pids` static array (size 64).
+- `target_pids` static array, with the first 64 processes of the target.
 - `descendant_tgids` hash map populated by:
   - `sched_process_fork` tracepoint (additions after attach).
-  - Userspace `seed_descendants_from_proc()` walking `/proc` once
-    at attach time (pre-existing fork tree).
+  - Userspace `target_track()` right after the attach: every process of
+    the target (up to 4096) and, for `--pids`, their pre-existing fork
+    tree from `/proc`.
 - `sched_process_exit` removes thread-leader TGIDs.
 
 The added piece in eBPF-CORE: when a TGID exits and we delete it from
@@ -208,9 +209,9 @@ samples.
 
 ## 8. Hybrid with resctrl
 
-Same operational model as ebpf-ring: one mon_group per run, PIDs written
-into the tasks file via `resctrl_assign_pid_threads()`, counters
-summed across `mon_L3_*` domains. The only difference is the new
+Same operational model as ebpf-ring: one mon_group per run, every thread
+of the target written into the tasks file by `resctrl_target_group()`,
+counters summed across `mon_L3_*` domains. The only difference is the new
 `resctrl_read_mbm_pct_and_raw()` reader that surfaces both percent
 and raw MB/s in one counter step.
 
