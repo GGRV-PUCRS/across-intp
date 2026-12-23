@@ -313,10 +313,19 @@ check_perf_uncore() {
         local n; n=$(ls -d /sys/devices/uncore_imc_* 2>/dev/null | wc -l)
         record perf imc_uncore OK "$n IMC PMU(s) present"
         emit OK "uncore_imc PMU x$n (mbw fallback path)"
-    elif ls /sys/devices/amd_df_* >/dev/null 2>&1 || ls /sys/devices/uncore_df_* >/dev/null 2>&1; then
-        record perf imc_uncore OK "AMD DF uncore present"
-        emit OK "AMD DF uncore (mbw on EPYC)"
-    elif [ -d /sys/devices/arm_cmn_0 ]; then
+    elif [ -d /sys/devices/amd_df ]; then
+        # The events that v2 and v2.1 count are those of Zen to Zen 3, by the
+        # families and models of perf's mapfile.csv.
+        if awk -F: '/^cpu family/ && !f { f = $2 + 0 }
+                    /^model[ \t]*:/ && !m { m = int($2 / 16) + 1 }
+                    END { exit !(f == 23 || (f == 25 && (m == 1 || m == 3 || m == 5 || m == 6))) }' /proc/cpuinfo; then
+            record perf imc_uncore OK "AMD DF uncore present"
+            emit OK "AMD DF uncore (mbw of the whole host)"
+        else
+            record perf imc_uncore DEGRADED "AMD DF of Zen 4 or later, whose events are others"
+            emit DEGRADED "AMD DF of Zen 4 or later (mbw must use resctrl MBM only)"
+        fi
+    elif ls -d /sys/bus/event_source/devices/arm_cmn_* >/dev/null 2>&1; then
         record perf imc_uncore OK "arm_cmn PMU present"
         emit OK "arm_cmn PMU (mbw on ARM)"
     else
