@@ -399,8 +399,8 @@ static void compute_sample(const struct intp_counters *d_cg,
     /* --- canonical netp: per-cgroup cgroup_skb bytes (C1). ---
      * Read from agg_global (d_glob): cgroup_skb is attached ONLY to the target
      * cgroup, so agg_global.netp_* == the target's bytes, and the BPF side no
-     * longer keeps a per-packet per-cgroup HASH netp counter (membw_est fidelity
-     * fix -- see intp_agg.bpf.c cg_skb_egress; d_cg->netp_* is no longer set). */
+     * longer keeps a per-packet per-cgroup HASH netp counter (see intp_agg.bpf.c,
+     * cg_skb_egress; d_cg->netp_* is no longer set). */
     double cg_bps =
         (double)(d_glob->netp_tx_bytes + d_glob->netp_rx_bytes) / interval_sec;
     out->netp = safe_pct(cg_bps, (double)max_nic);
