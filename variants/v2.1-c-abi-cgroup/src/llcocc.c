@@ -28,6 +28,7 @@ static struct {
     int   valid;
     char  group[64];
     long  llc_size_bytes;
+    int   fewest;                       /* L3 domains with no count, at best */
 } st;
 
 static long resolve_llc_bytes(void)
@@ -64,7 +65,7 @@ static int resctrl_init_(void)
                                      t ? t->cgroup_path : NULL,
                                      st.group, sizeof(st.group)) != 0)
         return -1;
-    long b = resctrl_read_llc_occupancy(st.group);
+    long b = resctrl_read_llc_occupancy(st.group, &st.fewest);
     if (b < 0) { resctrl_target_group_release(); return -1; }
     st.llc_size_bytes = resolve_llc_bytes();
     st.valid = 1;
@@ -78,8 +79,11 @@ static int resctrl_read_(metric_sample_t *out, double interval_sec)
     /* Re-sync the mon_group with the cgroup's live members. */
     if (resctrl_target_group_rescan(intp_target_get()->cgroup_path) != 0)
         return -1;
-    long b = resctrl_read_llc_occupancy(st.group);
+    int  without;
+    long b = resctrl_read_llc_occupancy(st.group, &without);
     if (b < 0) return -1;
+    if (without < st.fewest) st.fewest = without;
+    if (without > st.fewest) return -1;     /* what is in that L3 is not known */
     double v = (double)b / (double)st.llc_size_bytes * 100.0;
     if (v < 0.0)  v = 0.0;
     if (v > 99.0) v = 99.0;

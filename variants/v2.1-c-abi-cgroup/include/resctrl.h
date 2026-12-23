@@ -35,10 +35,13 @@ int resctrl_assign_pids(const char *name,
 
 /* Sum a counter file (e.g. "llc_occupancy", "mbm_total_bytes",
  * "mbm_local_bytes") across every mon_L3_* domain in the group.
- * Returns -1 on error, otherwise the summed value (bytes). */
-long resctrl_read_llc_occupancy(const char *name);
-long resctrl_read_mbm_total(const char *name);
-long resctrl_read_mbm_local(const char *name);
+ * Returns -1 when none has a count, otherwise the summed value (bytes).
+ * *without is the number of domains that gave none, as the kernel answers
+ * "Unavailable" where the group has had no traffic yet and, on AMD, while the
+ * CPU has given the counter to another group. */
+long resctrl_read_llc_occupancy(const char *name, int *without);
+long resctrl_read_mbm_total(const char *name, int *without);
+long resctrl_read_mbm_local(const char *name, int *without);
 
 /* Remove monitoring group. Safe to call when it doesn't exist. */
 int resctrl_remove_mongroup(const char *name);
@@ -52,7 +55,7 @@ int  resctrl_enumerate_domains(const char *group_name,
                                const char *filename,
                                char paths[][RESCTRL_PATH_MAX],
                                int max_domains);
-long resctrl_sum_paths(char paths[][RESCTRL_PATH_MAX], int n_paths);
+long resctrl_sum_paths(char paths[][RESCTRL_PATH_MAX], int n_paths, int *without);
 
 /* Make the mon_group <name> hold the threads of <cgroup_path> and of its
  * descendant cgroups (C38: a parent slice has no processes of its own), and no

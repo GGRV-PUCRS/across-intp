@@ -43,6 +43,8 @@ static struct {
     char  group[64];
     long  prev_bytes;
     long  max_bps;
+    int   without;                      /* L3 domains with no count, now */
+    int   fewest;                       /* and the fewest there were */
 } mb;
 
 static int resctrl_probe(void)
@@ -67,9 +69,10 @@ static int resctrl_init_(void)
                                      t ? t->cgroup_path : NULL,
                                      mb.group, sizeof(mb.group)) != 0)
         return -1;
-    long b = resctrl_read_mbm_total(mb.group);
+    long b = resctrl_read_mbm_total(mb.group, &mb.without);
     if (b < 0) { resctrl_target_group_release(); return -1; }
     mb.prev_bytes = b;
+    mb.fewest     = mb.without;
     mb.max_bps    = resolve_mem_bw_bps();
     mb.valid      = 1;
     return 0;
@@ -81,11 +84,18 @@ static int resctrl_read_(metric_sample_t *out, double interval_sec)
     /* Keep the mon_group current with the cgroup's live members (late-spawned
      * workers, migrations); no-op when system-wide or for a PID list. */
     int held = resctrl_target_group_rescan(intp_target_get()->cgroup_path);
-    long now = resctrl_read_mbm_total(mb.group);
+    int  without;
+    long now = resctrl_read_mbm_total(mb.group, &without);
     if (now < 0) return -1;
+    /* A domain that loses its count or gets it back changes the sum by all the
+     * bytes that it ever had, and in between its traffic is not known. The
+     * default group also loses the bytes of a group that somebody removes. */
+    int  same  = without == mb.without && now >= mb.prev_bytes;
     long delta = now - mb.prev_bytes;
     mb.prev_bytes = now;
-    if (held != 0) return METRIC_REBASED;
+    mb.without    = without;
+    if (without < mb.fewest) mb.fewest = without;
+    if (held != 0 || !same || without > mb.fewest) return METRIC_REBASED;
     double bps = (double)delta / interval_sec;
     double v   = bps / (double)mb.max_bps * 100.0;
     if (v < 0.0)  v = 0.0;

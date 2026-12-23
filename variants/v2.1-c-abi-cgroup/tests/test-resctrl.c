@@ -136,13 +136,21 @@ __attribute__((weak)) FILE *fopen(const char *path, const char *mode)
     return real_fopen(path, mode);
 }
 
-static void put_text(int g, const char *name, const char *text)
+/* The file of a counter in one L3 domain of a group. */
+static void put_domain(int g, int domain, const char *name, const char *text)
 {
     char p[256];
-    snprintf(p, sizeof(p), RDT "/%s%s/mon_data/mon_L3_00/%s",
-             g ? "mon_groups/" : "", groups[g], name);
+    snprintf(p, sizeof(p), RDT "/%s%s/mon_data/mon_L3_%02d",
+             g ? "mon_groups/" : "", groups[g], domain);
+    mkdirat(AT_FDCWD, p, 0755);
+    snprintf(p + strlen(p), sizeof(p) - strlen(p), "/%s", name);
     FILE *f = real_fopen(p, "w");
     if (f) { fputs(text, f); fclose(f); }
+}
+
+static void put_text(int g, const char *name, const char *text)
+{
+    put_domain(g, 0, name, text);
 }
 
 static void put_counter(int g, const char *name, long v)
@@ -318,6 +326,45 @@ static int test_process_tree(void)
     return 0;
 }
 
+/* An EPYC has several L3, and the kernel can be without the count of one:
+ * "Unavailable" while the CPU has given the counter to another group. */
+static int test_domains(void)
+{
+    ASSERT(put_resctrl() == 0);
+    for (int i = 0; i < 4; i++) {
+        put_domain(0, i, "mbm_total_bytes", "9000000\n");
+        put_domain(0, i, "llc_occupancy", "100000\n");
+    }
+    intp_target_set(&target);
+    metric_t *bw = start(metric_mbw(), "resctrl_mbm");
+    metric_t *oc = start(metric_llcocc(), "resctrl");
+    ASSERT(bw && oc);
+    for (int i = 0; i < 4; i++) put_domain(0, i, "mbm_total_bytes", "9050000\n");
+    ASSERT(near(sample(bw, 1), 20.0) && near(sample(oc, 0), 40.0));
+
+    /* Not a bandwidth of 0, and not one of 99 when the count is back. */
+    for (int i = 0; i < 3; i++) put_domain(0, i, "mbm_total_bytes", "9100000\n");
+    put_domain(0, 3, "mbm_total_bytes", "Unavailable\n");
+    put_domain(0, 3, "llc_occupancy", "Unavailable\n");
+    ASSERT(isnan(sample(bw, 1)));
+    ASSERT(isnan(sample(oc, 0)));
+    for (int i = 0; i < 4; i++) put_domain(0, i, "mbm_total_bytes", "9150000\n");
+    put_domain(0, 3, "llc_occupancy", "100000\n");
+    ASSERT(isnan(sample(bw, 1)) && near(sample(oc, 0), 40.0));
+    for (int i = 0; i < 4; i++) put_domain(0, i, "mbm_total_bytes", "9200000\n");
+    ASSERT(near(sample(bw, 1), 20.0));
+
+    /* The default group counts what its monitoring groups do, and loses the
+     * bytes of one that somebody removes. */
+    put_domain(0, 0, "mbm_total_bytes", "8200000\n");
+    ASSERT(isnan(sample(bw, 1)));
+    put_domain(0, 0, "mbm_total_bytes", "8400000\n");
+    ASSERT(near(sample(bw, 1), 20.0));
+    metric_cleanup(bw);
+    metric_cleanup(oc);
+    return 0;
+}
+
 /* The threads first, first + 1, ... in the file of a cgroup. */
 static void put_threads(const char *path, pid_t first, int n)
 {
@@ -394,6 +441,7 @@ int main(void)
 {
     static const struct { const char *name; int (*fn)(void); } cases[] = {
         { "process tree", test_process_tree },
+        { "L3 domains", test_domains },
         { "cgroup", test_cgroup },
     };
     int n = (int)(sizeof(cases) / sizeof(cases[0])), skipped = 0;

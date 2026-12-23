@@ -230,7 +230,7 @@ int resctrl_enumerate_domains(const char *name,
     return n;
 }
 
-long resctrl_sum_paths(char paths[][RESCTRL_PATH_MAX], int n_paths)
+long resctrl_sum_paths(char paths[][RESCTRL_PATH_MAX], int n_paths, int *without)
 {
     unsigned long long sum = 0;
     int seen = 0;
@@ -240,34 +240,36 @@ long resctrl_sum_paths(char paths[][RESCTRL_PATH_MAX], int n_paths)
         unsigned long long v = 0;
         if (fscanf(f, "%llu", &v) == 1) {
             sum += v;
-            seen = 1;
+            seen++;
         }
         fclose(f);
     }
+    *without = n_paths - seen;
     return seen ? (long)sum : -1;
 }
 
-static long sum_counter(const char *name, const char *file)
+static long sum_counter(const char *name, const char *file, int *without)
 {
     char paths[RESCTRL_MAX_DOMAINS][RESCTRL_PATH_MAX];
     int  n = resctrl_enumerate_domains(name, file, paths, RESCTRL_MAX_DOMAINS);
+    *without = 0;
     if (n == 0) return -1;
-    return resctrl_sum_paths(paths, n);
+    return resctrl_sum_paths(paths, n, without);
 }
 
-long resctrl_read_llc_occupancy(const char *name)
+long resctrl_read_llc_occupancy(const char *name, int *without)
 {
-    return sum_counter(name, "llc_occupancy");
+    return sum_counter(name, "llc_occupancy", without);
 }
 
-long resctrl_read_mbm_total(const char *name)
+long resctrl_read_mbm_total(const char *name, int *without)
 {
-    return sum_counter(name, "mbm_total_bytes");
+    return sum_counter(name, "mbm_total_bytes", without);
 }
 
-long resctrl_read_mbm_local(const char *name)
+long resctrl_read_mbm_local(const char *name, int *without)
 {
-    return sum_counter(name, "mbm_local_bytes");
+    return sum_counter(name, "mbm_local_bytes", without);
 }
 
 int resctrl_remove_mongroup(const char *name)
