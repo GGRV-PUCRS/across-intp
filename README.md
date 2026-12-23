@@ -51,6 +51,9 @@ figure changes.
 | `netp` denominator from an unrecorded interface, and the `nets` proxy counting bridge traffic more than once | JSA real-application class counts (`max(netp, nets) >= 10`) | worst case: web-search in containers activates 4 classes instead of 3; no other count changes | D27, items 3, 4 and 6 |
 | eBPF `cpu` credited at switch-out, the lump capped at 100 % | v3.2 `cpu` of the SBAC-PAD solo runs, where workers did not share CPUs; no JSA row | rep means of app06 and app10 read 27.6 and 28.9 where v2 reads 33 and 50; others within 1.1 points; per-second values come in bursts | D27, item 5 |
 | SystemTap on-CPU start keyed by process, not thread | v1.1 `cpu` of the SBAC-PAD HiBench runs (multithreaded JVMs; v1.1 is not one of the paper's measured versions); no JSA row | reads 14.8 on average where v2 reads 30.4; the stress-ng rows are unaffected | D27, item 5 |
+| v2 counted the cache events of the main thread of each process | v2 `llcmr` of `app11b_tcp_veth` and of the pair `tcp_v_tcp_veth` (SBAC-PAD), where iperf3 runs one thread per stream; no JSA row | reads 0 where v3.2 reads 36 and 40; the r of `llcmr` between v2 and v3.2 is 0.995 instead of 0.96 without that application | D34, item 2 |
+| `netp` of v2 and v2.1 subtracted the sum over all interfaces | v2.1 `netp` of `app21_cs_imanalytics` in the KVM guest (JSA) | reads 99 for one sample each time the job's container restarts, eight per run; the median of a run, which the article uses, stays 0 | D34, item 3 |
+| `mbw` of the first sample always 0 in v3.x | v3.2 `mbw` means of the SBAC-PAD campaign; the JSA analysis drops the first sample | low by 1.1 % of its value in the solo runs and 2.4 % in HiBench | D34, item 8 |
 
 The `mbw` factors scale magnitudes and point differences. A per-metric
 correlation and the sign of each delta do not change; a correlation over
@@ -80,6 +83,16 @@ D29 also records two guest effects that bear on
 in-guest LLC readings: v3.3 counts the guest's cache events in steps of
 100 000 per CPU, and the bench's LLC workloads size their buffer from the
 16 MiB L3 that QEMU advertises to the guest.
+
+The fixes of intp 0.11.0 are in v2, v2.1, v3, v3.2 and v3.3 (D34). Three of
+those defects reach published rows (the last three of the table), and for
+one, the profiler in its own monitoring group, it is not known. The others
+need a host or a target that the campaigns did not have, such as several
+sockets, a CPU that is offline or a target that does not exist. D34 also
+records that the published `llcocc` of app10, 5 to 6 % in the JSA and 2 %
+in the SBAC-PAD campaign, is a lower bound: the L3 charges a line to the
+group that brought it in, and the harness starts the profiler after the
+load.
 
 ### SBAC-PAD 2026 paper
 
