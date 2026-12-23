@@ -123,6 +123,14 @@ static const char *host_iface(const intp_target_t *t)
     return t && t->iface && t->iface[0] ? t->iface : detect_default_iface();
 }
 
+/* With --target-vm netp is the traffic of the tap. When that cannot be read,
+ * the backends that would count the host instead must not serve it (D34). */
+static int vm_target(void)
+{
+    const intp_target_t *t = intp_target_get();
+    return t && t->tap_iface && t->tap_iface[0];
+}
+
 /* netp_link_share() for the interfaces of the host, where an empty list has
  * no value. Its base goes too: an interface that is away, as in a container,
  * can come back with what it carried there. */
@@ -252,7 +260,7 @@ static double sysfs_share(const char *only, struct netp_ifaces *prev,
 
 static int sysfs_probe(void)
 {
-    DIR *d = opendir("/sys/class/net/");
+    DIR *d = vm_target() ? NULL : opendir("/sys/class/net/");
     if (!d) return -1;
     closedir(d);
     return 0;
@@ -319,7 +327,7 @@ static int procfs_ifaces(const char *only, struct netp_ifaces *l)
 
 static int procfs_probe(void)
 {
-    FILE *f = fopen("/proc/net/dev", "r");
+    FILE *f = vm_target() ? NULL : fopen("/proc/net/dev", "r");
     if (!f) return -1;
     fclose(f);
     return 0;
@@ -448,7 +456,7 @@ static int cgroup_probe(void)
 {
     const intp_target_t *t = intp_target_get();
     struct netp_ifaces l = { 0 };
-    if (!t || (t->n_pids <= 0 && !t->cgroup_path)) return -1;
+    if (!t || (t->n_pids <= 0 && !t->cgroup_path) || vm_target()) return -1;
     int rc = cgroup_ifaces(&l);
     netp_ifaces_free(&l);
     return rc;                      /* shared netns -> system-wide backends */

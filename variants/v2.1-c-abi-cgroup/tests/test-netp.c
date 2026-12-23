@@ -442,6 +442,20 @@ static int test_tap(void)
     put_iface("tap0", 6, 400000 + SHARE(25));
     wait_gap();
     ASSERT(about(sample(m), 25.0));
+
+    /* While the tap is not there, the traffic of the host is not the VM's,
+     * and neither is that of a container. */
+    t.pids[0] = put_container("web");
+    t.n_pids  = 1;
+    intp_target_set(&t);
+    put_traffic("web", 100);
+    put_iface("eth0", 2, 1000);
+    metric_cleanup(m);
+    drop_iface("tap0");
+    ASSERT(metric_select_backend(m) != 0 && m->active == NULL);
+    ASSERT(start("cgroup") == NULL);
+    ASSERT(start("sysfs") == NULL);
+    ASSERT(start("procfs") == NULL);
     return 0;
 }
 
