@@ -1,0 +1,185 @@
+"""bench/cause-tests: the archived readings give the numbers that the texts
+quote (DECISIONS.md D40), and the helper reads what the tools write."""
+from __future__ import annotations
+
+import importlib.util
+import json
+import statistics
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+BENCH = Path(__file__).resolve().parents[2] / "bench"
+
+
+def _helper():
+    spec = importlib.util.spec_from_file_location("cause_helper", BENCH / "cause-tests/helper.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+helper = _helper()
+
+
+@pytest.fixture(scope="module")
+def tables() -> dict[str, dict[str, list[str]]]:
+    """Title -> first cells joined -> the other cells, for every table."""
+    out = subprocess.run([sys.executable, str(BENCH / "analyze-cause-tests.py")],
+                         check=True, capture_output=True, text=True).stdout
+    found: dict[str, dict[str, list[str]]] = {}
+    rows: dict[str, list[str]] = {}
+    for line in out.splitlines():
+        if line.startswith("## "):
+            rows = found.setdefault(line[3:], {})
+        elif line.startswith("| ") and "---" not in line:
+            c = [x.strip() for x in line.strip("|\n ").split(" | ")]
+            for n in (1, 2, 3, 4):
+                rows.setdefault(" / ".join(c[:n]), c[n:])
+    return found
+
+
+def _per_run(cell: str) -> list[float]:
+    """The values of a cell with one value per run, thousands with a comma."""
+    return [float(x.replace(",", "")) for x in cell.split(", ")]
+
+
+def _table(tables, start: str) -> dict[str, list[str]]:
+    return next(rows for title, rows in tables.items() if title.startswith(start))
+
+
+def test_incus_preempts_because_of_its_cookie(tables):
+    t = _table(tables, "Incus")
+    psp = {place: _per_run(t[f"cpu12 / {place}"][0]) for place in ("host", "incus", "incus-no-cookie")}
+    assert psp == {"host": [23, 12], "incus": [1232, 1231], "incus-no-cookie": [20, 14]}
+    speed = [x for place in psp for x in _per_run(t[f"cpu12 / {place}"][2])]
+    assert max(speed) / min(speed) < 1.005
+
+
+def test_a_cookie_elsewhere_changes_the_network_load(tables):
+    t = _table(tables, "Network of the container: preemptions")
+    own = ("netns", "netns-conntrack", "netns-rules")
+    psp = {case: _per_run(t[case][0]) for case in ("host", *own, "host-cookie", "netns-cookie")}
+    assert {len(x) for x in psp.values()} == {3}
+    # a network stack of its own does not double the rate, and a cookie elsewhere divides it by three
+    alone = [x for case in ("host", *own) for x in psp[case]]
+    assert max(alone) < 1.4 * min(alone)
+    assert max(psp["host-cookie"] + psp["netns-cookie"]) < 0.4 * min(alone)
+    # the containers of the Incus test have cookies, and next to them the rate is as low
+    assert max(_per_run(_table(tables, "Incus")["app11 / host"][0])) < 0.5 * min(alone)
+
+
+def test_reference_preempts_at_every_sample(tables):
+    t = _table(tables, "Reference")
+    with_it = [x for v in ("v2.1", "v3.3") for x in _per_run(t[f"app05 / {v} / 100 ms / with"][0])]
+    without = [x for v in ("v2.1", "v3.3") for x in _per_run(t[f"app05 / {v} / 100 ms / without"][0])]
+    assert (min(with_it), max(with_it)) == (119, 148) and (min(without), max(without)) == (10, 30)
+    bandwidth = {q: round(statistics.fmean(_per_run(t[f"app16 / v2.1 / 100 ms / {q}"][2]))) for q in ("without", "with")}
+    assert bandwidth == {"without": 188, "with": 197}
+
+
+def _difference(cells: list[str]) -> tuple[int, ...]:
+    """The difference and its interval, in percent."""
+    return tuple(int(x.replace("%", "")) for x in (cells[1], *cells[2].split(" to ")))
+
+
+@pytest.mark.parametrize("case, misses, operations, traffic, operations_alone", [
+    ("v2.1", (-22, -23, -21), (9, 8, 11), (-13, -15, -11), (6, 5, 7)),
+    ("v2.1 without its cache counters", (-2, -2, -1), (1, 0, 2), (-2, -5, 2), (0, -1, 2)),
+    ("cache counters of v2.1 alone", (-20, -22, -18), (9, 7, 10), (-6, -8, -5), (3, 2, 4)),
+    ("the same counters for an empty cgroup", (-18, -19, -17), (7, 6, 9), (-4, -6, -3), (1, 0, 2)),
+    ("the same counters for whole CPUs", (-1, -2, 1), (0, 0, 1), (0, -1, 0), (0, -1, 0)),
+    ("v3.3", (-6, -10, -2), (1, 0, 2), (4, -1, 9), (-2, -3, -1)),
+    ("v3.3 without sampling", (-3, -4, -1), (-3, -4, -2), (-2, -5, 1), (-3, -4, -2)),
+    ("v3.3 without network programs", (-2, -6, 3), (4, 3, 5), (3, 0, 6), (1, 0, 2)),
+])
+def test_the_network_load_against_the_load_alone(tables, case, misses, operations, traffic, operations_alone):
+    for table, expected in (("with the reference: cache misses", misses), ("with the reference: operations", operations),
+                            ("without the reference: memory traffic", traffic), ("without the reference: operations", operations_alone)):
+        cells = _table(tables, f"Network load, {table}")[f"{case}, against no profiler"]
+        assert cells[0] == "6" and _difference(cells) == expected
+
+
+def test_the_two_variants_on_the_network_load(tables):
+    t = _table(tables, "Network load, with the reference: cache misses")
+    assert t["v3.3, against v2.1"][3:] == ["+17 %", "+24 %"]                            # on bare metal and in Docker
+    assert _difference(t["network programs, on against off"]) == (-3, -4, -3)
+    switches = [_difference(_table(tables, f"Network load, {q} the reference: context switches")[f"{v}, against no profiler"])[0]
+                for q in ("with", "without") for v in ("v2.1", "v3.3")]
+    assert switches == [-28, -49, -17, -43]
+
+
+def test_the_network_load_on_32_cpus(tables):
+    found = {(v, q): _difference(_table(tables, f"Network load, 32 cpus, {q} the reference: operations")[f"{v}, against no profiler"])
+             for v in ("v2.1", "v3.3") for q in ("with", "without")}
+    assert found == {("v2.1", "without"): (2, -2, 7), ("v2.1", "with"): (6, 3, 8),
+                     ("v3.3", "without"): (-5, -5, -4), ("v3.3", "with"): (-3, -5, 0)}
+
+
+# ----------------------------------------------------------------- the helper
+
+def _lscpu(sockets: int, cores: int, cpu) -> str:
+    rows = [(cpu(s, c, t), s, s * cores + c) for s in range(sockets) for c in range(cores) for t in (0, 1)]
+    return "# SOCKET,CORE,CPU,NODE\n" + "\n".join(f"{s},{c},{n},{s}" for n, s, c in sorted(rows)) + "\n"
+
+
+def test_cpus_of_the_two_hosts():
+    two = helper.cpus({}, _lscpu(2, 16, lambda s, c, t: 2 * c + s + 32 * t)).splitlines()
+    assert two[0] == "LOAD_CPUS='0,2,4,6,8,10,12,14,16,18,20,22,24,26,28,30'"
+    assert two[1].startswith("SIBLINGS='32 34 36") and two[2] == "PROFILER_CPUS='25,27,29,31,57,59,61,63'"
+    one = helper.cpus({"NODE": "1"}, _lscpu(1, 24, lambda s, c, t: c + 24 * t)).splitlines()
+    assert one[2:] == ["PROFILER_CPUS='20,21,22,23,44,45,46,47'", "NODE='1'"]
+
+
+def test_cpus_refuses_a_small_host():
+    small = _lscpu(1, 16, lambda s, c, t: c + 16 * t)
+    with pytest.raises(SystemExit):
+        helper.cpus({}, small)
+    chosen = {"LOAD_CPUS": "0-7", "SIBLINGS": "16", "PROFILER_CPUS": "15"}
+    assert helper.cpus(chosen, small).startswith("LOAD_CPUS='0-7'\n")
+
+
+@pytest.mark.parametrize("cell", [lambda v: v, lambda v: {"v": v, "status": "na" if v is None else "ok"}], ids=["v3.3", "v2.1"])
+def test_samples_of_a_run(tmp_path, cell):
+    run = tmp_path / "run.jsonl"
+    lines = [json.dumps({"t": i, "psp": cell(v), "llcmr": cell(None)}) for i, v in enumerate((900, 10, 20, 60, 900))]
+    run.write_text("a line of the tool\n" + "\n".join(lines).replace("60", "nan") + "\n")
+    assert helper.summary(statistics.median, str(run), 1, 1, "psp", "llcmr") == ["15.00", "--"]
+
+
+def test_logs_of_a_run(tmp_path):
+    log = tmp_path / "run.log"
+    log.write_text("stress-ng: metrc: [7] stressor       bogo ops real time  usr time  sys time   bogo ops/s     bogo ops/s\n"
+                   "stress-ng: metrc: [7] stream            1000      5.00      4.00      1.00       200.50          200.00\n"
+                   "stress-ng: metrc: [7] vm                2000      5.00      4.00      1.00       400.25          400.00\n")
+    assert helper.ops(str(log)) == ["600.75"]
+
+
+def _intervals(*rows) -> str:
+    """perf stat -I 1000 --per-socket, with the counts of cache-misses of the two sockets."""
+    return "# started on Wed Dec 23 23:04:08 2026\n\n" + "".join(
+        f"{t:.9f};S{socket};32;{n};;{event};32000000000;{share};;\n"
+        for t, *both in rows for socket, n in enumerate(both) for event, share in (("cycles", "100.00"), ("cache-misses", "99.40")))
+
+
+def test_counts_of_a_socket(tmp_path):
+    perf = tmp_path / "run.perf"
+    # the third and the fourth interval lie in the seconds 2 to 4.5
+    perf.write_text(_intervals((1.001, 900, 5), (2.002, 900, 5), (3.002, 200, 5), (4.002, 400, 5), (5.003, 900, 5)))
+    assert helper.counts(str(perf), "S0", 2, 4.5, "cache-misses", "cycles") == ["300", "300", "99"]
+    assert helper.counts(str(perf), "S1", "0", "9", "cache-misses") == ["5", "99"]
+    assert helper.counts(str(perf), "S0", 2, 4.5, "cache-misses", "instructions") == ["--"] * 3
+    perf.write_text(perf.read_text().replace(";400;;", ";<not counted>;;"))
+    assert helper.counts(str(perf), "S0", 2, 4.5, "cache-misses", "cycles") == ["--"] * 3
+
+
+def test_rates_without_resctrl(monkeypatch):
+    now = iter((10.0, 12.0))
+    monkeypatch.setattr(helper.time, "monotonic", lambda: next(now))
+    monkeypatch.setattr(helper.time, "sleep", lambda s: None)
+    switches = iter((1000, 5000))
+    monkeypatch.setattr(helper, "context_switches", lambda: next(switches))
+    monkeypatch.setattr(helper, "memory_bytes", lambda l3: None)
+    assert helper.rates("0", "2") == ["--", "2000"]

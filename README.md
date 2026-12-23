@@ -57,7 +57,7 @@ figure changes.
 | v2 counted the cache events of the main thread of each process | v2 `llcmr` of `app11b_tcp_veth` and of the pair `tcp_v_tcp_veth` (SBAC-PAD), where iperf3 runs one thread per stream; no JSA row | reads 0 where v3.2 reads 36 and 40; the r of `llcmr` between v2 and v3.2 is 0.995 instead of 0.96 without that application | D34, item 2 |
 | `netp` of v2 and v2.1 subtracted the sum over all interfaces | v2.1 `netp` of `app21_cs_imanalytics` in the KVM guest (JSA) | reads 99 for one sample each time the job's container restarts, eight per run; the median of a run, which the article uses, stays 0 | D34, item 3 |
 | `mbw` of the first sample always 0 in v3.x | v3.2 `mbw` means of the SBAC-PAD campaign; the JSA analysis drops the first sample | low by 1.1 % of its value in the solo runs and 2.4 % in HiBench | D34, item 8 |
-| The cache counters of v3.x take one sample per 1,000 events, and the kernel drops the samples over its limit. Not fixed | v3.3 `llcmr` of app11, `membw_est` of app17 and both of app13 on the host (JSA) | app11 reads up to 2.1 times what v2.1 reads, in part from the misses of the programs of v3.3 themselves; the median `membw_est` of app17 is up to 34 % lower than that of v2.1; that of app13 is up to 41 % lower, in part from the load itself, and next to app05 on bare metal it rises in v3.3 and falls in v2.1; the other loads, the KVM guest and the conclusions are unaffected | D35, corrected by D38 |
+| The cache counters of v3.x take one sample per 1,000 events, and the kernel drops the samples over its limit. Not fixed | v3.3 `llcmr` of app11, `membw_est` of app17 and both of app13 on the host (JSA) | app11 reads up to 2.1 times what v2.1 reads, in part because the load has more misses under v3.3 than under v2.1 (D40); the median `membw_est` of app17 is up to 34 % lower than that of v2.1; that of app13 is up to 41 % lower, in part from the load itself, and next to app05 on bare metal it rises in v3.3 and falls in v2.1; the other loads, the KVM guest and the conclusions are unaffected | D35, corrected by D38 |
 | v2.1 put no task of an Incus container in its monitoring group | v2.1 `mbw` and `llcocc` of the 84 Incus runs of the JSA campaign: 14 rows of `cross-deployment.tsv` and the Incus cells of the C variant in Figures 9, S2 and S4 | reads 0 instead of the target; not a measurement, and not an effect of Incus: v3.3 reads `llcocc` in Incus within 7 points of bare metal. The analysis leaves both metrics out (`provenance/unmeasured-metrics.tsv`) | docs/DECISIONS-container.md C38, F2 in Incus |
 
 The `mbw` factors scale magnitudes and point differences. A per-metric
@@ -237,6 +237,7 @@ and the graphical abstract, which are not in the revised manuscript.
 | Table S4, correlation between the conference releases | `bench/analyze-conference-agreement.py` on `aggregate-means.tsv` of the v0.1.0 artifact (DECISIONS.md D36) |
 | Section 6.4.1, and Section S2, items (xvi) and (xvii): one load under both variants | `bench/analyze-variant-pairs.py` on `01-tier-a-cross-deployment/` (DECISIONS.md D35 and D36) |
 | Sections 6.2.3, 6.2.4, 6.3.2, 6.4.2 and S2 to S5: numbers of the text that come straight from the archive | `bench/analyze-article-text.py` on the whole archive |
+| Section S2, item (xvii), and Section S3: tests on the second host | `bench/analyze-cause-tests.py` on `bench/cause-tests/readings/` (DECISIONS.md D40) |
 
 Table 1 (comparison with prior systems) is drawn from the literature and has no
 data source here. [PAPER-SYNC.md](PAPER-SYNC.md) records how each figure and
@@ -647,6 +648,7 @@ fingerprint above and its on-disk schema are left untouched. Design + status:
 |   |-- hibench/               HiBench Spark subset provisioning and sweep
 |   |-- setup/                 Testbed provisioning, REPRODUCTION.md
 |   |-- findings/              Per-campaign empirical notes
+|   |-- cause-tests/           Tests for the causes of differences in the campaign, with their readings
 |   |-- deploy/                Remote deployment helpers
 |   |-- iada/                  IADA downstream-classifier integration
 |-- sbac-results/              Provenance record ONLY -- the data itself is a release asset

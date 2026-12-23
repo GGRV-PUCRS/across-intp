@@ -1701,9 +1701,11 @@ measured first (bare metal, Docker) and largest in the one measured last
 Next to app05 (bare metal), app11 reads `llcmr` 54 against 39. In the first
 three environments most of its difference has another cause: the programs
 that v3.3 runs for each packet add cache misses of their own to the cgroup.
-The other loads, the KVM guest (one interrupt per 100,000 events) and the
-real applications agree. *Corrected by D38:* app13 loses part of its events
-too, on the host. No conclusion of the article changes: with the
+*Corrected by D40:* the load itself has more misses under v3.3 than under
+v2.1, and these programs do not cause it. The other loads, the KVM guest
+(one interrupt per 100,000 events) and the real applications agree.
+*Corrected by D38:* app13 loses part of its events too, on the host. No
+conclusion of the article changes: with the
 values of v2.1 for these two loads, the rank correlation over the 70 host
 cells goes from 0.85 to 0.86 for `llcmr` and from 0.81 to 0.82 for
 `membw_est`. On the 2x Xeon Silver 4514Y host, app11 with the command of the
@@ -1790,6 +1792,16 @@ cgroup, most of the gain goes away. Why these counters speed the load up was
 not looked into. On this host, the difference between the variants is therefore
 not a cost of v3.3, and in the campaign it may not be one either. The throughput
 of a network load should be compared only between runs under the same profiler.
+
+*Repeated on 2026-12-24, with D40.* The runs above have 5 s each, from the
+start of the load, and no reference `perf stat`. With the warm-up of the
+campaign, the result on 16 CPUs holds: v2.1 raises the operations by 6 % (5 to
+7), and v3.3 lowers them by 2 % (1 to 3). Next to the reference, as in the
+campaign, v2.1 raises them by 9 % (8 to 11), and v3.3 changes them by 1 % (0 to
+2). The 10 % on 32 CPUs do not hold: v2.1 raises the operations by 2 % (-2 to
++7), and by 6 % (3 to 8) next to the reference, and v3.3 lowers them by 5 % (4
+to 5) and by 3 % (0 to 5). There, the load has almost no cache misses: 0.9
+million per second, against 313 million on 16 CPUs.
 
 The kernel counts the run time of the eBPF programs: with app11 on 16 CPUs,
 those of v3.3 take 0.54 of a CPU together (3.4 % of the 16), and the two that
@@ -2066,3 +2078,141 @@ within 9 %.
   nothing about item 9.)
 
 The fixes come here after intp 0.12.0 is released.
+
+## D40 - Where four differences of the campaign come from (2026-12-24)
+
+The campaign shows four differences that its own data do not explain. The tests
+of this entry found the cause of three, which the supplement of the revised JSA
+manuscript now gives. That of the fourth is open. The scripts and the readings
+of every run are in `bench/cause-tests/`, and `bench/analyze-cause-tests.py`
+prints the numbers below. Those of the campaign come from
+`bench/analyze-article-text.py`. No profiler code changes.
+
+The tests ran on the 2x Xeon Silver 4514Y host (kernel 7.3.8), with the
+profilers of v0.2.8 and stress-ng 0.17.06, the version of the campaign. The
+load has one thread of each of 16 cores, and the profiler runs on the other
+socket.
+
+**Preemptions in Incus.** In the campaign, every load but app11 is preempted 60
+to 1300 times per second more in Incus than on bare metal. Incus gives each
+container a cookie of the kernel's core scheduling, as a protection against
+attacks: the two threads of a core then run, at the same time, only tasks with
+the same cookie. When a task of the host wakes up on the second thread, the
+kernel therefore stops the container on the first. In the test, a small
+program wakes up 100 times a second on the second thread of each core.
+Preemptions per second, two runs:
+
+| Load | outside a container | in Incus | in Incus, cookie removed |
+| --- | ---: | ---: | ---: |
+| 12 CPU-bound processes, one per core | 23, 12 | 1,232, 1,231 | 20, 14 |
+| 24 processes on the 16 CPUs (app10) | 2,884, 2,837 | 4,083, 4,101 | 2,866, 2,868 |
+
+With the first load, the difference is one preemption for each wake-up. With
+both, it goes away with the cookie. The speed of the loads changes by less
+than 1 %. The archive does not record the cookie, but its readings have the
+same pattern: for app05 under v3.3, about 1,090 more preemptions per second
+come with about 1,080 more dispatches onto an idle CPU (`idle_preempt`).
+
+**Preemptions at short intervals.** The harness runs `perf stat -I` over the
+whole system as its reference. At each sample it visits every CPU, and stops
+the process that runs there. `psp` of app05, median of the samples of each run:
+
+| Interval | Variant | without the reference | with it |
+| --- | --- | ---: | ---: |
+| 0.1 s | v2.1 | 20, 10, 30 | 140, 120, 140 |
+| 0.1 s | v3.3 | 10, 30, 30 | 119, 148, 139 |
+| 1 s | v2.1 | 23, 19, 19 | 33, 33, 32 |
+
+app05 keeps 12 to 13 CPUs busy, so this is one preemption per sample and CPU.
+The interval sweep of the campaign fits the same sum at every interval: about
+20 preemptions per second and 13 per sample. A short interval does not improve
+the reading of a rare event. The reference also raises `membw_est` of app16 at
+0.1 s, from 188 to 197 MB/s. That is a small part of what this reading changes
+with the interval in the campaign (24 to 28 %), and the rest has no known
+cause.
+
+**Cache misses of app11.** The host of the campaign counted up to 1.5 times as
+many LLC misses next to v3.3 as next to v2.1. C31 and D35 named the programs
+that v3.3 runs for each packet as the cause, but the campaign has no run of
+app11 without a profiler. The test adds it.
+
+The runs have the warm-up of the campaign, 15 s, and then 30 s of counts, with
+resctrl mounted, as it was there. The harness also ran a `perf stat` on all CPUs
+next to every profiler, as its reference, and it changes the result. So each
+case runs with it, as in the campaign, and without it, as when a profiler is
+used alone. The misses are known only with it. The memory traffic, which resctrl
+counts for the socket of the load, is known in both. All cases ran three times
+on bare metal and three in Docker. The table compares each one with the load
+alone in the same round, with 95 % intervals:
+
+| Case, against the load alone | Misses, with the reference | Operations, with it | Memory traffic, without it | Operations, without it |
+| --- | ---: | ---: | ---: | ---: |
+| v2.1 | -22 % (-23 to -21) | +9 % (+8 to +11) | -13 % (-15 to -11) | +6 % (+5 to +7) |
+| v2.1 without its cache counters | -2 % (-2 to -1) | +1 % (0 to +2) | -2 % (-5 to +2) | 0 % (-1 to +2) |
+| the cache counters of v2.1 alone | -20 % (-22 to -18) | +9 % (+7 to +10) | -6 % (-8 to -5) | +3 % (+2 to +4) |
+| the same, for a cgroup without tasks | -18 % (-19 to -17) | +7 % (+6 to +9) | -4 % (-6 to -3) | +1 % (0 to +2) |
+| the same, for whole CPUs | -1 % (-2 to +1) | 0 % (0 to +1) | 0 % (-1 to 0) | 0 % (-1 to 0) |
+| v3.3 | -6 % (-10 to -2) | +1 % (0 to +2) | +4 % (-1 to +9) | -2 % (-3 to -1) |
+| v3.3 without its sampled events | -3 % (-4 to -1) | -3 % (-4 to -2) | -2 % (-5 to +1) | -3 % (-4 to -2) |
+| v3.3 without its network programs | -2 % (-6 to +3) | +4 % (+3 to +5) | +3 % (0 to +6) | +1 % (0 to +2) |
+
+The gap of the campaign is there: next to v3.3, the load has 1.17 times the
+misses of v2.1 on bare metal and 1.24 in Docker, and completes 8 % fewer
+operations. It comes from v2.1. The cause is the three cache counters that v2.1
+opens for the cgroup of the load. Alone, next to the reference, they do almost
+the same, and v2.1 without them hardly changes the load. They need not count
+anything: for a cgroup without tasks the effect is almost as large, and for
+whole CPUs there is none. The likely cause is therefore the work of the kernel
+each time a CPU goes from one cgroup to another, when it takes the counters off
+the CPU and puts them back. This work was not measured. It does not explain why
+v3.3, which opens sampled events for the cgroup, changes the misses so little.
+
+The programs that v3.3 runs for each packet do not add misses: with them, the
+load has 3 % fewer (4 to 3), and completes 3 % fewer operations.
+
+Neither variant leaves the scheduling of a network load as it is. The host
+switches between tasks 28 % less next to v2.1 than without a profiler, and 49 %
+less next to v3.3 (17 and 43 % without the reference).
+
+**No answer: app11 in k3s and Incus.** There, app11 is preempted about twice
+as often as in the other environments. It is so under both variants, and in
+both rounds of v2.1, so it does not come from the moment of the runs:
+
+| Environment | v2.1, 10 and 11 June | v2.1, 12 and 13 June | v3.3, 10 to 12 June |
+| --- | ---: | ---: | ---: |
+| bare metal | 29,731 | 33,008 | 17,386 |
+| Docker | 32,644 | 36,015 | 19,984 |
+| Podman | 34,465 | 35,332 | 21,289 |
+| Incus | 73,259 | 71,652 | 38,264 |
+| k3s | 71,953 | 70,108 | 42,395 |
+
+In k3s and Incus, the container has a network stack of its own, and Docker and
+Podman ran on the network of the host. The test gives app11 a network stack of
+its own on the second host. Preemptions per second and dispatches onto an idle
+CPU, under v3.3, three runs:
+
+| Network of the load | Preemptions | Dispatches onto an idle CPU |
+| --- | ---: | ---: |
+| that of the host | 142,356, 163,704, 146,014 | 12,894, 10,689, 10,222 |
+| its own | 146,701, 171,095, 163,423 | 18,472, 17,114, 17,672 |
+| its own, with connection tracking | 184,052, 160,222, 169,406 | 14,780, 15,720, 16,193 |
+| its own, with the packet filter of the host | 147,830, 143,435, 151,438 | 11,941, 11,833, 12,472 |
+| that of the host, and a cookie elsewhere | 44,749, 50,301, 47,060 | 33,398, 32,454, 34,367 |
+| its own, and a cookie elsewhere | 34,176, 33,448, 34,119 | 53,884, 53,712, 54,082 |
+
+A network stack of its own does not double the rate. The last two rows show
+what does change it here: a process that only sleeps, elsewhere on the host,
+with a core-scheduling cookie of its own. One task with a cookie is enough for
+the kernel to turn core scheduling on for every CPU (`sched_core_get()`), and
+then it chooses the tasks of all of them in another way. The containers of the
+Incus test have such cookies. That is why app11 was preempted only 54,000 to
+59,000 times per second there, on the network of the host.
+
+Whether this explains the campaign is not known. In every set that has `psp`,
+k3s ran after Incus, and a task that had kept its cookie would have made the two
+alike. But the archive does not record cookies, and that host is no longer
+available. The preemption rate of a network load should be compared only
+between runs in the same environment, on a host in the same state.
+
+*D35 corrected.* It gives the same wrong cause for `llcmr` of app11, and so did
+the table of defects in README.md.
