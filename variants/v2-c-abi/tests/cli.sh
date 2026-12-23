@@ -92,9 +92,31 @@ EOF
     [[ $first = 9 || $first = 1[0-3] ]] || fail "first sample of blk: ${first:-none}, not 10"
 }
 
+# The samples that the profiler was held up past are left out. It took them at
+# once afterwards, each over a few microseconds (D35).
+test_held_up()
+{
+    local pid out short off=() m
+    for m in netp nets mbw llcmr llcocc cpu; do off+=(--disable-metric $m); done
+    out=$(mktemp)
+    "$BIN" --interval 0.2 --duration 2 --output json "${off[@]}" > "$out" 2> /dev/null &
+    pid=$!
+    sleep 0.5
+    kill -STOP "$pid"
+    sleep 0.9
+    kill -CONT "$pid"
+    wait "$pid"
+    # Less than half an interval after the sample before, minus some delay.
+    short=$(sed -n 's/.*"t":\([0-9.]*\).*/\1/p' "$out" |
+            awk 'NR > 1 && $1 - last < 0.08 {n++} {last = $1} END {print NR < 4 ? "no" : n + 0}')
+    [ "$short" = 0 ] || fail "$short samples right after another one"
+    rm -f "$out"
+}
+
 test_descriptor_limit
 test_bad_targets
 test_first_interval
+test_held_up
 
 [ "$fails" -eq 0 ] || exit 1
 echo "cli.sh: OK"

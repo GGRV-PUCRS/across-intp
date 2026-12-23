@@ -330,6 +330,18 @@ static void timespec_add_sec(struct timespec *ts, double secs)
     }
 }
 
+/* Move the wake-up time that has just passed to the next one, a whole number
+ * of intervals later. Those that the profiler was held up past are left out:
+ * samples taken at once to make up for them would cover a few microseconds
+ * each. The next one covers half an interval at least (D35). */
+static void next_wake(struct timespec *wake, const struct timespec *now,
+                      double interval_sec)
+{
+    double late = (double)(now->tv_sec - wake->tv_sec)
+                + (double)(now->tv_nsec - wake->tv_nsec) / 1.0e9;
+    timespec_add_sec(wake, (floor(late / interval_sec + 0.5) + 1) * interval_sec);
+}
+
 /* Read every metric, in the order of the output. metric_read fills UNAVAILABLE
  * ("--") for any without an active backend. */
 static void read_all(metric_t **all, int n_metrics, metric_sample_t samples[7],
@@ -590,10 +602,10 @@ int main(int argc, char *argv[])
         if (clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &wake, NULL) != 0) {
             if (!g_running) break;
         }
-        timespec_add_sec(&wake, interval_sec);
 
         struct timespec now;
         clock_gettime(CLOCK_MONOTONIC, &now);
+        next_wake(&wake, &now, interval_sec);
         double t = (double)(now.tv_sec - start.tv_sec)
                  + (double)(now.tv_nsec - start.tv_nsec) / 1.0e9;
 
