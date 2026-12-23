@@ -16,17 +16,32 @@ int perfev_open(uint32_t type, uint64_t config, pid_t pid, int cpu);
 /* Read raw counter value. */
 int perfev_read(int fd, uint64_t *value);
 
-/* Read with enabled/running times for multiplexing-aware scaling.
- *   scaled = value * enabled / running   (when running > 0). */
-int perfev_read_scaled(int fd, uint64_t *value,
-                       uint64_t *enabled, uint64_t *running);
+/* One reading of a counter: its events, and for how long (ns) it was enabled
+ * and did count. With more events open than the PMU has counters, the kernel
+ * makes them take turns. */
+struct perfev_count {
+    uint64_t value;
+    uint64_t enabled;
+    uint64_t running;
+};
+int perfev_read_count(int fd, struct perfev_count *c);
+
+/* Events per second between two readings, by the time that the event was
+ * counted: so it does not matter that it had to take turns, nor when the other
+ * counters were read. -1 when it was not counted in between. */
+double perfev_rate(const struct perfev_count *from, const struct perfev_count *to);
 
 /* Convenience: open LL cache "loads" and "misses" for one perf_event_open
  * (pid, cpu) pair: pid > 0 with cpu == -1 counts that task on any CPU;
  * pid == -1 with cpu >= 0 counts every task on that one CPU. A system-wide
  * count therefore needs one pair per online CPU (perfev_online_cpus()),
  * summed by the caller. pid == -1 with cpu == -1 fails with EINVAL.
+ * Returns PERFEV_LLC_LL for these events, or PERFEV_LLC_ARCH when the kernel
+ * has none and the generic cache-references and cache-misses are open in their
+ * place: those of the last level on Intel, of the L2 on AMD, of the L1 on ARM.
  * On failure both fd_loads and fd_misses are -1, return -1. */
+#define PERFEV_LLC_LL   0
+#define PERFEV_LLC_ARCH 1
 int perfev_open_llc_cache(pid_t pid, int cpu, int *fd_loads, int *fd_misses);
 
 /* Online CPU ids from /sys/devices/system/cpu/online, else
@@ -45,8 +60,8 @@ int perfev_target_threads(const pid_t *pids, int n_pids, pid_t **tids_out);
 
 /* Convenience: open LL cache "loads" and "misses" in cgroup mode for the
  * given cgroup fd on one CPU (PERF_FLAG_PID_CGROUP). cgroup mode requires a
- * specific CPU, so the caller opens one per online CPU and sums. On failure
- * both fds are -1, return -1. */
+ * specific CPU, so the caller opens one per online CPU and sums. Returns as
+ * perfev_open_llc_cache(). */
 int perfev_open_llc_cache_cgroup(int cgroup_fd, int cpu,
                                  int *fd_loads, int *fd_misses);
 
@@ -126,10 +141,18 @@ struct perfev_imc_encoding {
 int perfev_open_uncore_imc_intel(int **fds_out,
                                  struct perfev_imc_encoding *enc);
 
-/* Convenience: open AMD Data Fabric DRAM events on every amd_df PMU. */
+/* The DRAM data beats, 64 bytes each, of the memory channels 0 to 7 of a
+ * socket with AMD Zen to Zen 3: dram_channel_data_controller_<i> of the Linux
+ * event tables. Only for the CPUs of detect_perf_amd_df(). */
+#define PERFEV_AMD_DF_EVENTS 8
+void perfev_amd_df_events(struct perfev_alias ev[PERFEV_AMD_DF_EVENTS]);
+
+/* Convenience: open them on every CPU of the cpumask of amd_df. */
 int perfev_open_amd_df(int **fds_out);
 
-/* Convenience: open ARM CMN HN-F memory controller events. */
+/* Convenience: open hnf_mc_reqs, the requests of 64 bytes to the memory
+ * controllers, on every arm_cmn_* PMU. A CMN-S3 mesh has other events, and
+ * then this fails. It used to open event 0x04, which is none (D39). */
 int perfev_open_arm_cmn(int **fds_out);
 
 void perfev_close(int fd);

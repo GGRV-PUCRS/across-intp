@@ -100,13 +100,6 @@ static int perfev_open_uncore_cfg(uint32_t type, const uint64_t config[3],
     return fd;
 }
 
-/* Open a system-wide uncore PMU event that needs attr.config only. */
-static int perfev_open_uncore(uint32_t type, uint64_t config, int cpu)
-{
-    const uint64_t cfg[3] = { config, 0, 0 };
-    return perfev_open_uncore_cfg(type, cfg, cpu);
-}
-
 int perfev_read(int fd, uint64_t *value)
 {
     if (fd < 0 || !value) return -1;
@@ -121,26 +114,17 @@ int perfev_read(int fd, uint64_t *value)
     return 0;
 }
 
-int perfev_read_scaled(int fd, uint64_t *value,
-                       uint64_t *enabled, uint64_t *running)
+int perfev_read_count(int fd, struct perfev_count *c)
 {
-    if (fd < 0 || !value) return -1;
-    struct {
-        uint64_t val;
-        uint64_t enabled;
-        uint64_t running;
-    } r;
-    ssize_t n = read(fd, &r, sizeof(r));
-    if (n != (ssize_t)sizeof(r)) return -1;
-    if (r.running > 0 && r.running < r.enabled) {
-        *value = (uint64_t)((double)r.val *
-                            (double)r.enabled / (double)r.running);
-    } else {
-        *value = r.val;
-    }
-    if (enabled) *enabled = r.enabled;
-    if (running) *running = r.running;
-    return 0;
+    if (fd < 0) return -1;
+    return read(fd, c, sizeof(*c)) == (ssize_t)sizeof(*c) ? 0 : -1;
+}
+
+double perfev_rate(const struct perfev_count *from, const struct perfev_count *to)
+{
+    if (to->running <= from->running) return -1.0;
+    return (double)(to->value - from->value) /
+           ((double)(to->running - from->running) * 1e-9);
 }
 
 int perfev_open_llc_cache(pid_t pid, int cpu, int *fd_loads, int *fd_misses)
@@ -185,7 +169,7 @@ int perfev_open_llc_cache(pid_t pid, int cpu, int *fd_loads, int *fd_misses)
         errno = saved;
         return -1;
     }
-    return 0;
+    return PERFEV_LLC_ARCH;
 }
 
 /* Open a perf event in cgroup mode: counts events for tasks in <cgroup_fd>
@@ -255,14 +239,18 @@ int perfev_open_llc_cache_cgroup(int cgroup_fd, int cpu,
         errno = saved;
         return -1;
     }
-    return 0;
+    return PERFEV_LLC_ARCH;
 }
 
-/* Read /sys/devices/<pmu>/type as an integer (perf event type for that PMU). */
+/* Every PMU of the kernel. In /sys/devices itself, those with a parent device
+ * are missing, such as arm_cmn since Linux 6.10. */
+#define PMU_DIR "/sys/bus/event_source/devices"
+
+/* Read <pmu>/type as an integer (perf event type for that PMU). */
 static int pmu_type(const char *pmu_dir)
 {
-    char path[256];
-    snprintf(path, sizeof(path), "/sys/devices/%s/type", pmu_dir);
+    char path[sizeof(PMU_DIR) + 272];   /* + a 255-byte name + "/type" */
+    snprintf(path, sizeof(path), PMU_DIR "/%s/type", pmu_dir);
     FILE *f = fopen(path, "r");
     if (!f) return -1;
     int t = -1;
@@ -271,13 +259,13 @@ static int pmu_type(const char *pmu_dir)
     return t;
 }
 
-/* CPUs listed in /sys/devices/<pmu>/cpumask: one per socket or die for
- * uncore PMUs. Falls back to CPU 0 when the file is missing. */
+/* CPUs listed in <pmu>/cpumask: one per socket or die for uncore PMUs. Falls
+ * back to CPU 0 when the file is missing. */
 static int pmu_cpus(const char *pmu_dir, int *cpus, int max)
 {
-    char path[288]; /* "/sys/devices/" + a 255-byte name + "/cpumask" */
+    char path[sizeof(PMU_DIR) + 272];   /* + a 255-byte name + "/cpumask" */
     char buf[1024];
-    snprintf(path, sizeof(path), "/sys/devices/%s/cpumask", pmu_dir);
+    snprintf(path, sizeof(path), PMU_DIR "/%s/cpumask", pmu_dir);
     FILE *f = fopen(path, "r");
     int n = 0;
     if (f) {
@@ -300,53 +288,57 @@ static int pmu_cpus(const char *pmu_dir, int *cpus, int max)
     return n;
 }
 
-/* For each PMU directory matching `prefix`, open one fd per (event,umask)
- * pair using the PMU's type. The encoding event|umask<<8 matches the kernel
- * default sysfs format described in
- * /sys/devices/<pmu>/format/{event,umask}. Each event is opened on every
- * CPU of the PMU's cpumask: an uncore PMU opened on CPU 0 alone counts
- * the first socket only. Free-running pseudo PMUs are skipped. */
-static int open_pmus_by_prefix(const char *prefix,
-                               const uint64_t *configs, int n_configs,
-                               int **fds_out)
+/* The counters of the memory controllers, all of them or none: without one the
+ * bandwidth is too low. One that could not be opened used to be left out
+ * (D39). */
+struct uncore_fds {
+    int *v;
+    int  n, cap;
+    int  err;                    /* why one of them is missing */
+};
+
+static void uncore_add(struct uncore_fds *l, int fd)
 {
-    DIR *d = opendir("/sys/devices");
-    if (!d) return -1;
-
-    int  cap = 16;
-    int *fds = malloc(sizeof(int) * (size_t)cap);
-    if (!fds) { closedir(d); return -1; }
-    int n = 0;
-
-    struct dirent *e;
-    while ((e = readdir(d)) != NULL) {
-        if (strncmp(e->d_name, prefix, strlen(prefix)) != 0) continue;
-        if (strstr(e->d_name, "free_running")) continue;
-        int t = pmu_type(e->d_name);
-        if (t < 0) continue;
-        int cpus[64];
-        int n_cpus = pmu_cpus(e->d_name, cpus, 64);
-        for (int i = 0; i < n_configs * n_cpus; i++) {
-            int fd = perfev_open_uncore((uint32_t)t, configs[i % n_configs],
-                                        cpus[i / n_configs]);
-            if (fd < 0) continue;
-            if (n == cap) {
-                cap *= 2;
-                int *nfds = realloc(fds, sizeof(int) * (size_t)cap);
-                if (!nfds) { close(fd); break; }
-                fds = nfds;
-            }
-            fds[n++] = fd;
+    if (fd >= 0 && l->n == l->cap) {
+        int  cap = l->cap ? 2 * l->cap : 16;
+        int *v   = realloc(l->v, (size_t)cap * sizeof(*v));
+        if (v) {
+            l->v   = v;
+            l->cap = cap;
         }
     }
-    closedir(d);
-    if (n == 0) {
-        free(fds);
-        *fds_out = NULL;
-        return -1;
+    if (fd >= 0 && l->n < l->cap) {
+        l->v[l->n++] = fd;
+        return;
     }
-    *fds_out = fds;
-    return n;
+    l->err = errno ? errno : EIO;
+    perfev_close(fd);
+}
+
+/* Returns how many there are, or -1 with errno. */
+static int uncore_give(struct uncore_fds *l, int **fds_out)
+{
+    *fds_out = l->v;
+    if (l->err == 0 && l->n > 0) return l->n;
+    for (int i = 0; i < l->n; i++) close(l->v[i]);
+    free(l->v);
+    *fds_out = NULL;
+    errno = l->err ? l->err : ENOENT;
+    return -1;
+}
+
+/* Open the n events of the PMU `name` on every CPU of its cpumask: an uncore
+ * PMU opened on CPU 0 alone counts the first socket only. */
+static void uncore_open(struct uncore_fds *l, const char *name,
+                        const struct perfev_alias *ev, int n)
+{
+    int cpus[64];
+    int n_cpus = pmu_cpus(name, cpus, 64);
+    int t      = pmu_type(name);
+    for (int i = 0; l->err == 0 && i < n * n_cpus; i++)
+        uncore_add(l, t < 0 ? -1
+                            : perfev_open_uncore_cfg((uint32_t)t, ev[i % n].config,
+                                                     cpus[i / n]));
 }
 
 /* ---- sysfs event aliases ------------------------------------------------ */
@@ -646,83 +638,75 @@ int perfev_open_uncore_imc_intel(int **fds_out,
     enc->source = PERFEV_IMC_SYSFS_ALIAS;
     *fds_out = NULL;
 
-    DIR *d = opendir("/sys/devices");
+    struct uncore_fds l = { 0 };
+    DIR *d = opendir(PMU_DIR);
     if (!d) return -1;
 
-    int  cap = 16;
-    int *fds = malloc(sizeof(int) * (size_t)cap);
-    if (!fds) { closedir(d); return -1; }
-    int n = 0, bad = 0;
-
     struct dirent *e;
-    while (!bad && (e = readdir(d)) != NULL) {
+    while (l.err == 0 && (e = readdir(d)) != NULL) {
         if (strncmp(e->d_name, "uncore_imc", 10) != 0 ||
             strstr(e->d_name, "free_running"))
             continue;
-        int t = pmu_type(e->d_name);
-        if (t < 0) continue;
 
-        char dir[300];
+        char dir[sizeof(PMU_DIR) + 272];
         struct perfev_imc_events ev;
-        snprintf(dir, sizeof(dir), "/sys/devices/%s", e->d_name);
+        snprintf(dir, sizeof(dir), PMU_DIR "/%s", e->d_name);
         if (perfev_imc_events(dir, &ev) != 0 ||
             (enc->bytes_per_count > 0.0 &&
              fabs(enc->bytes_per_count - ev.bytes_per_count) >
                  1e-9 * ev.bytes_per_count)) {
             snprintf(enc->bad_pmu, sizeof(enc->bad_pmu), "%.63s", e->d_name);
-            bad = 1;
+            l.err = EINVAL;
             break;
         }
         enc->bytes_per_count = ev.bytes_per_count;
         if (ev.source == PERFEV_IMC_FIXED_SKX)
             enc->source = PERFEV_IMC_FIXED_SKX;
-
-        int cpus[64];
-        int n_cpus = pmu_cpus(e->d_name, cpus, 64);
-        for (int i = 0; i < ev.n_events * n_cpus; i++) {
-            int fd = perfev_open_uncore_cfg((uint32_t)t,
-                                            ev.ev[i % ev.n_events].config,
-                                            cpus[i / ev.n_events]);
-            if (fd < 0) continue;
-            if (n == cap) {
-                cap *= 2;
-                int *nfds = realloc(fds, sizeof(int) * (size_t)cap);
-                if (!nfds) { close(fd); break; }
-                fds = nfds;
-            }
-            fds[n++] = fd;
-        }
+        uncore_open(&l, e->d_name, ev.ev, ev.n_events);
     }
     closedir(d);
-    if (bad) {
-        for (int i = 0; i < n; i++) close(fds[i]);
-        free(fds);
-        errno = EINVAL;
-        return -1;
-    }
-    if (n == 0) {
-        free(fds);
-        return -1;
-    }
-    *fds_out = fds;
-    return n;
+    return uncore_give(&l, fds_out);
 }
 
+void perfev_amd_df_events(struct perfev_alias ev[PERFEV_AMD_DF_EVENTS])
+{
+    memset(ev, 0, PERFEV_AMD_DF_EVENTS * sizeof(*ev));
+    for (uint64_t i = 0; i < PERFEV_AMD_DF_EVENTS; i++) {
+        uint64_t event = 0x07 + 0x40 * i;
+        /* Bits 8 to 11 of an event are the bits 32 to 35 of config. */
+        ev[i].config[0] = (event & 0xff) | (0x38ULL << 8) | (event >> 8) << 32;
+    }
+}
+
+/* The PMU has four counters, so the events take turns. This used to open the
+ * event of channel 0 alone (D39). */
 int perfev_open_amd_df(int **fds_out)
 {
-    /* AMD Data Fabric Zen2+: event 0x07, umask 0x38 = DRAM read+write data. */
-    uint64_t configs[1] = {
-        0x07ULL | (0x38ULL << 8)
-    };
-    return open_pmus_by_prefix("amd_df", configs, 1, fds_out);
+    struct perfev_alias ev[PERFEV_AMD_DF_EVENTS];
+    struct uncore_fds l = { 0 };
+    perfev_amd_df_events(ev);
+    uncore_open(&l, "amd_df", ev, PERFEV_AMD_DF_EVENTS);
+    return uncore_give(&l, fds_out);
 }
 
 int perfev_open_arm_cmn(int **fds_out)
 {
-    /* ARM CMN HN-F: event 0x4 (rdata) is a stable proxy for memory traffic.
-     * Real-world deployments may want to override this per-SoC. */
-    uint64_t configs[1] = { 0x04ULL };
-    return open_pmus_by_prefix("arm_cmn", configs, 1, fds_out);
+    struct uncore_fds l = { 0 };
+    DIR *d = opendir(PMU_DIR);
+    if (!d) return -1;
+
+    struct dirent *e;
+    while (l.err == 0 && (e = readdir(d)) != NULL) {
+        if (strncmp(e->d_name, "arm_cmn", 7) != 0) continue;
+        char dir[sizeof(PMU_DIR) + 272];
+        struct perfev_alias ev;
+        snprintf(dir, sizeof(dir), PMU_DIR "/%s", e->d_name);
+        if (perfev_resolve_alias(dir, "hnf_mc_reqs", &ev) != PERFEV_ALIAS_OK)
+            l.err = ENOENT;
+        uncore_open(&l, e->d_name, &ev, 1);
+    }
+    closedir(d);
+    return uncore_give(&l, fds_out);
 }
 
 void perfev_close(int fd)

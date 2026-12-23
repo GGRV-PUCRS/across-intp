@@ -765,10 +765,18 @@ static void mb_free(void)
 static int mb_perf_ok(int need_sys)
 {
     const system_capabilities_t *c = detect_cached();
-    if (!c->perf_usable) return -1;
+    /* All that a core of AMD counts is the misses of the L2 (D39). */
+    if (!c->perf_usable || c->vendor == VENDOR_AMD) return -1;
     if (need_sys && c->perf_paranoid > 0 && geteuid() != 0) return -1;
     if (!need_sys && c->perf_paranoid > 1 && geteuid() != 0) return -1;
     return 0;
+}
+
+/* The generic misses, which rc says were opened, are those of the last level on
+ * Intel, but of the L1 on ARM (D39). */
+static int misses_of_the_llc(int rc)
+{
+    return rc != PERFEV_LLC_ARCH || detect_cached()->vendor == VENDOR_INTEL;
 }
 
 /* cgroup-mode: one architectural/LL miss counter per online CPU. */
@@ -793,12 +801,14 @@ static int mb_cg_init(void)
     mb.bid = "membw_cgroup";
     for (int i = 0; i < n; i++) {
         int loads = -1, miss = -1;
-        if (perfev_open_llc_cache_cgroup(cgfd, cpus[i], &loads, &miss) != 0) {
+        int rc = perfev_open_llc_cache_cgroup(cgfd, cpus[i], &loads, &miss);
+        if (rc < 0) {
             if (errno == ENODEV) continue;      /* as in mb_hw_init() */
             goto fail;
         }
         perfev_close(loads);            /* membw_est needs misses only */
         mb.fd_miss[i] = miss;
+        if (!misses_of_the_llc(rc)) goto fail;
         perfev_read(miss, &mb.prev_miss[i]);
         opened++;
     }
@@ -838,7 +848,8 @@ static int mb_hw_init(void)
         pid_t pid = cpus ? -1 : tids[i];
         int   cpu = cpus ? cpus[i] : -1;
         int loads = -1, miss = -1;
-        if (perfev_open_llc_cache(pid, cpu, &loads, &miss) != 0) {
+        int rc = perfev_open_llc_cache(pid, cpu, &loads, &miss);
+        if (rc < 0) {
             /* A CPU that went offline, or a thread that ended, since the list
              * was read stays empty; any other failure rejects the backend
              * rather than count a subset of the target. */
@@ -847,6 +858,7 @@ static int mb_hw_init(void)
         }
         perfev_close(loads);
         mb.fd_miss[i] = miss;
+        if (!misses_of_the_llc(rc)) goto fail;
         perfev_read(miss, &mb.prev_miss[i]);
         opened++;
     }

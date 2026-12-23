@@ -109,13 +109,16 @@ static struct {
     int       valid;
     int      *fds;
     int       n_fds;
-    uint64_t  prev_total;
+    struct perfev_count *prev, *now;
     long      max_bps;
     const char *backend_id;
     double    beat_bytes;
     const char *encoding_note;   /* per-sample note, or NULL */
 } pu;
 
+static void pu_cleanup(void);
+
+/* Takes over the array fds. */
 static int pu_adopt(int *fds, int n, const char *id, double beat_bytes)
 {
     pu.fds        = fds;
@@ -123,15 +126,15 @@ static int pu_adopt(int *fds, int n, const char *id, double beat_bytes)
     pu.beat_bytes = beat_bytes;
     pu.backend_id = id;
     pu.max_bps    = resolve_mem_bw_bps();
-    pu.prev_total = 0;
-    for (int i = 0; i < n; i++) {
-        uint64_t v = 0;
-        perfev_read(fds[i], &v);
-        pu.prev_total += v;
-    }
+    pu.prev       = calloc((size_t)n, sizeof(*pu.prev));
+    pu.now        = calloc((size_t)n, sizeof(*pu.now));
     pu.encoding_note = NULL;
     pu.valid = 1;
-    return 0;
+    int rc = pu.prev && pu.now ? 0 : -1;
+    for (int i = 0; rc == 0 && i < n; i++)
+        rc = perfev_read_count(fds[i], &pu.prev[i]);
+    if (rc != 0) pu_cleanup();
+    return rc;
 }
 
 static int pu_init_with(open_pmu_fn fn, const char *id, double beat_bytes)
@@ -145,16 +148,19 @@ static int pu_init_with(open_pmu_fn fn, const char *id, double beat_bytes)
 static int pu_read(metric_sample_t *out, double interval_sec)
 {
     if (!pu.valid || interval_sec <= 0) return -1;
-    uint64_t total = 0;
+    double bytes_per_sec = 0.0;
+    /* Without one of them the sum is too low: then there is no value, and the
+     * next one covers this time too. The sum used to be that of the events,
+     * also when they had to take turns (D39). */
     for (int i = 0; i < pu.n_fds; i++) {
-        uint64_t v = 0;
-        if (perfev_read(pu.fds[i], &v) != 0) return -1;  /* a partial sum
-                                                          * would wrap */
-        total += v;
+        if (perfev_read_count(pu.fds[i], &pu.now[i]) != 0) return -1;
+        double rate = perfev_rate(&pu.prev[i], &pu.now[i]);
+        if (rate < 0.0) return -1;
+        bytes_per_sec += rate * pu.beat_bytes;
     }
-    uint64_t delta = total - pu.prev_total;
-    pu.prev_total  = total;
-    double bytes_per_sec = (double)delta * (double)pu.beat_bytes / interval_sec;
+    struct perfev_count *done = pu.prev;
+    pu.prev = pu.now;
+    pu.now  = done;
     double v = bytes_per_sec / (double)pu.max_bps * 100.0;
     if (v < 0.0)  v = 0.0;
     if (v > 99.0) v = 99.0;
@@ -170,7 +176,10 @@ static void pu_cleanup(void)
     if (!pu.valid) return;
     for (int i = 0; i < pu.n_fds; i++) perfev_close(pu.fds[i]);
     free(pu.fds);
+    free(pu.prev);
+    free(pu.now);
     pu.fds   = NULL;
+    pu.prev  = pu.now = NULL;
     pu.n_fds = 0;
     pu.encoding_note = NULL;
     pu.valid = 0;
@@ -278,7 +287,7 @@ static backend_t b_imc = {
 };
 static backend_t b_amd_df = {
     .backend_id  = "perf_amd_df",
-    .description = "AMD Data Fabric DRAM data beats (CAP_SYS_ADMIN)",
+    .description = "AMD Data Fabric DRAM data beats, Zen to Zen 3 (CAP_SYS_ADMIN)",
     .probe = amd_df_probe, .init = amd_df_init,
     .read  = pu_read,       .cleanup = pu_cleanup,
 };

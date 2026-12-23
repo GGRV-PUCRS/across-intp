@@ -726,7 +726,8 @@ static void mb_free(void)
 static int mb_perf_ok(int need_sys)
 {
     const system_capabilities_t *c = detect_cached();
-    if (!c->perf_usable) return -1;
+    /* All that a core of AMD counts is the misses of the L2 (D39). */
+    if (!c->perf_usable || c->vendor == VENDOR_AMD) return -1;
     if (need_sys && c->perf_paranoid > 0 && geteuid() != 0) return -1;
     if (!need_sys && c->perf_paranoid > 1 && geteuid() != 0) return -1;
     return 0;

@@ -30,6 +30,7 @@ typedef struct {
     uint64_t *prev_loads;
     uint64_t *prev_misses;
     int       valid;
+    int       lower_level;       /* the events are not those of the LLC */
     const char *backend_id;
 } llcmr_state_t;
 
@@ -109,6 +110,14 @@ static int slot_skippable(const int *cpus)
     return errno == (cpus ? ENODEV : ESRCH);
 }
 
+/* Whether the events, which rc says were opened, are of a lower level than the
+ * last one. On AMD the kernel gives those of the L2 for all of them (D39). */
+static int of_a_lower_level(int rc)
+{
+    cpu_vendor_t v = detect_cached()->vendor;
+    return v == VENDOR_AMD || (v == VENDOR_ARM && rc == PERFEV_LLC_ARCH);
+}
+
 static int hwcache_init(void)
 {
     const intp_target_t *t = intp_target_get();
@@ -121,10 +130,13 @@ static int hwcache_init(void)
     for (int i = 0; i < n; i++) {
         pid_t pid = cpus ? -1 : tids[i];
         int   cpu = cpus ? cpus[i] : -1;
-        if (perfev_open_llc_cache(pid, cpu, &st.fd_loads[i], &st.fd_misses[i]) != 0) {
+        int   rc  = perfev_open_llc_cache(pid, cpu, &st.fd_loads[i],
+                                          &st.fd_misses[i]);
+        if (rc < 0) {
             if (slot_skippable(cpus)) continue;
             goto fail;
         }
+        st.lower_level |= of_a_lower_level(rc);
         perfev_read(st.fd_loads[i],  &st.prev_loads[i]);
         perfev_read(st.fd_misses[i], &st.prev_misses[i]);
         opened++;
@@ -171,6 +183,10 @@ static int generic_read(metric_sample_t *out, double interval_sec)
     out->value      = v;
     out->status     = METRIC_STATUS_OK;
     out->backend_id = st.backend_id;
+    if (st.lower_level) {
+        out->status = METRIC_STATUS_DEGRADED;
+        if (!out->note) out->note = "arch_cache_refs";
+    }
     last_pct        = v;
     return 0;
 }
@@ -185,32 +201,37 @@ typedef struct {
     uint64_t     misses_config;
 } raw_codes_t;
 
-/* Conservative defaults known to work on common CPUs; users can override
- * via --force-backend if their SoC needs different codes. */
+/* The codes that are the same on all CPUs of a vendor. AMD has none: only the
+ * PMU of the L3 counts there, for all the cores that share it. This used to
+ * give the codes of that PMU, 0x04 and 0x06, to the one of the core, where they
+ * are something else, and to divide the misses of ARM, those of the reads, by
+ * the accesses of reads and writes, 0x32 (D39). */
 static const raw_codes_t raw_table[] = {
-    /* Intel: LONGEST_LAT_CACHE.REFERENCE 0x4F2E, LONGEST_LAT_CACHE.MISS 0x412E */
+    /* LONGEST_LAT_CACHE.REFERENCE, LONGEST_LAT_CACHE.MISS */
     { VENDOR_INTEL, 0x4F2E, 0x412E },
-    /* AMD Zen: L3_LOOKUP_STATE = 0x04, L3_MISS = 0x06 (PMCx0F4 family) */
-    { VENDOR_AMD,   0x04,   0x06   },
-    /* ARMv8 LL_CACHE 0x32, LL_CACHE_MISS_RD 0x37 */
-    { VENDOR_ARM,   0x32,   0x37   },
+    /* LL_CACHE_RD, LL_CACHE_MISS_RD */
+    { VENDOR_ARM,   0x36,   0x37   },
 };
+
+static const raw_codes_t *raw_codes(void)
+{
+    cpu_vendor_t v = detect_cached()->vendor;
+    for (size_t i = 0; i < sizeof(raw_table)/sizeof(raw_table[0]); i++)
+        if (raw_table[i].vendor == v) return &raw_table[i];
+    return NULL;
+}
 
 static int raw_probe(void)
 {
     const system_capabilities_t *c = detect_cached();
-    if (!c->perf_usable) return -1;
+    if (!raw_codes() || !c->perf_usable) return -1;
     if (c->env == ENV_VM && !c->pmu_passthrough) return -1;
     return 0;
 }
 
 static int raw_init(void)
 {
-    const system_capabilities_t *c = detect_cached();
-    const raw_codes_t *codes = NULL;
-    for (size_t i = 0; i < sizeof(raw_table)/sizeof(raw_table[0]); i++) {
-        if (raw_table[i].vendor == c->vendor) { codes = &raw_table[i]; break; }
-    }
+    const raw_codes_t *codes = raw_codes();
     if (!codes) return -1;
 
     const intp_target_t *t = intp_target_get();
@@ -288,11 +309,13 @@ static int cgroup_init(void)
     if (n <= 0 || alloc_state(n) != 0) goto fail;
     st.backend_id = "cgroup";
     for (int i = 0; i < n; i++) {
-        if (perfev_open_llc_cache_cgroup(cgfd, cpus[i], &st.fd_loads[i],
-                                         &st.fd_misses[i]) != 0) {
+        int rc = perfev_open_llc_cache_cgroup(cgfd, cpus[i], &st.fd_loads[i],
+                                              &st.fd_misses[i]);
+        if (rc < 0) {
             if (slot_skippable(cpus)) continue;
             goto fail;
         }
+        st.lower_level |= of_a_lower_level(rc);
         perfev_read(st.fd_loads[i],  &st.prev_loads[i]);
         perfev_read(st.fd_misses[i], &st.prev_misses[i]);
         opened++;

@@ -28,6 +28,7 @@ typedef struct {
     uint64_t *prev_loads;
     uint64_t *prev_misses;
     int       valid;
+    int       lower_level;       /* the events are not those of the LLC */
     const char *backend_id;
 } llcmr_state_t;
 
@@ -128,6 +129,8 @@ static int hwcache_init(void)
     if (opened == 0) goto fail;
     free(cpus);
     free(tids);
+    /* On AMD the kernel gives the events of the L2 for them (D39). */
+    st.lower_level = detect_cached()->vendor == VENDOR_AMD;
     st.valid = 1;
     return 0;
 
@@ -167,6 +170,10 @@ static int generic_read(metric_sample_t *out, double interval_sec)
     out->value      = v;
     out->status     = METRIC_STATUS_OK;
     out->backend_id = st.backend_id;
+    if (st.lower_level) {
+        out->status = METRIC_STATUS_DEGRADED;
+        if (!out->note) out->note = "arch_cache_refs";
+    }
     last_pct        = v;
     return 0;
 }
@@ -181,32 +188,37 @@ typedef struct {
     uint64_t     misses_config;
 } raw_codes_t;
 
-/* Conservative defaults known to work on common CPUs; users can override
- * via --force-backend if their SoC needs different codes. */
+/* The codes that are the same on all CPUs of a vendor. AMD has none: only the
+ * PMU of the L3 counts there, for all the cores that share it. This used to
+ * give the codes of that PMU, 0x04 and 0x06, to the one of the core, where they
+ * are something else, and to divide the misses of ARM, those of the reads, by
+ * the accesses of reads and writes, 0x32 (D39). */
 static const raw_codes_t raw_table[] = {
-    /* Intel: LONGEST_LAT_CACHE.REFERENCE 0x4F2E, LONGEST_LAT_CACHE.MISS 0x412E */
+    /* LONGEST_LAT_CACHE.REFERENCE, LONGEST_LAT_CACHE.MISS */
     { VENDOR_INTEL, 0x4F2E, 0x412E },
-    /* AMD Zen: L3_LOOKUP_STATE = 0x04, L3_MISS = 0x06 (PMCx0F4 family) */
-    { VENDOR_AMD,   0x04,   0x06   },
-    /* ARMv8 LL_CACHE 0x32, LL_CACHE_MISS_RD 0x37 */
-    { VENDOR_ARM,   0x32,   0x37   },
+    /* LL_CACHE_RD, LL_CACHE_MISS_RD */
+    { VENDOR_ARM,   0x36,   0x37   },
 };
+
+static const raw_codes_t *raw_codes(void)
+{
+    cpu_vendor_t v = detect_cached()->vendor;
+    for (size_t i = 0; i < sizeof(raw_table)/sizeof(raw_table[0]); i++)
+        if (raw_table[i].vendor == v) return &raw_table[i];
+    return NULL;
+}
 
 static int raw_probe(void)
 {
     const system_capabilities_t *c = detect_cached();
-    if (!c->perf_usable) return -1;
+    if (!raw_codes() || !c->perf_usable) return -1;
     if (c->env == ENV_VM && !c->pmu_passthrough) return -1;
     return 0;
 }
 
 static int raw_init(void)
 {
-    const system_capabilities_t *c = detect_cached();
-    const raw_codes_t *codes = NULL;
-    for (size_t i = 0; i < sizeof(raw_table)/sizeof(raw_table[0]); i++) {
-        if (raw_table[i].vendor == c->vendor) { codes = &raw_table[i]; break; }
-    }
+    const raw_codes_t *codes = raw_codes();
     if (!codes) return -1;
 
     const intp_target_t *t = intp_target_get();

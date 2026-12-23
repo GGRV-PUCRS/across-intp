@@ -46,7 +46,8 @@ static struct {
     int      misses;        /* else references or loads */
     pid_t    pid;
     int      cpu;
-    uint64_t value;
+    uint64_t config;
+    uint64_t value, enabled, running;
 } ev[MAX_FD];
 
 /* The events that llcmr and membw_est use for misses; the others are the
@@ -56,8 +57,8 @@ static int is_miss(const struct perf_event_attr *a)
     switch (a->type) {
     case PERF_TYPE_HW_CACHE:
         return (int)(a->config >> 16) == PERF_COUNT_HW_CACHE_RESULT_MISS;
-    case PERF_TYPE_RAW:         /* Intel, AMD, ARM: raw_table in llcmr.c */
-        return a->config == 0x412E || a->config == 0x06 || a->config == 0x37;
+    case PERF_TYPE_RAW:         /* Intel, ARM: raw_table in llcmr.c */
+        return a->config == 0x412E || a->config == 0x37;
     default:
         return a->config == PERF_COUNT_HW_CACHE_MISSES;
     }
@@ -66,6 +67,8 @@ static int is_miss(const struct perf_event_attr *a)
 static int   n_opened;                       /* events opened so far */
 static int (*refuse)(pid_t pid, int cpu);    /* errno for an event, or 0 */
 static int   read_fails_on_cpu = -1;
+static int   no_ll_events;                   /* the kernel has none for the CPU */
+static double share = 1;                     /* of the time that events count */
 
 uid_t geteuid(void) { return 0; }
 
@@ -79,7 +82,8 @@ long syscall(long number, ...)
     int   cpu = va_arg(ap, int);
     va_end(ap);
 
-    int err = refuse ? refuse(pid, cpu) : 0;
+    int err = no_ll_events && a->type == PERF_TYPE_HW_CACHE ? ENOENT
+              : refuse ? refuse(pid, cpu) : 0;
     if (err) { errno = err; return -1; }
     int fd = open("/dev/null", O_RDONLY | O_CLOEXEC);
     if (fd < 0 || fd >= MAX_FD) { errno = EMFILE; return -1; }
@@ -87,7 +91,9 @@ long syscall(long number, ...)
     ev[fd].misses = is_miss(a);
     ev[fd].pid    = pid;
     ev[fd].cpu    = cpu;
+    ev[fd].config = a->config;
     ev[fd].value  = 1000000;
+    ev[fd].enabled = ev[fd].running = 1000;
     n_opened++;
     return fd;
 }
@@ -114,7 +120,7 @@ ssize_t read(int fd, void *buf, size_t n)
     if (!next) *(void **)&next = dlsym(RTLD_NEXT, "read");
     if (fd < 0 || fd >= MAX_FD || !ev[fd].open) return next(fd, buf, n);
     if (ev[fd].cpu >= 0 && ev[fd].cpu == read_fails_on_cpu) return 0;
-    uint64_t r[3] = { ev[fd].value, 1, 1 };
+    uint64_t r[3] = { ev[fd].value, ev[fd].enabled, ev[fd].running };
     if (n > sizeof(r)) n = sizeof(r);
     memcpy(buf, r, n);
     return (ssize_t)n;
@@ -140,6 +146,23 @@ static void count(pid_t pid, int cpu, uint64_t loads, uint64_t misses)
     for (int i = 0; i < MAX_FD; i++)
         if (ev[i].open && (!pid || ev[i].pid == pid) && (cpu < 0 || ev[i].cpu == cpu))
             ev[i].value += ev[i].misses ? misses : loads;
+}
+
+static int with_config(uint64_t config)
+{
+    int n = 0;
+    for (int i = 0; i < MAX_FD; i++) n += ev[i].open && ev[i].config == config;
+    return n;
+}
+
+/* One second goes by. */
+static void pass(void)
+{
+    clock_sec += 1;
+    for (int i = 0; i < MAX_FD; i++) {
+        ev[i].enabled += 1000000000;
+        ev[i].running += (uint64_t)(share * 1e9);
+    }
 }
 
 /* ---- threads that were running before the profiler ---------------------- */
@@ -181,6 +204,12 @@ static int out_of_files(pid_t pid, int cpu)
     return n_open() >= 20 ? EMFILE : 0;
 }
 
+static int cpu8_out_of_files(pid_t pid, int cpu)
+{
+    (void)pid;
+    return cpu == 8 ? EMFILE : 0;
+}
+
 static int cpu3_offline(pid_t pid, int cpu)
 {
     (void)pid;
@@ -197,7 +226,7 @@ static int cpu3_out_of_files(pid_t pid, int cpu)
 static double sample(metric_t *m)
 {
     metric_sample_t s;
-    clock_sec += 1;
+    pass();
     metric_read(m, &s);
     return s.status == METRIC_STATUS_UNAVAILABLE ? NAN : s.value;
 }
@@ -322,14 +351,183 @@ static int test_every_online_cpu(void)
     return 0;
 }
 
+/* A PMU of the kernel, with one event unless `event` is NULL. */
+#define PMUS "/sys/bus/event_source/devices"
+static void pmu(const char *name, const char *cpus, const char *event,
+                const char *terms)
+{
+    char path[256];
+    snprintf(path, sizeof(path), PMUS "/%s/events", name);
+    sandbox_mkdir(path);
+    snprintf(path, sizeof(path), PMUS "/%s/format", name);
+    sandbox_mkdir(path);
+    snprintf(path, sizeof(path), PMUS "/%s/type", name);
+    sandbox_write(path, "20\n");
+    snprintf(path, sizeof(path), PMUS "/%s/cpumask", name);
+    sandbox_write(path, cpus);
+    if (!event) return;
+    snprintf(path, sizeof(path), PMUS "/%s/events/%s", name, event);
+    sandbox_write(path, terms);
+}
+
+/* The kernel has it in /sys/devices too, where it was looked for before D39. */
+static int also_in_devices(const char *name)
+{
+    char from[256], to[256];
+    snprintf(from, sizeof(from), PMUS "/%s", name);
+    snprintf(to, sizeof(to), "/sys/devices/%s", name);
+    return sandbox_dir("/sys/devices") == 0 ? symlink(from, to) : -1;
+}
+
+static int amd(int family, int model)
+{
+    char text[128];
+    snprintf(text, sizeof(text),
+             "vendor_id\t: AuthenticAMD\ncpu family\t: %d\nmodel\t\t: %d\n",
+             family, model);
+    return sandbox_file("/proc/cpuinfo", text);
+}
+
+static int arm(void)
+{
+    return sandbox_file("/proc/cpuinfo", "CPU implementer\t: 0x41\n");
+}
+
+/* The eight memory channels of each socket. This used to count the first one.
+ * The events are dram_channel_data_controller_<i> of Linux, in
+ * tools/perf/pmu-events/arch/x86/amdzen{1,2,3}/data-fabric.json, with
+ * event=config:0-7,32-35,59-60 and umask=config:8-15. */
+static int check_amd_memory(int family, int model)
+{
+    static const uint64_t want[] = {
+        0x3807, 0x3847, 0x3887, 0x38c7,
+        0x100003807, 0x100003847, 0x100003887, 0x1000038c7,
+    };
+    ASSERT(amd(family, model) == 0);
+    ASSERT(sandbox_dir(PMUS) == 0);
+    pmu("amd_df", "0,8\n", NULL, NULL);
+    intp_target_t t = { .mem_bw_max_bps_override = 128000000 };
+    intp_target_set(&t);
+
+    metric_t *bw = start(metric_mbw(), "perf_amd_df");
+    ASSERT(bw != NULL && n_open() == 16);
+    for (int i = 0; i < 8; i++) ASSERT(with_config(want[i]) == 2);
+
+    count(0, -1, 62500, 62500);
+    ASSERT(fabs(sample(bw) - 50.0) < 0.01);
+
+    /* The PMU has four counters, so each event is counted half of the time. */
+    share = 0.5;
+    count(0, -1, 31250, 31250);
+    ASSERT(fabs(sample(bw) - 50.0) < 0.01);
+
+    /* No turn in this sample: no value, and the next one has this time too. */
+    share = 0;
+    ASSERT(isnan(sample(bw)));
+    share = 0.5;
+    count(0, -1, 31250, 31250);
+    ASSERT(fabs(sample(bw) - 50.0) < 0.01);
+    share = 1;
+    metric_cleanup(bw);
+    ASSERT(n_open() == 0);
+
+    /* Not a part of the memory. */
+    refuse = cpu8_out_of_files;
+    ASSERT(start(bw, "perf_amd_df") == NULL && n_open() == 0);
+    refuse = NULL;
+    return 0;
+}
+
+static int test_amd_rome(void)  { return check_amd_memory(0x17, 0x31); }
+static int test_amd_milan(void) { return check_amd_memory(0x19, 0x01); }
+
+/* From Zen 4 on these numbers are other events. */
+static int test_amd_genoa(void)
+{
+    ASSERT(amd(0x19, 0x11) == 0);
+    ASSERT(sandbox_dir(PMUS) == 0);
+    pmu("amd_df", "0,8\n", NULL, NULL);
+    ASSERT(also_in_devices("amd_df") == 0);
+    intp_target_t t = { .mem_bw_max_bps_override = 128000000 };
+    intp_target_set(&t);
+    ASSERT(start(metric_mbw(), "perf_amd_df") == NULL && n_open() == 0);
+    return 0;
+}
+
+static int check_arm_memory(const char *event, const char *terms)
+{
+    ASSERT(arm() == 0);
+    ASSERT(sandbox_dir(PMUS) == 0);
+    pmu("arm_cmn_0", "0\n", event, terms);
+    ASSERT(also_in_devices("arm_cmn_0") == 0);
+    sandbox_write(PMUS "/arm_cmn_0/format/type", "config:0-15\n");
+    sandbox_write(PMUS "/arm_cmn_0/format/eventid", "config:16-26\n");
+    intp_target_t t = { .mem_bw_max_bps_override = 128000000 };
+    intp_target_set(&t);
+    metric_t *bw = start(metric_mbw(), "perf_arm_cmn");
+    if (!bw) return n_open() == 0 ? 2 : 1;
+    ASSERT(n_open() == 1 && with_config(0xd0005) == 1);
+    count(0, -1, 1000000, 1000000);
+    ASSERT(fabs(sample(bw) - 50.0) < 0.01);
+    return 0;
+}
+
+static int test_arm_memory(void)
+{
+    return check_arm_memory("hnf_mc_reqs", "type=0x5,eventid=0xd\n");
+}
+
+/* The mesh CMN-S3 has other events. */
+static int test_arm_other_mesh(void)
+{
+    ASSERT(check_arm_memory("hns_mc_reqs_local_all", "type=0x200,eventid=0xd\n") == 2);
+    return 0;
+}
+
+/* What the cache events are of. A core of AMD counts nothing beyond its L2:
+ * Linux has no last-level events for Zen, and those of the L2 for older ones. */
+static int test_amd_cache(void)
+{
+    metric_sample_t s;
+    ASSERT(amd(0x17, 0x31) == 0);
+    intp_target_t t = { .n_pids = 0 };
+    intp_target_set(&t);
+    ASSERT(start(metric_membw_est(), "perf_hwcache") == NULL);
+    ASSERT(start(metric_llcmr(), "perf_raw") == NULL);
+    metric_t *mr = start(metric_llcmr(), "perf_hwcache");
+    ASSERT(mr != NULL);
+    count(0, -1, 1000, 250);
+    pass();
+    metric_read(mr, &s);
+    ASSERT(s.status == METRIC_STATUS_DEGRADED && fabs(s.value - 25.0) < 0.01);
+    metric_cleanup(mr);
+    no_ll_events = 1;
+    ASSERT(start(mr, "perf_hwcache") == NULL && n_open() == 0);
+    return 0;
+}
+
+static int test_arm_cache(void)
+{
+    metric_sample_t s;
+    ASSERT(arm() == 0);
+    intp_target_t t = { .n_pids = 0 };
+    intp_target_set(&t);
+    metric_t *mr = start(metric_llcmr(), "perf_hwcache");
+    ASSERT(mr != NULL);
+    pass();
+    metric_read(mr, &s);
+    ASSERT(s.status == METRIC_STATUS_OK);
+    metric_cleanup(mr);
+    ASSERT(start(mr, "perf_raw") != NULL);
+    ASSERT(with_config(0x36) == n_open() / 2 && with_config(0x37) == n_open() / 2);
+    return 0;
+}
+
 /* The uncore counters are one sum: with one missing it would fall. */
 static int test_uncore_read(void)
 {
-    ASSERT(sandbox_dir("/sys/devices") == 0);
-    sandbox_mkdir("/sys/devices/uncore_imc_0/events");
-    sandbox_mkdir("/sys/devices/uncore_imc_0/format");
-    sandbox_write("/sys/devices/uncore_imc_0/type", "20\n");
-    sandbox_write("/sys/devices/uncore_imc_0/cpumask", "0,8\n");
+    ASSERT(sandbox_dir(PMUS) == 0);
+    pmu("uncore_imc_0", "0,8\n", NULL, NULL);
     ASSERT(sandbox_file("/proc/cpuinfo", "vendor_id\t: GenuineIntel\n") == 0);
     intp_target_t t = { .mem_bw_max_bps_override = 64000000 };
     intp_target_set(&t);
@@ -341,6 +539,10 @@ static int test_uncore_read(void)
     ASSERT(isnan(sample(bw)));
     read_fails_on_cpu = -1;
     ASSERT(fabs(sample(bw)) < 0.01);
+    metric_cleanup(bw);
+    refuse = cpu8_out_of_files;
+    ASSERT(start(bw, "perf_uncore_imc") == NULL && n_open() == 0);
+    refuse = NULL;
     return 0;
 }
 
@@ -351,6 +553,13 @@ int main(void)
         { "process target", test_process },
         { "every online CPU", test_every_online_cpu },
         { "uncore counters", test_uncore_read },
+        { "memory of AMD Zen 2", test_amd_rome },
+        { "memory of AMD Zen 3", test_amd_milan },
+        { "memory of AMD Zen 4", test_amd_genoa },
+        { "memory of ARM", test_arm_memory },
+        { "memory of ARM, another mesh", test_arm_other_mesh },
+        { "cache events of AMD", test_amd_cache },
+        { "cache events of ARM", test_arm_cache },
     };
     int n = (int)(sizeof(cases) / sizeof(cases[0])), skipped = 0;
     for (int i = 0; i < n; i++) {

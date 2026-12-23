@@ -230,6 +230,33 @@ static int test_mbw_parsers(void)
     return 0;
 }
 
+/* The generations whose memory channels perfev_open_amd_df() counts, by the
+ * families and models of perf's mapfile.csv. */
+static int zen1_3(const char *vendor, int family, int model)
+{
+    char text[128];
+    snprintf(text, sizeof(text),
+             "vendor_id\t: %s\ncpu family\t: %d\nmodel\t\t: %d\nmodel name\t: 9\n",
+             vendor, family, model);
+    return detect_amd_zen1_3(text);
+}
+
+static int test_amd_generations(void)
+{
+    ASSERT(zen1_3("AuthenticAMD", 0x17, 0x01));     /* Naples */
+    ASSERT(zen1_3("AuthenticAMD", 0x17, 0x31));     /* Rome */
+    ASSERT(zen1_3("AuthenticAMD", 0x19, 0x01));     /* Milan */
+    ASSERT(zen1_3("AuthenticAMD", 0x19, 0x21));     /* Vermeer */
+    ASSERT(!zen1_3("AuthenticAMD", 0x19, 0x11));    /* Genoa */
+    ASSERT(!zen1_3("AuthenticAMD", 0x19, 0xa0));    /* Bergamo */
+    ASSERT(!zen1_3("AuthenticAMD", 0x1a, 0x02));    /* Turin */
+    ASSERT(!zen1_3("AuthenticAMD", 0x15, 0x02));
+    ASSERT(!zen1_3("GenuineIntel", 0x17, 0x31));
+    ASSERT(!detect_amd_zen1_3("AuthenticAMD\n"));
+    ASSERT(!detect_amd_zen1_3(""));
+    return 0;
+}
+
 int main(void)
 {
     cpu_vendor_t v = detect_cpu_vendor();
@@ -262,6 +289,7 @@ int main(void)
 
     if (test_mbw_parsers() != 0) return 1;
     if (test_topology() != 0) return 1;
+    if (test_amd_generations() != 0) return 1;
 
     printf("test-detect: OK (vendor=%d cores=%d kernel=%d.%d)\n",
            (int)v, caps.num_cores, ma, mi);
