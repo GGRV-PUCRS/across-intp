@@ -21,6 +21,8 @@ variants/v2-c-abi/tests/test-*
 variants/v2.1-c-abi-cgroup/tests/test-*
 !variants/v2.1-c-abi-cgroup/tests/test-*.c
 variants/v2.1-c-abi-cgroup/tests/helpers/mt_spin
+variants/v3-ebpf-ring/tests/integration/forks
+variants/v3.2-ebpf-core/tests/integration/forks
 
 # Generic C/C++ build artifacts
 *.o

@@ -16,9 +16,18 @@ if [ "$(id -u)" -ne 0 ]; then
     exit 1
 fi
 
-pre_count="$(bpftool prog show 2>/dev/null | wc -l | tr -d '[:space:]')"
+# Count this program's own BPF programs, not all those of the host (D12), by
+# their names in intp.bpf.c, cut to the 15 characters that the kernel keeps.
+INTP_PROG_RE='tp_net_dev_|tp_netif_receiv|tp_block_rq|tp_cpu_runtime|tp_sched_proces|tp_softirq_|perf_llc_|kr?p_dev_queue_|kr?p_napi_poll'
+
+count_intp_progs() {
+    bpftool prog show 2>/dev/null | grep -cE "name ($INTP_PROG_RE)" |
+        tr -d '[:space:]'
+}
+
+pre_count="$(count_intp_progs)"
 pre_count="${pre_count:-0}"
-echo "pre-run BPF program count: $pre_count"
+echo "pre-run intp BPF programs: $pre_count"
 
 out=$(mktemp)
 trap 'rm -f "$out"' EXIT
@@ -27,13 +36,21 @@ echo "running $BIN --duration $DURATION --interval 1 --no-resctrl --no-perf-even
 timeout $((DURATION + 5)) "$BIN" --duration "$DURATION" --interval 1 \
     --no-resctrl --no-perf-events > "$out" 2>&1 || true
 
-post_count="$(bpftool prog show 2>/dev/null | wc -l | tr -d '[:space:]')"
-post_count="${post_count:-0}"
-echo "post-run BPF program count: $post_count"
+# The kernel frees tp_btf programs a little after the process that loaded them
+# has ended, so the count may take a moment to go back (D12).
+settle_deadline=$(($(date +%s) + 5))
+while :; do
+    post_count="$(count_intp_progs)"
+    post_count="${post_count:-0}"
+    [ "$post_count" -le "$pre_count" ] && break
+    [ "$(date +%s)" -ge "$settle_deadline" ] && break
+    sleep 0.25
+done
+echo "post-run intp BPF programs: $post_count"
 
 if [ "$post_count" -gt "$pre_count" ]; then
-    echo "FAIL: leaked BPF programs (pre=$pre_count post=$post_count)"
-    bpftool prog show 2>&1 | head -40
+    echo "FAIL: leaked BPF programs (pre=$pre_count post=$post_count, did not drain in 5s)"
+    bpftool prog show 2>&1 | grep -E "name ($INTP_PROG_RE)" | head -20
     exit 1
 fi
 

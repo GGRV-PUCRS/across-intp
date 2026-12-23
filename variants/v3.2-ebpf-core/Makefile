@@ -144,9 +144,16 @@ SIM         := tests/integration/simresctrl.so
 $(SIM): tests/integration/simresctrl.c
 	@$(CC) $(CFLAGS) -shared -fPIC -o $@ $< -ldl
 
-test: $(BINARY) $(SIM)
+# The target of tests/integration/test-process-tree.sh.
+FORKS       := tests/integration/forks
+
+$(FORKS): tests/integration/forks.c
+	@$(CC) $(CFLAGS) -o $@ $< -lpthread
+
+test: $(BINARY) $(SIM) $(FORKS)
 	@bash tests/integration/test-load-attach.sh
 	@BIN=./$(BINARY) bash tests/integration/test-simulated.sh
+	@BIN=./$(BINARY) bash tests/integration/test-process-tree.sh
 
 test-amplification: $(BINARY)
 	@bash tests/integration/test-no-ctxsw-amplification.sh
@@ -179,4 +186,4 @@ test-full: test-unit test
 clean:
 	rm -f $(BPF_OBJ) $(BPF_SKEL) $(VMLINUX_H)
 	rm -f $(USER_OBJS) $(BINARY)
-	rm -f tests/unit/*.o $(patsubst %.c,%,$(wildcard tests/unit/test-*.c)) $(SIM)
+	rm -f tests/unit/*.o $(patsubst %.c,%,$(wildcard tests/unit/test-*.c)) $(SIM) $(FORKS)

@@ -117,7 +117,7 @@ static int add_to_map(int map_fd, pid_t pid)
     one = 1;
     if (bpf_map_update_elem(map_fd, &key, &one, BPF_ANY) != 0) return -1;
     if (kill(pid, 0) == 0 || errno != ESRCH) return 1;
-    /* It ended before, so the exit program does not take it out. */
+    /* It is gone, so the program that takes it out may have run before. */
     bpf_map_delete_elem(map_fd, &key);
     return 0;
 }
