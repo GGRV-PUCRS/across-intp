@@ -4,10 +4,11 @@
  * Purely host-side: no BPF involvement. We check that detect_all()
  * returns plausible values on any Linux host (cores >= 1, a default
  * iface, a kernel version, etc.), and the count of sockets and last-level
- * caches on simulated /sys trees. Run by "make test-unit".
+ * caches and the mbw ceiling on simulated trees. Run by "make test-unit".
  */
 
 #include "detect.h"
+#include "sandbox.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -124,6 +125,137 @@ static int test_topology(void)
     return 0;
 }
 
+static void dimm(const char *mcdimm, const char *size, const char *loc)
+{
+    char rel[256];
+    mk(mcdimm);
+    snprintf(rel, sizeof(rel), "%s/size", mcdimm);
+    put(rel, size);
+    snprintf(rel, sizeof(rel), "%s/dimm_location", mcdimm);
+    put(rel, loc);
+}
+
+/* Two sockets, 4 of 32 slots populated, as dmidecode 3.6 prints it:
+ * "Volatile Size" and the module's rated "Speed" must not count. */
+static const char k_dmi_2s_4dimms[] =
+    "# dmidecode 3.6\n"
+    "Handle 0x1100, DMI type 17, 100 bytes\n"
+    "Memory Device\n"
+    "\tSize: 32 GB\n"
+    "\tLocator: A1\n"
+    "\tSpeed: 5600 MT/s\n"
+    "\tConfigured Memory Speed: 4400 MT/s\n"
+    "\tVolatile Size: 32 GB\n"
+    "\tNon-Volatile Size: None\n"
+    "\n"
+    "Handle 0x1101, DMI type 17, 100 bytes\n"
+    "Memory Device\n"
+    "\tSize: 32 GB\n"
+    "\tLocator: A2\n"
+    "\tConfigured Memory Speed: 4400 MT/s\n"
+    "\tVolatile Size: 32 GB\n"
+    "\n"
+    "Handle 0x1102, DMI type 17, 100 bytes\n"
+    "Memory Device\n"
+    "\tSize: No Module Installed\n"
+    "\tLocator: A3\n"
+    "\tConfigured Memory Speed: Unknown\n"
+    "\tVolatile Size: None\n"
+    "\n"
+    "Handle 0x1110, DMI type 17, 100 bytes\n"
+    "Memory Device\n"
+    "\tSize: 32 GB\n"
+    "\tLocator: B1\n"
+    "\tConfigured Memory Speed: 4400 MT/s\n"
+    "\n"
+    "Handle 0x1111, DMI type 17, 100 bytes\n"
+    "Memory Device\n"
+    "\tSize: 32 GB\n"
+    "\tLocator: B2\n"
+    "\tConfigured Memory Speed: 4400 MT/s\n";
+
+static int test_mbw_parsers(void)
+{
+    long speed = 0;
+    ASSERT(detect_mbw_parse_dmi(k_dmi_2s_4dimms, &speed) == 4);
+    ASSERT(speed == 4400);
+    ASSERT(detect_mbw_parse_dmi("Memory Device\n"
+                                "\tSize: 16384 MB\n"
+                                "\tConfigured Clock Speed: 2666 MHz\n",
+                                &speed) == 1);
+    ASSERT(speed == 2666);
+    ASSERT(detect_mbw_parse_dmi("", &speed) == 0);
+    ASSERT(speed == 0);
+
+    snprintf(g_tmp, sizeof(g_tmp), "/tmp/intp-detect-XXXXXX");
+    ASSERT(mkdtemp(g_tmp) != NULL);
+
+    /* uncore_imc_<N> boxes only: no free-running pseudo PMUs, no bare
+     * uncore_imc, no other uncore units. */
+    mk("dev");
+    mk("dev/uncore_imc_0");
+    mk("dev/uncore_imc_1");
+    mk("dev/uncore_imc_10");
+    mk("dev/uncore_imc");
+    mk("dev/uncore_imc_free_running_0");
+    mk("dev/uncore_iio_0");
+    char path[512];
+    snprintf(path, sizeof(path), "%s/dev", g_tmp);
+    ASSERT(detect_mbw_imc_boxes(path) == 3);
+    ASSERT(detect_mbw_imc_boxes("/nonexistent") == 0);
+
+    /* EDAC: populated (controller, channel) pairs. Two DIMMs on mc0
+     * channel 1 are one channel; an empty slot does not count. */
+    mk("mc");
+    mk("mc/power");
+    put("mc/uevent", "");
+    mk("mc/mc0");
+    dimm("mc/mc0/dimm0", "32768\n", "channel 0 slot 0 \n");
+    dimm("mc/mc0/dimm1", "0\n", "channel 0 slot 1 \n");
+    dimm("mc/mc0/dimm2", "32768\n", "channel 1 slot 0 \n");
+    dimm("mc/mc0/dimm3", "32768\n", "channel 1 slot 1 \n");
+    mk("mc/mc1");
+    dimm("mc/mc1/dimm0", "32768\n", "channel 0 slot 0 \n");
+    snprintf(path, sizeof(path), "%s/mc", g_tmp);
+    ASSERT(detect_mbw_edac_channels(path) == 3);
+
+    /* A populated DIMM whose location names no channel makes EDAC
+     * unusable rather than undercounted. */
+    mk("mc/mc2");
+    dimm("mc/mc2/rank0", "8192\n", "csrow 0 \n");
+    ASSERT(detect_mbw_edac_channels(path) == 0);
+    ASSERT(detect_mbw_edac_channels("/nonexistent") == 0);
+
+    char cmd[128];
+    snprintf(cmd, sizeof(cmd), "rm -r '%s'", g_tmp);
+    ASSERT(system(cmd) == 0);
+    return 0;
+}
+
+/* The whole detection as root, on a host of two sockets without EDAC. */
+static int case_ceiling(void)
+{
+    if (sandbox_dir("/sys/devices") != 0) return SANDBOX_SKIP;
+    sandbox_mkdir("/sys/devices/system/cpu/cpu0/topology");
+    sandbox_mkdir("/sys/devices/system/cpu/cpu1/topology");
+    sandbox_write("/sys/devices/system/cpu/cpu0/topology/physical_package_id", "0\n");
+    sandbox_write("/sys/devices/system/cpu/cpu1/topology/physical_package_id", "1\n");
+    sandbox_mkdir("/sys/devices/uncore_imc_0");
+    sandbox_mkdir("/sys/devices/uncore_imc_1");
+    sandbox_mkdir("/sys/devices/uncore_imc_free_running_0");
+    sandbox_write("/tmp/dmi", k_dmi_2s_4dimms);
+    sandbox_write("/tmp/dmidecode", "#!/bin/sh\nwhile read -r l; do echo \"$l\"; done </tmp/dmi\n");
+    chmod("/tmp/dmidecode", 0755);
+    setenv("PATH", "/tmp", 1);
+    long got = detect_memory_bandwidth_max_bps();
+    if (got != 4 * 4400L * 1000000 * 8) {
+        fprintf(stderr, "FAIL: ceiling %ld bytes/s (%s)\n", got,
+                detect_memory_bandwidth_source());
+        return 1;
+    }
+    return 0;
+}
+
 int main(void)
 {
     system_capabilities_t c;
@@ -149,7 +281,10 @@ int main(void)
     print_capabilities(&c, null);
     fclose(null);
 
-    if (test_topology() != 0) return 1;
+    if (test_topology() != 0 || test_mbw_parsers() != 0) return 1;
+    int rc = sandbox_run(case_ceiling);
+    if (rc != 0 && rc != SANDBOX_SKIP) return 1;
+    printf("%s: the mbw ceiling as root\n", rc ? "skipped" : "ok");
     printf("test-detect: ok\n");
     return 0;
 }

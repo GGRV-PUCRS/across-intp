@@ -61,6 +61,13 @@ long  detect_nic_speed_bps(const char *iface);
 long  detect_llc_size_bytes(void);
 long  detect_count_llc_bytes(const char *cpu_dir);
 long  detect_memory_bandwidth_max_bps(void);
+/* How the ceiling above was derived, e.g. "4 memory channels (dmidecode:
+ * 4 DIMMs) x 4400 MT/s (dmidecode) x 8 B". Static storage; never NULL. */
+const char *detect_memory_bandwidth_source(void);
+/* Pieces of the ceiling, exposed for the unit tests. */
+int   detect_mbw_imc_boxes(const char *devices_dir);      /* uncore_imc_<N> */
+int   detect_mbw_edac_channels(const char *mc_dir);       /* 0 if unusable  */
+int   detect_mbw_parse_dmi(const char *text, long *speed_mt); /* DIMMs     */
 const char *detect_default_iface(void);
 int   detect_route_iface(const char *route_path, char *out, size_t out_sz);
 int   detect_default_disk(char *out, size_t out_sz);
