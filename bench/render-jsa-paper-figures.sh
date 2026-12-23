@@ -5,7 +5,7 @@
 # Usage:
 #   bench/render-jsa-paper-figures.sh [--all-runs] [--raw-llcocc] [DATA_ROOT] [OUT_DIR]
 #
-# Two corrections are applied in the analysis; the archive itself is not
+# Three corrections are applied in the analysis; the archive itself is not
 # modified, and each has a flag that renders the figures without it:
 #
 #   - The runs listed in provenance/excluded-runs.tsv (profiler attached to
@@ -15,8 +15,12 @@
 #   - An llcocc that came from the miss-ratio proxy (v2.1 in the KVM guest)
 #     is rebuilt from the llcmr of the same row (DECISIONS.md D29 and D31).
 #     --raw-llcocc keeps the archived readings (INTP_LLCOCC_RAW=1).
+#   - The metrics listed in provenance/unmeasured-metrics.tsv (mbw and llcocc
+#     of v2.1 in Incus, C38) are unavailable, not 0. The list is checked
+#     against the data first. --raw-unmeasured keeps the archived zeros
+#     (INTP_UNMEASURED_RAW=1).
 #
-# With both flags the figures are those of the manuscript before the
+# With the three flags the figures are those of the manuscript before the
 # corrections, except the netp panels of Figure S2, which lacked the KVM
 # guest (DECISIONS.md D32).
 #
@@ -41,16 +45,19 @@ set -euo pipefail
 
 ALL_RUNS=0
 RAW_LLCOCC=0
+RAW_UNMEASURED=0
 while [[ "${1:-}" == --* ]]; do
     case "$1" in
         --all-runs)   ALL_RUNS=1 ;;
         --raw-llcocc) RAW_LLCOCC=1 ;;
+        --raw-unmeasured) RAW_UNMEASURED=1 ;;
         *) echo "unknown option: $1" >&2; exit 2 ;;
     esac
     shift
 done
 if [[ $ALL_RUNS -eq 1 ]]; then export INTP_ALL_RUNS=1; else unset INTP_ALL_RUNS; fi
 if [[ $RAW_LLCOCC -eq 1 ]]; then export INTP_LLCOCC_RAW=1; else unset INTP_LLCOCC_RAW; fi
+if [[ $RAW_UNMEASURED -eq 1 ]]; then export INTP_UNMEASURED_RAW=1; else unset INTP_UNMEASURED_RAW; fi
 
 DATA="${1:-$HOME/IntP-JSA-consolidated-data}"
 OUT="${2:-$HOME/paper/figs}"
@@ -62,10 +69,13 @@ FARM1="$STAGE/jsa-camp-01"               # 01-tier-a-cross-deployment
 FARM2="$STAGE/jsa-camp-02"               # 02-w5-colocation
 
 cd "$REPO"
-echo "== excluded runs (provenance/excluded-runs.tsv)"
+echo "== excluded runs and unmeasured metrics (provenance/*.tsv)"
 python3 bench/check-excluded-runs.py "$DATA/final/01-tier-a-cross-deployment" "$DATA/final/02-w5-colocation"
 if [[ $ALL_RUNS -eq 1 ]]; then
     echo "--all-runs: the listed runs are KEPT (manuscript version before the correction)"
+fi
+if [[ $RAW_UNMEASURED -eq 1 ]]; then
+    echo "--raw-unmeasured: the zeros of v2.1 mbw and llcocc in Incus are KEPT (manuscript version before the correction)"
 fi
 if [[ $RAW_LLCOCC -eq 1 ]]; then
     echo "--raw-llcocc: the archived llcocc proxy readings are KEPT (manuscript version before the correction)"

@@ -57,6 +57,7 @@ figure changes.
 | `netp` of v2 and v2.1 subtracted the sum over all interfaces | v2.1 `netp` of `app21_cs_imanalytics` in the KVM guest (JSA) | reads 99 for one sample each time the job's container restarts, eight per run; the median of a run, which the article uses, stays 0 | D34, item 3 |
 | `mbw` of the first sample always 0 in v3.x | v3.2 `mbw` means of the SBAC-PAD campaign; the JSA analysis drops the first sample | low by 1.1 % of its value in the solo runs and 2.4 % in HiBench | D34, item 8 |
 | The cache counters of v3.x take one sample per 1,000 events, and the kernel drops the samples over its limit. Not fixed | v3.3 `llcmr` of app11 and `membw_est` of app17 on the host (JSA) | app11 reads up to 2.1 times what v2.1 reads, in part from the misses of the programs of v3.3 themselves; the median `membw_est` of app17 is up to 34 % lower than that of v2.1; the other loads, the KVM guest and the conclusions are unaffected | D35 |
+| v2.1 put no task of an Incus container in its monitoring group | v2.1 `mbw` and `llcocc` of the 84 Incus runs of the JSA campaign: 14 rows of `cross-deployment.tsv` and the Incus cells of the C variant in Figures 9, S2 and S4 | reads 0 instead of the target; not a measurement, and not an effect of Incus: v3.3 reads `llcocc` in Incus within 7 points of bare metal. The analysis leaves both metrics out (`provenance/unmeasured-metrics.tsv`) | docs/DECISIONS-container.md C38, F2 in Incus |
 
 The `mbw` factors scale magnitudes and point differences. A per-metric
 correlation and the sign of each delta do not change; a correlation over
@@ -162,19 +163,19 @@ writes when it differs from the manuscript's file name.
 | Figure 6, in-guest metrics | `fig_vmproxy.pdf` | `plot/plot-fig11-fig12-jsa.py` | `02-w5-colocation/w5-victim-delta-tagged.tsv` (regenerated, see below; C39) | `Figure_12.pdf` | excluded-runs, mbw-ceiling, llcocc-proxy |
 | Figure 7, overhead | `fig_overhead.pdf` | `analyze-cadence-overhead.py --jsa-style` | `06-cadence-overhead-F9/` | | none |
 | Figure 8, sampling interval | `fig_cadence.pdf` | `plot/plot-cadence-curves.py --jsa-merged` | `cadence-fidelity.tsv` from `analyze-cadence.py 03-cadence-sweep/` (regenerated, see below; D31) | | llcocc-proxy |
-| Figure 9, reliability levels | `fig_claimclass.pdf` | `plot/plot-fig2-3-4-6-8-jsa.py --tag-status` | `01-tier-a-cross-deployment/` | `Figure_8.pdf` | excluded-runs, mbw-ceiling, llcocc-proxy |
+| Figure 9, reliability levels | `fig_claimclass.pdf` | `plot/plot-fig2-3-4-6-8-jsa.py --tag-status` | `01-tier-a-cross-deployment/` | `Figure_8.pdf` | excluded-runs, mbw-ceiling, llcocc-proxy, unmeasured-metrics |
 | Figure 10, decision procedure | | none: TikZ in the manuscript | none | | none |
 | Figure S1, pipeline | `fig_pipeline.pdf` | `plot/plot-fig-pipeline.py` | none (schematic) | | none |
-| Figure S2, anomaly | `fig_anomaly.pdf`, `figA_anomaly_v33.pdf` | `plot/plot-fig9-a3-jsa.py` | `01-tier-a-cross-deployment/aggregate-means.tsv` (from `plot/make-aggregate-means.py`) | `Figure_9.pdf`, `Figure_A3.pdf` | excluded-runs, llcocc-proxy |
+| Figure S2, anomaly | `fig_anomaly.pdf`, `figA_anomaly_v33.pdf` | `plot/plot-fig9-a3-jsa.py` | `01-tier-a-cross-deployment/aggregate-means.tsv` (from `plot/make-aggregate-means.py`) | `Figure_9.pdf`, `Figure_A3.pdf` | excluded-runs, llcocc-proxy, unmeasured-metrics |
 | Figure S3, real applications | `fig_fingerprint_v33.pdf` | `plot/plot-tierb-fingerprint.py --variants v3.3` | `04-tier-b-realapps/` and `05-tier-c-dsb/` via `analyze-tierb.py --tag-status` | | none |
-| Figure S4, availability | `fig_availability.pdf` | `plot/plot-fig2-3-4-6-8-jsa.py --tag-status` | `01-tier-a-cross-deployment/` | `Figure_2.pdf` | excluded-runs |
+| Figure S4, availability | `fig_availability.pdf` | `plot/plot-fig2-3-4-6-8-jsa.py --tag-status` | `01-tier-a-cross-deployment/` | `Figure_2.pdf` | excluded-runs, unmeasured-metrics |
 
 "Corrections" names what the analysis applies to the archived data on the way
-to the figure; the archive itself is never modified. The first two are tables
-under [provenance/](provenance/), and the third is read from each capture's
-own header. `bench/intp_metrics.py` applies all three in the code every
-analysis shares, and the scripts that read captures directly follow the same
-rules:
+to the figure; the archive itself is never modified. `llcocc-proxy` is read
+from each capture's own header, and the others are tables under
+[provenance/](provenance/). `bench/intp_metrics.py` applies all four in the
+code every analysis shares, and the scripts that read captures directly follow
+the same rules:
 
 - `mbw-ceiling.tsv` rescales the banked v3.3 `mbw` cells measured against a
   placeholder ceiling (C39). `INTP_MBW_RAW=1` undoes it.
@@ -197,6 +198,16 @@ rules:
   workload deviates by up to 9 % instead of 10 %) and Figure S2 (the KVM
   guest box of the C variant's `llcocc` panel, from above bare metal to below
   it); Figures 5, 6 and 9 take the rebuilt cells and are pixel-identical.
+- `unmeasured-metrics.tsv` lists metrics that a set of runs printed as a number
+  without measuring them: `mbw` and `llcocc` of v2.1 in Incus, which read 0
+  because the profiler had no task in its monitoring group (C38, F2 in Incus).
+  They count as unavailable. `bench/check-excluded-runs.py` checks this list
+  too, and `INTP_UNMEASURED_RAW=1` keeps the zeros. It changes Figure 9 and
+  Figure S4 (the two cells of the C variant in Incus become unavailable) and
+  Figure S2 (the `mbw` and `llcocc` panels of the C variant lose the Incus box,
+  and the title of the second goes from p = 1.77e-09 to 1.46e-06, still `***`);
+  the other figures are pixel-identical. `cross-deployment.tsv` goes from 994
+  to 980 rows.
 
 Figure S2 also differs from the renders up to v0.2.6 in its two `netp` panels,
 which lacked the KVM guest: `make-aggregate-means.py` dropped that column of

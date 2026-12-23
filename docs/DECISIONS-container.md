@@ -1371,12 +1371,15 @@ disclose the hypothesis and what was checked either way.
 
 ### C38 — v2.1 scheduler metrics read one thread per process; v2.1 RDT enrollment skipped nested cgroups (2026-09-28)
 
-**Status: fixed in release `v0.2.1`, not re-measured** (D16).
+**Status: fixed in release `v0.2.1`, not re-measured** (D16). **Scope of F2
+corrected on 2026-12-23:** it also reached the Incus runs of the stress-ng
+spine.
 
 Two v2.1 defects found while grading the v0.2.0 real-application tiers
-(`docs/reports/p2-tierb-15metric.md`, `p2-tierc-15metric.md`). Both only affect
-**v2.1 on the compose-based suites** (Tier B `app18`–`app21`, Tier C `app22`);
-v3.3 and the stress-ng spine are unaffected.
+(`docs/reports/p2-tierb-15metric.md`, `p2-tierc-15metric.md`). Both affect
+**v2.1 on the compose-based suites** (Tier B `app18`–`app21`, Tier C `app22`).
+F2 also affects **v2.1 in Incus on the stress-ng spine**; until 2026-12-23 this
+entry said that the spine was unaffected. v3.3 is unaffected.
 
 **F1 — `schedlat` and `psp` counted only the thread-group leader.**
 `portable.c` summed field 2 of `/proc/<pid>/schedstat` and
@@ -1408,7 +1411,72 @@ shared mon_group (D12) never received a task. v2.1 `mbw` and `llcocc` read 0 on
 bare metal and in containers for data-caching, web-search, in-memory-analytics
 and DeathStarBench, where v3.3 (recursive since C24) reads 4–7 (`mbw`) and
 51–92 (`llcocc`). Redis, a single container, was non-zero under both. D15 item 3
-stated that the harness targets leaf cgroups; that holds for the spine only.
+stated that the harness targets leaf cgroups; that holds for the spine only, and
+there not in Incus.
+
+**F2 in Incus (found on 2026-12-23).** The target of an Incus run is
+`lxc.payload.<name>`. Its own `cgroup.procs` is empty as well, because Incus
+keeps every process of the container in the child cgroup `.lxc` (C24, where
+v3.3 got its recursive read). v2.1 put no task in its group there. In
+`01-tier-a-cross-deployment/container-lxc/v2.1/` (84 runs, copied to
+`02-w5-colocation/` as solo baselines) `mbw` is 0 in every sample, and `llcocc`
+in every sample of 81 runs. The other three watched `init.scope`, are among the
+runs that C42 excludes, and read at most 2. Medians over the runs that C42
+keeps, with v3.3 `mbw` rescaled as in C39:
+
+| Metric | Reading | app01 | app05 | app10 | app11 | app13 | app16 | app17 |
+|---|---|---|---|---|---|---|---|---|
+| `llcocc` | v2.1, bare metal | 75.5 | 96 | 6 | 78 | 70 | 80 | 77.5 |
+| | v2.1, Incus | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| | v3.3, Incus | 79 | 96.5 | 6 | 78.5 | 81 | 82 | 81 |
+| `mbw` | v2.1, bare metal | 3 | 33 | 0 | 3 | 2 | 1 | 12 |
+| | v2.1, Incus | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| | v3.3, Incus | 4.1 | 51.4 | 0 | 3.8 | 2.4 | 0.8 | 20.6 |
+
+These zeros are not measurements, and until 2026-12-23 the analysis took them
+for values. `cross-deployment.tsv` compared them with bare metal as if the
+environment had caused them: 10 rows of the archived table and 14 of the
+regenerated one, which also has app16 and app17. All were marked `***` except
+`mbw` of app10, which is 0 on bare metal too. Three figures of the article
+showed the same cells: the Incus column of the C variant in Figures 9 and S4,
+and the Incus boxes of both metrics in Figure S2.
+
+`provenance/unmeasured-metrics.tsv` now lists both metrics of these runs, and
+every analysis takes them as unavailable, like a metric that the capture prints
+as `--`. `bench/check-excluded-runs.py` checks the rule (`llcocc` comes from
+resctrl and is 0 in every sample) on the data. In campaigns 01 and 02 it matches
+these runs and no others; in 04 and 05 it matches the 96 host runs of app19 to
+app22 of the paragraph above. The regenerated `cross-deployment.tsv` goes from
+994 to 980 rows. Two labels of v2.1 app11 in Docker change, because each
+Benjamini-Hochberg family has one environment less: `mbw` from `*` to n.s. and
+`llcocc` from `***` to `**`. `INTP_UNMEASURED_RAW=1` keeps the zeros.
+
+The other v2.1 metrics of these runs hold. They read the files or the counters
+of the cgroup, which include its children, walk the subtree, or cover the whole
+host by design. Only `netp` used the same list, to find the network of the
+container; it took the interface of the host instead, and reads 0 in every
+sample.
+
+**How it went unseen.** C25 (P7) had noted that v2.1 does not descend into child
+cgroups, and kept that as a caveat for Incus. At that time, a target without a
+PID made v2.1 read `llcocc` from the root group, that is, from the whole host.
+The three earlier runs of this campaign (2026-06-05 to 2026-06-11, `superseded/`
+in the data archive) therefore read 80 to 99 in Incus for every workload. For
+app10 they read 95 to 97, against 2 to 6 on bare metal, in Docker, in Podman and
+in k3s. D12 then gave every target a group of its own. The published run of
+2026-06-13 does not show the inflated reading, but 0 came in its place, for every
+workload and for `mbw` as well.
+
+With the recursive enrollment v2.1 measures both metrics in Incus. On a second
+host (2x Xeon Silver 4514Y, release v0.2.6, five workloads, three runs per
+cell), its medians in Incus are within 2 points of those on bare metal for
+`mbw` and within 1 point for `llcocc`, except app10, where `llcocc` is 15 against
+11; v3.3 reads 16 against 11 there.
+
+The defect was then reproduced on that host, with six threads that read memory
+in an Incus container. The v2.1 of v0.2.0 reads 0 for both metrics. In the same
+container and under the same load, the v2.1 of v0.2.7 reads `mbw` 44.9 and
+`llcocc` 62.8, and its v3.3 reads 43.0 and 64.7.
 
 **Fix.**
 - `schedlat` (schedstat backend) and `psp` enumerate TIDs: `cgroup.threads`

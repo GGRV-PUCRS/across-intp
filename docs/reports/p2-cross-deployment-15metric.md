@@ -7,6 +7,10 @@
 > the corrected ceiling); within-variant ratios-vs-bare and rank correlations
 > are ceiling-invariant and unaffected.
 
+> **NOTE (Incus, C38):** v2.1 `mbw` and `llcocc` read 0 under `container-lxc`
+> because the profiler had no task in its monitoring group there. These zeros
+> are not measurements: their deltas, q-values and marks do not hold.
+
 Deployment axis: bare -> container -> container-podman -> container-lxc -> container-k8s -> vm-guest. Variants: v2.1, v3.3. Stage: solo. Metrics with data: 15/13. scipy: yes.
 Workloads analyzed: 7 (discovered on disk). Not in intp_metrics.WORKLOAD: app16_cpu_oversub, app17_mem_pressure. Listed but absent here: app07_ordering, app11b_tcp_veth.
 

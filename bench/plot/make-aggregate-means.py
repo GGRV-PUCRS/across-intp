@@ -73,6 +73,8 @@ def main() -> int:
         if ({"llcocc", "llcmr"} <= set(df.columns)
                 and M.llcocc_is_reconstructed(str(cap))):   # DECISIONS.md D31
             df["llcocc"] = df["llcmr"].clip(0, M.LLCOCC_PROXY_MAX)
+        # provenance/unmeasured-metrics.tsv: no value, not a 0
+        df = df.drop(columns=list(M.unmeasured_metrics(str(cap.parent))), errors="ignore")
         rows.append({"env": env, "variant": variant, "stage": stage,
                      "workload": workload, "rep": rep_dir.replace("rep", ""),
                      **df.mean(numeric_only=True).round(3).to_dict()})

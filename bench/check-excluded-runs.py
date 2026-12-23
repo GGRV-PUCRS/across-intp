@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""check-excluded-runs.py -- check provenance/excluded-runs.tsv against the data.
+"""check-excluded-runs.py -- check provenance/excluded-runs.tsv and
+provenance/unmeasured-metrics.tsv against the data.
 
 Usage:
   bench/check-excluded-runs.py <campaign_dir> [<campaign_dir> ...] [--table PATH] [--allow-missing]
@@ -16,6 +17,13 @@ check fails if the table and the data disagree:
 
 Rules:
   target-init-scope  the capture header's target cgroup ends in /init.scope.
+
+unmeasured-metrics.tsv is checked in the same way, on the runs that the first
+table keeps. Its rule:
+  empty-monitoring-group  llcocc comes from resctrl and is 0 in every sample.
+The rule also matches the v2.1 runs of app19 to app22 on the host in campaigns
+04 and 05 (C38, F2), which the table does not list: their figure hatches them
+(C38_PREFIX_MASK in plot/plot-tierb-fingerprint.py). Do not pass those two.
 
 Exit status 0 when table and data agree, 1 otherwise.
 """
@@ -50,6 +58,26 @@ def capture_target(rundir):
     return None
 
 
+def monitoring_group_is_empty(rundir):
+    """llcocc comes from resctrl and is 0 in every sample: a group that holds a
+    running task has some occupancy."""
+    for fn in ("portable.tsv", "profiler.tsv"):
+        p = os.path.join(rundir, fn)
+        if not os.path.exists(p):
+            continue
+        with open(p, errors="replace") as fh:
+            header = "".join(line for line in fh if line.startswith("#"))
+        if not re.search(r"\bllcocc[=:]resctrl", header):
+            return False
+        xs = [r["llcocc"] for r in M.parse_capture(p) if r.get("llcocc") is not None]
+        return bool(xs) and max(xs) == 0
+    return False
+
+
+UNMEASURED_RULES = {
+    "empty-monitoring-group": monitoring_group_is_empty,
+}
+
 RULES = {
     "target-init-scope": lambda rundir: (capture_target(rundir) or "").endswith("/init.scope"),
 }
@@ -67,6 +95,10 @@ def main():
     unknown = sorted({r for r in table.values() if r not in RULES})
     errors = [f"unknown rule {r!r} in the table" for r in unknown]
     found = {k: [] for k in table}
+    unmeasured = M.load_unmeasured_metrics()
+    errors += [f"unknown rule {r['rule']!r} in unmeasured-metrics.tsv"
+               for r in unmeasured if r["rule"] not in UNMEASURED_RULES]
+    n_unmeasured = 0
     print(f"excluded-runs table: {len(table)} rows")
     for camp in args.campaign_dirs:
         camp = camp.rstrip("/")
@@ -74,7 +106,8 @@ def main():
         for rundir in sorted(glob.glob(f"{camp}/*/*/*/*/rep*")):
             try:
                 with open(os.path.join(rundir, "run.json")) as fh:
-                    key = M.run_key(json.load(fh))
+                    meta = json.load(fh)
+                key = M.run_key(meta)
             except (OSError, ValueError):
                 continue
             n_runs += 1
@@ -90,6 +123,15 @@ def main():
                 elif not hit and listed == rule:
                     errors.append(f"{rundir}: listed with rule {rule} but the data does not match it"
                                   f" (target {capture_target(rundir)!r})")
+            if listed is not None:
+                continue
+            row = M.unmeasured_row(meta, unmeasured)
+            n_unmeasured += row is not None
+            for rule, test in UNMEASURED_RULES.items():
+                hit, want = test(rundir), row is not None and row["rule"] == rule
+                if hit != want:
+                    errors.append(f"{rundir}: " + (f"matches rule {rule} but is not listed" if hit else
+                                  f"listed with rule {rule} but the data does not match it"))
         print(f"  {os.path.basename(camp)}: {n_runs} runs, {n_listed} listed")
     if not args.allow_missing:
         for key, dirs in found.items():
@@ -101,6 +143,7 @@ def main():
         print(f"excluded-runs check FAILED: {len(errors)} disagreement(s)", file=sys.stderr)
         return 1
     print("excluded-runs check OK: every listed run matches its rule and every run that matches a rule is listed")
+    print(f"unmeasured-metrics check OK: {len(unmeasured)} row(s), {n_unmeasured} runs")
     return 0
 
 

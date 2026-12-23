@@ -1,0 +1,16 @@
+# Metrics that a set of runs printed as a number without having measured them.
+# bench/intp_metrics.py takes them as unavailable in every run whose run.json
+# matches a row (env, variant, and start_iso in [start_from, start_to)), as if
+# the capture had printed '--'. The other metrics of the run are kept. The
+# archive is not modified, and a run copied into another campaign keeps its
+# run.json, so one row covers the copies. bench/check-excluded-runs.py checks
+# each rule against the data. INTP_UNMEASURED_RAW=1 keeps the archived readings.
+# Rules:
+#   empty-monitoring-group  the profiler put no task in its resctrl group. v2.1
+#                      before v0.2.1 looked for them in the target cgroup alone,
+#                      and Incus keeps them all in a child of it (C38, F2). Data:
+#                      llcocc comes from resctrl and is 0 in every sample.
+# Columns: env, variant, metrics (comma-separated), start_from (inclusive),
+# start_to (exclusive), rule. Times are ISO 8601 with offset.
+env	variant	metrics	start_from	start_to	rule
+container-lxc	v2.1	mbw,llcocc	2026-06-13T06:13:00+02:00	2026-06-13T09:40:00+02:00	empty-monitoring-group
