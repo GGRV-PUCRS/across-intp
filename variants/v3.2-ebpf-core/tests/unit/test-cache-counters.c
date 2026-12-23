@@ -15,6 +15,7 @@
 #include <fcntl.h>
 #include <linux/perf_event.h>
 #include <stdarg.h>
+#include <sys/resource.h>
 #include <sys/syscall.h>
 
 #define ASSERT(cond)                                                    \
@@ -244,12 +245,27 @@ static int test_events(void)
     return 0;
 }
 
+/* A host with more CPUs than the soft limit has descriptors for. */
+static int test_descriptor_limit(void)
+{
+    struct rlimit rl;
+    ASSERT(getrlimit(RLIMIT_NOFILE, &rl) == 0 && rl.rlim_max >= 1024);
+    rl.rlim_cur = 64;
+    ASSERT(setrlimit(RLIMIT_NOFILE, &rl) == 0);
+    ASSERT(sandbox_file("/sys/devices/system/cpu/online", "0-255\n") == 0);
+    ASSERT(start(-1, 0) == 0 && c.n == 512 && events(NULL, 255) == 2);
+    cache_counters_close(&c);
+    ASSERT(events(NULL, -1) == 0 && bad_closes == 0);
+    return 0;
+}
+
 int main(void)
 {
     static const struct { const char *name; int (*fn)(void); } cases[] = {
         { "every online CPU", test_every_online_cpu },
         { "all or none", test_all_or_none },
         { "events", test_events },
+        { "descriptor limit", test_descriptor_limit },
     };
     int n = (int)(sizeof(cases) / sizeof(cases[0])), skipped = 0;
     for (int i = 0; i < n; i++) {

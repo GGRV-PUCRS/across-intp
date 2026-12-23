@@ -10,6 +10,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/resource.h>
 #include <sys/syscall.h>
 #include <sys/types.h>
 #include <unistd.h>
@@ -21,6 +22,17 @@ static int perf_open(struct perf_event_attr *attr, int cpu, int cgroup_fd)
     return (int)syscall(__NR_perf_event_open, attr,
                         (pid_t)(cgroup_fd >= 0 ? cgroup_fd : -1), cpu, -1,
                         cgroup_fd >= 0 ? PERF_FLAG_PID_CGROUP : 0UL);
+}
+
+/* Each event takes two descriptors, its own and that of its link: four per CPU,
+ * and the usual soft limit is 1024. */
+static void raise_fd_limit(void)
+{
+    struct rlimit rl;
+    if (getrlimit(RLIMIT_NOFILE, &rl) == 0 && rl.rlim_cur < rl.rlim_max) {
+        rl.rlim_cur = rl.rlim_max;
+        (void)setrlimit(RLIMIT_NOFILE, &rl);
+    }
 }
 
 /* The numbers of the online CPUs, which have gaps when one is offline. */
@@ -126,6 +138,7 @@ int cache_counters_open(cache_counters_t *c, struct bpf_program *refs,
                         struct bpf_program *misses, int cgroup_fd, int flags)
 {
     int *cpus, n = online_cpus(&cpus);
+    raise_fd_limit();
     c->n     = 0;
     c->links = n > 0 ? calloc(2 * (size_t)n, sizeof(struct bpf_link *)) : NULL;
     int ok = c->links &&
