@@ -9,6 +9,7 @@
  */
 
 #include "backend.h"
+#include "clock.h"
 #include "procutil.h"
 #include "resctrl.h"
 #include "sandbox.h"
@@ -135,13 +136,20 @@ __attribute__((weak)) FILE *fopen(const char *path, const char *mode)
     return real_fopen(path, mode);
 }
 
-static void put_counter(int g, const char *name, long v)
+static void put_text(int g, const char *name, const char *text)
 {
     char p[256];
     snprintf(p, sizeof(p), RDT "/%s%s/mon_data/mon_L3_00/%s",
              g ? "mon_groups/" : "", groups[g], name);
     FILE *f = real_fopen(p, "w");
-    if (f) { fprintf(f, "%ld\n", v); fclose(f); }
+    if (f) { fputs(text, f); fclose(f); }
+}
+
+static void put_counter(int g, const char *name, long v)
+{
+    char text[32];
+    snprintf(text, sizeof(text), "%ld\n", v);
+    put_text(g, name, text);
 }
 
 __attribute__((weak)) int mkdir(const char *path, mode_t mode)
@@ -237,11 +245,13 @@ static metric_t *start(metric_t *m, const char *id)
     return strcmp(m->active->backend_id, id) == 0 ? m : NULL;
 }
 
-/* One sample of an interval of 1 s; NAN when it is unavailable. */
-static double sample(metric_t *m)
+/* One sample, `sec` after the last one of either metric; NAN when it is
+ * unavailable. */
+static double sample(metric_t *m, double sec)
 {
     metric_sample_t s;
-    metric_read(m, &s, 1.0);
+    clock_sec += sec;
+    metric_read(m, &s);
     return s.status == METRIC_STATUS_UNAVAILABLE ? NAN : s.value;
 }
 
@@ -269,9 +279,16 @@ static int test_process_tree(void)
     ASSERT(held(1, MAX_TID - 1) == 10070 && self_group == 0);
     put_counter(group_of[1000], "mbm_total_bytes", 250000);
     put_counter(group_of[1000], "llc_occupancy", 400000);
-    ASSERT(near(sample(bw), 25.0) && near(sample(oc), 40.0));
+    ASSERT(near(sample(bw, 1), 25.0) && near(sample(oc, 0), 40.0));
+
+    /* The kernel gives no count for one sample. The next one has 600000 bytes
+     * of 2 s: 30 % of the memory bandwidth, not 60 (D35). */
+    put_text(group_of[1000], "mbm_total_bytes", "Unavailable\n");
+    ASSERT(isnan(sample(bw, 1)));
+    put_counter(group_of[1000], "mbm_total_bytes", 850000);
+    ASSERT(near(sample(bw, 1), 30.0));
     metric_cleanup(bw);
-    ASSERT(n_dirs(RDT "/mon_groups") == 1 && near(sample(oc), 40.0));
+    ASSERT(n_dirs(RDT "/mon_groups") == 1 && near(sample(oc, 0), 40.0));
     metric_cleanup(oc);
     ASSERT(n_dirs(RDT "/mon_groups") == 0);
 
@@ -283,7 +300,7 @@ static int test_process_tree(void)
 
     /* The kernel refuses one: the counters would not be the target's. */
     refused = 9001;
-    ASSERT(start(bw, "resctrl_mbm") == NULL && isnan(sample(bw)));
+    ASSERT(start(bw, "resctrl_mbm") == NULL && isnan(sample(bw, 1)));
     ASSERT(start(oc, "resctrl") == NULL);
     ASSERT(n_dirs(RDT "/mon_groups") == 0 && held(1, MAX_TID - 1) == 0);
     refused = 0;
@@ -336,11 +353,11 @@ static int test_cgroup(void)
     ASSERT(held(1, MAX_TID - 1) == 9010);
     put_counter(group_of[30000], "mbm_total_bytes", 250000);
     put_counter(group_of[30000], "llc_occupancy", 400000);
-    ASSERT(near(sample(bw), 25.0) && near(sample(oc), 40.0));
+    ASSERT(near(sample(bw, 1), 25.0) && near(sample(oc, 0), 40.0));
 
     /* One thread leaves the cgroup and one joins: the group follows. */
     put_threads("/tmp/cg/b/cgroup.threads", 30001, 10);
-    ASSERT(!isnan(sample(bw)));
+    ASSERT(!isnan(sample(bw, 1)));
     ASSERT(group_of[30000] == 0 && group_of[30010] > 0);
     ASSERT(held(1, MAX_TID - 1) == 9010);
 
@@ -349,18 +366,18 @@ static int test_cgroup(void)
     refused = 30011;
     put_threads("/tmp/cg/b/cgroup.threads", 30001, 11);
     put_counter(group_of[30001], "mbm_total_bytes", 700000);
-    ASSERT(isnan(sample(bw)) && isnan(sample(oc)));
+    ASSERT(isnan(sample(bw, 1)) && isnan(sample(oc, 0)));
     put_threads("/tmp/cg/b/cgroup.threads", 30001, 10);
     put_counter(group_of[30001], "mbm_total_bytes", 800000);
-    ASSERT(near(sample(bw), 10.0) && near(sample(oc), 40.0));
+    ASSERT(near(sample(bw, 1), 10.0) && near(sample(oc, 0), 40.0));
     refused = 0;
 
     /* The cgroup cannot be read. */
     ASSERT(rename("/tmp/cg", "/tmp/old") == 0 &&
            symlink("cg", "/tmp/cg") == 0);
-    ASSERT(isnan(sample(bw)) && isnan(sample(oc)));
+    ASSERT(isnan(sample(bw, 1)) && isnan(sample(oc, 0)));
     ASSERT(unlink("/tmp/cg") == 0 && rename("/tmp/old", "/tmp/cg") == 0);
-    ASSERT(near(sample(bw), 0.0));
+    ASSERT(near(sample(bw, 1), 0.0));
 
     metric_cleanup(bw);
     metric_cleanup(oc);

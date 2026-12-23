@@ -61,7 +61,7 @@ tests/test-procutil: tests/test-procutil.c $(TEST_DEPS)
 	$(CC) $(CFLAGS) -o $@ $^ $(LDFLAGS) $(LDLIBS)
 
 tests/test-backend-registry: tests/test-backend-registry.c $(TEST_DEPS_FULL)
-	$(CC) $(CFLAGS) -o $@ $^ $(LDFLAGS) $(LDLIBS)
+	$(CC) $(CFLAGS) -o $@ $(filter-out %.h,$^) $(LDFLAGS) $(LDLIBS)
 
 # The backends on simulated /proc and /sys files, in namespaces of their own.
 tests/test-sim tests/test-netp tests/test-target: %: %.c tests/sandbox.h $(TEST_DEPS_FULL)
@@ -75,6 +75,9 @@ tests/test-counters tests/test-resctrl: %: %.c tests/sandbox.h $(TEST_DEPS_FULL)
 # IMC CAS_COUNT alias resolution on the fake sysfs trees in tests/fixtures.
 tests/test-perfev-alias: tests/test-perfev-alias.c src/perfev.o src/procutil.o
 	$(CC) $(CFLAGS) -o $@ $^ $(LDFLAGS) $(LDLIBS)
+
+tests/test-backend-registry tests/test-sim tests/test-counters \
+tests/test-resctrl: tests/clock.h
 
 run-tests: tests $(TARGET)
 	@for t in $(TEST_BINS); do echo "==> $$t"; ./$$t || exit 1; done

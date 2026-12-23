@@ -67,10 +67,10 @@ static int cpu_pid_read(metric_sample_t *out, double interval_sec)
     (void)interval_sec;
     if (!pid_state.valid) return -1;
 
-    unsigned long dpj = pid_jiffies_used();
     unsigned long tj = 0;
     if (procutil_read_stat_total(&tj, NULL) != 0) return -1;
 
+    unsigned long dpj = pid_jiffies_used();     /* takes new baselines */
     long dtj = (long)(tj - pid_state.total_jiffies);
     pid_state.total_jiffies = tj;
 

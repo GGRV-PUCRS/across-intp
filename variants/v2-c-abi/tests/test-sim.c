@@ -7,6 +7,7 @@
  */
 
 #include "backend.h"
+#include "clock.h"
 #include "detect.h"
 #include "procutil.h"
 #include "sandbox.h"
@@ -34,11 +35,12 @@ static metric_t *start(metric_t *m, const char *id)
     return strcmp(m->active->backend_id, id) == 0 ? m : NULL;
 }
 
-/* One sample of an interval of 1 s; NAN when it is unavailable. */
+/* One sample, 1 s after the last one; NAN when it is unavailable. */
 static double sample(metric_t *m)
 {
     metric_sample_t s;
-    metric_read(m, &s, 1.0);
+    clock_sec += 1;
+    metric_read(m, &s);
     return s.status == METRIC_STATUS_UNAVAILABLE ? NAN : s.value;
 }
 
@@ -181,11 +183,19 @@ static int test_process_ends(void)
     ASSERT(put_processes(11000, 700, 4100) == 0);
     ASSERT(near(sample(m), 30.0));
 
+    /* The total cannot be read once: the next sample has the CPU time of the
+     * processes since the last one, not only the last part of it (D35). */
+    ASSERT(put_processes(12000, 1000, 4100) == 0);
+    ASSERT(sandbox_write("/proc/stat", "") == 0);
+    ASSERT(isnan(sample(m)));
+    ASSERT(put_processes(13000, 1000, 4500) == 0);
+    ASSERT(near(sample(m), 35.0));
+
     kill(idle, SIGKILL);
     waitpid(idle, NULL, 0);
-    ASSERT(put_processes(12000, 950, 0) == 0);
+    ASSERT(put_processes(14000, 1250, 0) == 0);
     ASSERT(near(sample(m), 25.0));
-    ASSERT(put_processes(13000, 1150, 0) == 0);
+    ASSERT(put_processes(15000, 1450, 0) == 0);
     ASSERT(near(sample(m), 20.0));
     return 0;
 }

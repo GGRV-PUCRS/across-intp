@@ -333,18 +333,17 @@ static void timespec_add_sec(struct timespec *ts, double secs)
 /* Read every metric, in the order of the output. metric_read fills UNAVAILABLE
  * ("--") for any without an active backend. */
 static void read_all(metric_t **all, int n_metrics, metric_sample_t samples[7],
-                     metric_t **port, int n_port, metric_sample_t *port_samples,
-                     double interval_sec)
+                     metric_t **port, int n_port, metric_sample_t *port_samples)
 {
     for (int i = 0; i < 7; i++) {
         metric_t *m = NULL;
         for (int j = 0; j < n_metrics; j++)
             if (strcmp(all[j]->metric_name, metric_order_names[i]) == 0)
                 m = all[j];
-        metric_read(m, &samples[i], interval_sec);
+        metric_read(m, &samples[i]);
     }
     for (int i = 0; i < n_port; i++)
-        metric_read(port[i], &port_samples[i], interval_sec);
+        metric_read(port[i], &port_samples[i]);
 }
 
 int main(int argc, char *argv[])
@@ -585,7 +584,7 @@ int main(int argc, char *argv[])
      * its baseline when it starts, but opening the counters of a process with
      * many threads takes a while: the first sample covered more than an
      * interval, and read high (D34). The values read here are discarded. */
-    read_all(all, n_metrics, samples, port, n_port, port_samples, interval_sec);
+    read_all(all, n_metrics, samples, port, n_port, port_samples);
 
     while (g_running) {
         if (clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &wake, NULL) != 0) {
@@ -598,8 +597,7 @@ int main(int argc, char *argv[])
         double t = (double)(now.tv_sec - start.tv_sec)
                  + (double)(now.tv_nsec - start.tv_nsec) / 1.0e9;
 
-        read_all(all, n_metrics, samples, port, n_port, port_samples,
-                 interval_sec);
+        read_all(all, n_metrics, samples, port, n_port, port_samples);
 
         if (is_tsv)  emit_tsv(stdout, samples, port_samples, n_port);
         if (is_json) emit_json(stdout, samples, t, port_samples, n_port);

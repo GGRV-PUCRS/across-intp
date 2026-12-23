@@ -81,7 +81,7 @@ static int resctrl_read_(metric_sample_t *out, double interval_sec)
     if (now < 0) return -1;
     long delta = now - mb.prev_bytes;
     mb.prev_bytes = now;
-    if (held != 0) return -1;
+    if (held != 0) return METRIC_REBASED;
     double bps = (double)delta / interval_sec;
     double v   = bps / (double)mb.max_bps * 100.0;
     if (v < 0.0)  v = 0.0;

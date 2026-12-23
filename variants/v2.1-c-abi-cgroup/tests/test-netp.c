@@ -180,7 +180,7 @@ static void wait_gap(void)
 static double sample(metric_t *m)
 {
     metric_sample_t s;
-    metric_read(m, &s, GAP_MS / 1000.0);
+    metric_read(m, &s);
     return s.status == METRIC_STATUS_UNAVAILABLE ? NAN : s.value;
 }
 

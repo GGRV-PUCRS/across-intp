@@ -45,6 +45,7 @@ typedef struct {
     struct backend   *backends[INTP_MAX_BACKENDS_PER_METRIC];   /* primary first */
     int               n_backends;
     struct backend   *active;                                   /* selected at probe time */
+    double            base_at;                                  /* when it took its baseline */
 } metric_t;
 
 #endif /* INTP_H */

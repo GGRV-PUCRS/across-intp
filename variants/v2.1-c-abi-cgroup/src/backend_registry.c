@@ -18,6 +18,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include <unistd.h>
 
 static intp_target_t g_target;
@@ -48,6 +49,13 @@ int metric_select_backend(metric_t *m)
     return -1;
 }
 
+static double now_sec(void)
+{
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (double)ts.tv_sec + (double)ts.tv_nsec / 1e9;
+}
+
 int metric_init(metric_t *m)
 {
     if (!m) return -1;
@@ -64,7 +72,8 @@ int metric_init(metric_t *m)
         /* Se nao e o backend ativo original, re-verifica a probe */
         if (i > start && b->probe && b->probe() != 0) continue;
         if (b->init() == 0) {
-            m->active = b;
+            m->active  = b;
+            m->base_at = now_sec();
             return 0;
         }
         if (b->cleanup) b->cleanup();
@@ -74,7 +83,7 @@ int metric_init(metric_t *m)
     return -1;
 }
 
-void metric_read(metric_t *m, metric_sample_t *out, double interval_sec)
+void metric_read(metric_t *m, metric_sample_t *out)
 {
     if (!out) return;
     out->value      = NAN;
@@ -83,7 +92,12 @@ void metric_read(metric_t *m, metric_sample_t *out, double interval_sec)
     out->note       = NULL;
 
     if (!m || !m->active || !m->active->read) return;
-    if (m->active->read(out, interval_sec) != 0) {
+    /* A value can cover more than one interval: the reading before it failed,
+     * or the profiler was held up. Divided by one, it read too high (D35). */
+    double now = now_sec();
+    int    rc  = m->active->read(out, now - m->base_at);
+    if (rc >= 0) m->base_at = now;
+    if (rc != 0) {
         out->status     = METRIC_STATUS_UNAVAILABLE;
         out->backend_id = m->active->backend_id;
     }

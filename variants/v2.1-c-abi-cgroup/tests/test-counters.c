@@ -8,6 +8,7 @@
  */
 
 #include "backend.h"
+#include "clock.h"
 #include "detect.h"
 #include "perfev.h"
 #include "sandbox.h"
@@ -193,11 +194,12 @@ static int cpu3_out_of_files(pid_t pid, int cpu)
     return cpu == 3 ? EMFILE : 0;
 }
 
-/* One sample of an interval of 1 s; NAN when it is unavailable. */
+/* One sample, 1 s after the last one; NAN when it is unavailable. */
 static double sample(metric_t *m)
 {
     metric_sample_t s;
-    metric_read(m, &s, 1.0);
+    clock_sec += 1;
+    metric_read(m, &s);
     return s.status == METRIC_STATUS_UNAVAILABLE ? NAN : s.value;
 }
 

@@ -7,8 +7,13 @@
  *
  * Lifecycle:
  *   probe()   -- 0 if usable on this host (cheap, no side effects)
- *   init()    -- 0 on success, allocates resources (fds, mon_groups, ...)
- *   read()    -- fills *out, returns 0 on success
+ *   init()    -- 0 on success, allocates resources (fds, mon_groups, ...) and
+ *                takes the baseline of a counter
+ *   read()    -- fills *out with what the counters show over interval_sec, the
+ *                time since the backend last took its baseline, takes a new one
+ *                and returns 0. A negative return means that it read nothing and
+ *                left the baseline as it was, so the next value covers this time
+ *                too. METRIC_REBASED means a new baseline and no value (D35).
  *   cleanup() -- releases all resources, must be safe to call twice
  */
 
@@ -16,6 +21,8 @@
 #define INTP_BACKEND_H
 
 #include "intp.h"
+
+#define METRIC_REBASED 1
 
 typedef struct backend {
     const char *backend_id;             /* short identifier in output         */
@@ -93,7 +100,7 @@ int  metric_select_backend(metric_t *m);
 int  metric_init(metric_t *m);
 
 /* Read latest sample using the active backend (or returns UNAVAILABLE).      */
-void metric_read(metric_t *m, metric_sample_t *out, double interval_sec);
+void metric_read(metric_t *m, metric_sample_t *out);
 
 /* Cleanup all backends that were init'd. Idempotent. */
 void metric_cleanup(metric_t *m);
