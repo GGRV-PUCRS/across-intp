@@ -1551,10 +1551,32 @@ and network namespaces on simulated `/proc`, `/sys` and interfaces
 (`make run-tests` in v2 and v2.1, `make test-unit` in v3.x). For v3.x,
 `make test` now also runs the program as root on a simulated resctrl tree
 (`tests/integration/test-simulated.sh`); it passed in KVM guests with
-kernels 6.8 and 7.0. The variants were not run on hardware with these
-changes. That leaves the cache counters on a real PMU, real monitoring
-groups, a host with several sockets or L3, and the tap of a running VM. The
-same fixes in intp 0.11.0 were checked on the 2x Xeon Silver 4514Y host.
+kernels 6.8 and 7.0.
+
+*On hardware (2026-12-23).* The five variants ran on a 2x Xeon Silver 4514Y
+host (kernel 7.3.8, two L3 of 30 MiB) next to those of v0.2.7:
+
+| Check | Reference | v0.2.7 | Now |
+| --- | --- | --- | --- |
+| sockets and L3 that the program finds | 2 and 60 MiB | 2 and 30 MiB in all five | 2 and 60 MiB in all five |
+| `llcmr`, 8 threads that already ran, `--pids` | `perf stat -p`: 20.2 | v2, v2.1: 0 | v2, v2.1: 20.2 |
+| profiler in the group of a cgroup whose threads come and go | never | v2.1: 129 of 129 looks, v3.3: 122 | none of 129, both |
+| threads of that cgroup outside the group | none | up to 6, for 0.25 s at most | the same |
+| a thread of the target in a control group | warning, no value | value, no warning, all five | warning, no value, all five |
+| `llcocc` of a load on socket 1 | files of the group: 19 to 33 | within 1.3 points | within 1.0 point, all five |
+| `mbw` of the same | group and controllers: 44 to 45 | the same | the same |
+| `mbw` of v2 with `llcocc` from resctrl as well | 44.2 | 0 | 44.3 |
+| first sample of `mbw`, v3.x | the samples after it: 44.3 to 44.7 | 0 | 44.2 to 44.4 |
+| `netp` of a VM whose tap goes away for 3 s and returns | 8.3, none while away | v2.1: 99, then 0; v3.3: 0 while away | none while away, then 8.3 |
+| the same with no tap at the start | none, then 8.3 | v2.1: all traffic of the host; v3.3: 0 to the end | v2.1 refuses it; v3.3: none, then 8.3 |
+
+`make test` of v3, v3.2 and v3.3 passes there as root. So does
+`tests/run-c38-all.sh` of v2.1 (T1, T2 and, for the first time, T3),
+once v3.3 detects the right ceiling (D35, item 5). The host switches
+context 0.996 times as often with v3.2 running as without it, and 1.000
+times with v3.3. The eBPF cache counters read `llcmr` too high at high
+rates, before and after the port (D35). A CPU with several L3 per socket
+(EPYC) was only simulated.
 
 ## D35 - Five more wrong readings, found while D34 was ported and validated (2026-12-23)
 
@@ -1635,14 +1657,15 @@ nothing is doubled there. v0 to v1.1 and v3.1 were not audited.
   stress-ng loads, the `cpu` of v3.2 is within 2 points of the CPU time
   that stress-ng itself reports, apart from app06 and app10 (D27, item 5).
 - **Item 5.** The harness has passed the ceiling to v3 and v3.2 since
-  2026-05-17. The auxiliary reruns of both of 2026-05-24 (`extra/` in
-  v0.1.0: the idle host and the overhead references, 42 captures) were
-  made without it, and their `mbw` is not a measurement: 100 in 1,817 of
-  the 1,890 samples of v3, up to 14,574 on the idle host in v3.2. No
-  published figure, table or text uses it. The other 73 samples of v3 are
-  multiples of 16, one step of the byte counter (45,056 bytes) over
-  281,600 bytes/s. `docs/V3-OVERHEAD-FINDINGS.md` put such values down to
-  memory channels that read zero; corrected there.
+  2026-05-17, and to v3.3 from the start. The auxiliary reruns of v3 and
+  v3.2 of 2026-05-24 (`extra/` in v0.1.0: the idle host and the overhead
+  references, 42 captures) were made without it, and their `mbw` is not
+  a measurement: 100 in 1,817 of the 1,890 samples of v3, up to 14,574
+  on the idle host in v3.2. No published figure, table or text uses it.
+  The other 73 samples of v3 are multiples of 16, one step of the byte
+  counter (45,056 bytes) over 281,600 bytes/s.
+  `docs/V3-OVERHEAD-FINDINGS.md` put such values down to memory channels
+  that read zero; corrected there.
 
 *Known, not fixed: the eBPF cache counters sample.* In v3, v3.2 and v3.3,
 `llcmr` and `membw_est` come from one interrupt per 1,000 events. Once an
@@ -1698,3 +1721,21 @@ and v2.1 run without root (`make run-tests`). The one of v3 and v3.2 runs
 as root (`tests/integration/test-process-tree.sh`, in `make test`): in KVM
 guests with kernels 6.8 and 7.0 the old programs fail each of its cases and
 the new ones pass.
+
+On the 2x Xeon Silver 4514Y host (kernel 7.3.8), before (D34) and after:
+
+| Check | Reference | Before | Now |
+| --- | --- | --- | --- |
+| `blk` from sysfs (v2, v2.1), a real disk | `/proc/diskstats`: 6 | 0 | 5.5 to 6.1 |
+| `mbw` of a steady load, v2 and v2.1 stopped for 3 s | 45 | 99, 0, 0 and 21 | 45, the lost samples left out |
+| `cpu` of the same, v2.1 | 12.5 | 44, 0, 0 and 6 | 12.5 |
+| ceiling that v3, v3.2 and v3.3 detect | 4 channels x 4400 MT/s: 140.8 GB/s | 1.4 MB/s | 140.8 GB/s |
+
+All tests of the five variants pass there as root with gcc 15.2, and
+those of v3, v3.2 and v3.3 also with clang 21.1. v2 and v2.1 do not
+compile with clang on that host, and neither do those of v0.2.7: the C
+library of Ubuntu 26.04 makes `strchr()` a generic macro, which
+`-std=c99 -Wpedantic -Werror` refuses. With that warning off they
+compile and pass. The load test of v3 now counts its own programs only
+and gives the kernel time to free them, as those of v3.2 and v3.3 do
+(D12).
