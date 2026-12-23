@@ -1702,7 +1702,8 @@ Next to app05 (bare metal), app11 reads `llcmr` 54 against 39. In the first
 three environments most of its difference has another cause: the programs
 that v3.3 runs for each packet add cache misses of their own to the cgroup.
 The other loads, the KVM guest (one interrupt per 100,000 events) and the
-real applications agree. No conclusion of the article changes: with the
+real applications agree. *Corrected by D38:* app13 loses part of its events
+too, on the host. No conclusion of the article changes: with the
 values of v2.1 for these two loads, the rank correlation over the 70 host
 cells goes from 0.85 to 0.86 for `llcmr` and from 0.81 to 0.82 for
 `membw_est`. On the 2x Xeon Silver 4514Y host, app11 with the command of the
@@ -1835,3 +1836,233 @@ other figures are pixel-identical to those of v0.2.7.
 `CITATION.cff` takes the v0.2.8 DOI as its top-level `doi` and `0.2.8` as its
 version, as D33 did for v0.2.7, whose DOI stays among its identifiers.
 README.md and `PAPER-SYNC.md` say the same.
+
+## D38 - Wrong readings of v0.2.8 that intp 0.12.0 corrects, not fixed here yet (2026-12-23)
+
+The review of intp 0.12.0, which is not released yet, found more values
+that are wrong without a warning. The variants have them too, and none is
+fixed here yet. This entry says which variant reads what, so that a user of
+v0.2.8 can tell when a value is not a measurement. Each item was checked in
+the code of v0.2.8, and the first table has those that were also provoked
+on a host. v0 to v1.1 and v3.1 were not looked at.
+
+*The target*
+
+1. **A cgroup that is created again (v2.1, v3.3).** Both look the cgroup up
+   once, at the start. When a service restarts, it gets a new cgroup with
+   the same path. From then on v3.3 reads 0 for all that its kernel
+   programs count, and v2.1 for `llcmr` and `membw_est`.
+2. **No target (v3.3).** Without `--cgroup`, v3.3 takes `netp`, `nets`,
+   `blk`, `llcmr` and `cpu` from the counters of a target that does not
+   exist, so they are 0 on a busy host. Its other metrics are those of the
+   host. v3 and v3.2 read all of them from the host. This item is not in
+   the list of intp: it showed up in the checks below.
+3. **The place of the target in the hierarchy (v3.3).** The kernel programs
+   look for the target at the depth that its path has below
+   `/sys/fs/cgroup`, down to 16 levels. In a cgroup namespace, and in the
+   hybrid hierarchy of systemd, the depth is another one and they read 0.
+4. **cgroup v1 (v2.1).** `cpu` of a v1 directory counts only the processes
+   that were in it at the start.
+5. **Long paths (v2, v2.1).** When the path of a file of the target passes
+   299 characters, `psi_mem` and `psi_io` are those of the whole host.
+
+*CPU time*
+
+6. **KVM guests (v2, v2.1).** The kernel has the time of a guest in `user`
+   and once more in `guest`, and the code adds up both. On a host with
+   guests, `cpu` of the whole host reads up to twice its value, and what is
+   divided by the total reads low: `nets`, `steal` and the `cpu` of a
+   process. The harness adds up both in the `cpu_stat.tsv` of the overhead
+   runs, but not in `groundtruth.tsv`.
+7. **CPUs that go off line or come back (all five).** The number of CPUs is
+   the one of the start. `cpu` of v2.1 and v3.x, `schedlat` and the `nets`
+   of v2 and v2.1 are computed with it.
+8. **`--cpu-norm cgroup` (v2.1, v3.3).** The CPUs that the target may use
+   are looked for in its own cgroup. When only a cgroup above it has the
+   limit in `cpuset`, every CPU of the host counts.
+
+*Hardware counters*
+
+9. **Counters that another program uses too (v2, v2.1).** When the events
+   of all programs do not fit in the counters of a CPU, the kernel counts
+   them in turns and tells each program for how long. The code does not
+   use that time, so `membw_est` reads low. v3, v3.2 and v3.3 lose samples
+   in the same way.
+10. **The time between two readings (v2, v2.1).** The counters behind
+    `membw_est` and `mbw` are read one after the other, but one time is
+    taken for all of them. It matters with samples of some milliseconds.
+11. **A memory controller that cannot be opened (v2, v2.1).** `mbw` leaves
+    it out and reads low.
+12. **AMD and ARM (v2, v2.1).** By reading only, since no such host was
+    available: `mbw` counts one memory channel of each AMD socket, and on
+    ARM an event that does not exist. The raw codes of `llcmr` for AMD
+    belong to another unit; they serve only when the kernel has no
+    last-level cache event.
+13. **A CPU that was off line, or a suspend (all five).** The counters are
+    opened once. That CPU, or every CPU after a suspend, no longer counts.
+
+*Network and disk*
+
+14. **Another network namespace (v2, v2.1, and v3.3 with `--target-vm`).**
+    The interfaces are read in `/sys/class/net`, which belongs to the
+    namespace that mounted `/sys`. A profiler started with `nsenter -n`
+    reads those of the old one.
+15. **Disks that come and go (v2, v2.1).** `blk` of the whole host compares
+    the sum over all disks with the sum before. For one sample, a disk that
+    goes away hides the others, and one that comes brings its whole past. A
+    disk that the kernel does not count (`queue/iostats`) reads 0.
+16. **Volumes and loop devices (v2.1 and v3.x).** What a cgroup writes to
+    LVM, LUKS, md or a loop device is in `io.stat` once for each device on
+    its way to the disk, and v2.1 adds up all of them. The kernel programs
+    of v3, v3.2 and v3.3 count the requests of loop devices and of
+    multipath next to those of the disks below.
+
+*resctrl*
+
+17. **Control groups (all five).** For the whole host, `mbw` and `llcocc`
+    from resctrl are those of the default control group, and what runs in
+    another one is left out. A target in another one has no value, with a
+    warning (D34).
+18. **Two profilers at once (all five).** A thread is in one monitoring
+    group at a time. The second profiler takes the threads of the first or
+    loses them to it, and the one without them reads 0. All the instances
+    of v3.3 share one group, which the first to end removes; so do those of
+    v3 and of v3.2. This is why D26 asks for one profiler at a time.
+19. **Samples in which the group changed (v2.1, v3.3).** `mbw` and `llcocc`
+    are those of the monitoring group also when a thread of the target was
+    out of it for part of the sample.
+
+*Threads*
+
+20. **Threads that join the target (v2.1).** `schedlat` and `psp` add all
+    that a thread did since it started, and not since it came. So does the
+    `schedlat` of v2 and v2.1 after a thread could not be read once.
+
+Two smaller ones, both in v2 and v2.1: the hardware counters ask for root
+where `CAP_PERFMON` would do, so the value is missing and not wrong; and
+`nets` from packet counts, which serves only when `/proc/softirqs` cannot
+be read, has the defect of item 15.
+
+*Measured.* On the 2x Xeon Silver 4514Y host (kernel 7.3.8), v0.2.8 next to
+a build of intp 0.12.0 made before its release. The number of the item is
+in parentheses. The last column covers both engines of intp, except for
+`blk` on volumes: there it has the one that measures as the variant does.
+
+| Check | Reference | v2.1 | v3.3 | intp 0.12.0 |
+| --- | --- | ---: | ---: | ---: |
+| `cpu` after the cgroup is created again (1) | `cpu.stat`: 12.5 | 12 to 13 | 0 | 12.5 |
+| `llcmr` of the same (1) | 98 before | 0 | 0 | 97 to 98 |
+| `cpu` without a target (2) | `/proc/stat`: 7.5 | 7 to 8 | 0 | 7 to 8 |
+| `blk` without a target (2) | disk busy 83 % of the time | 75 to 91 | 0 | 75 to 100 |
+| `psi_mem` of a target that sleeps, long path (5) | 0 | 8 to 22 | 0 | 0 |
+| `cpu` of the host, eight KVM guests with one busy CPU each (6) | `/proc/stat`: 12.6 | 22 | 0 (item 2) | 12.5 to 12.7 |
+| `--cpu-norm cgroup`, 4 busy threads, limit of 8 CPUs above (8) | 50 | 6 | 6 | 50 |
+| `membw_est`, MB/s, next to a program that counts eleven events (9) | 8,700 without it | 3,500 to 3,700 | 4,900 | 8,600 to 8,700 |
+| `blk`, file on a loop device, 93 MB/s of 1,000 (16) | 9 | 17 to 21 | | 8 to 10 |
+| `blk`, file on a RAID 1, 93 MB/s to each half (16) | 19 | 42 to 52 | | 17 to 21 |
+| the same, service time of the requests (16) | | | 4 to 5 | 2 to 3 |
+| `mbw` of the host, load in a control group (17) | files of that group: 60 | 61 | 0 | 60 to 61 |
+| `psp` when a thread joins that had switched 2,529 times (20) | 1 to 2 | 2,524 | 2 | 0 to 2 |
+| `schedlat` of the same, after 7 s of waiting (20) | 0 | 11 | 0 | 0 |
+
+With two v2.1 on one load (18), the second one reads 0 for `mbw` and
+`llcocc`. With two v3.3 on two loads, the first one has no value from the
+moment that the second one ends.
+
+*With the loads of the campaign.* Seven loads of the JSA campaign ran on the
+same host in a cgroup with 16 CPUs of one socket, the memory of that socket
+and files on one ext4 disk, without RAID or volumes, as on the testbed.
+v2.1, v3.3 and the two engines of intp took turns, one at a time, three
+times each. For app05, app10, app11, app13 and app16, `mbw`, `llcocc` and
+`cpu` of v0.2.8 are within 2 points of those of intp 0.12.0 (medians). `blk`
+of app13 is 30 in v2.1 and in the stable engine, and 100 in v3.3 and in the
+eBPF engine. app01 and app17 change over time, so their runs cannot be
+compared one by one.
+
+*D35 corrected: app13 loses cache events too.* D35 says that only app11 and
+app17 lose part of them in v3.3. Here `perf stat` counted the same two
+events of the same cgroup while the profiler ran. Share that v3.3 counted,
+over two runs of each load (six of app13 alone), with the kernel's limit at
+20,000 samples per second:
+
+| Load | references | misses | `llcmr` of v3.3 | `llcmr` of `perf stat` |
+| --- | ---: | ---: | ---: | ---: |
+| app05 | 100 to 101 % | 100 to 101 % | 97 | 97 |
+| app11 | 58 to 59 % | 93 to 94 % | 40 to 41 | 25 to 26 |
+| app13 | 42 to 52 % | 32 to 38 % | 57 to 63 | 78 to 83 |
+| app13 next to app05 | 79 to 86 % | 74 to 83 % | 71 to 74 | 74 to 79 |
+| app17, run at 1 GB/s | 100 % | 100 % | 94 | 94 |
+| app17, run at 4 to 16 GB/s | 57 % | 57 % | 100 | 99 |
+
+The limit explains the loss of app13. It has few events on average, but
+they come in bursts: a CPU reaches 100 M per second for some milliseconds,
+and the limit lets 20 M pass, at 1,000 events per sample. Applied to the
+counts of each CPU in steps of 5 ms, it leaves 32 to 34 % of the misses and
+44 % of the references. app05 slows the bursts down to 38 M per second at
+most, so less is lost.
+
+The eBPF engine of intp 0.12.0 counts instead of sampling and had 98 to
+102 % of both events in app05, app11 and app13. In app17, which changes
+within a second, its two runs had 98 and 120 % (`perf stat` itself was
+counted 79 % of the time there).
+
+In the campaign, v3.3 reads `membw_est` of app13 lower than v2.1 in four of
+the five host deployments: 55 against 94 MB/s on bare metal, 48 against 52
+in Docker, 64 against 97 in Podman and 66 against 85 in Incus. In k3s it is
+64 against 59. Its `llcmr` is 12 or 13 against 14 to 17. The load has a part
+in it: on bare metal the host counted 19 % fewer misses too in the runs of
+v3.3. Relative to the misses of the host, the mean `membw_est` of v3.3 is 17
+to 24 % lower than that of v2.1 in the four, and equal in k3s. The same
+comparison over all loads, deployments and stages of the archive shows no
+fourth load.
+
+Next to app05 both variants read the same for app13: 82.5 and 81.5 MB/s on
+bare metal, and 74.5 in Docker. So its change under colocation reads too
+high in v3.3, and on bare metal it has the opposite sign: from 94 to 82.5
+in v2.1 (Cliff's delta of -0.97) and from 55 to 81.5 in v3.3 (1.00).
+`docs/reports/w5-victim-delta.md` has both.
+
+No conclusion of the article changes. With the values of v2.1 for the three
+loads, the rank correlations of D35 are 0.86 and 0.82, as with two. The text
+does not use that change of app13, and with the values of v2.1 the two
+figures of the colocation effects have the same pixels, since they show the
+median over the five victims. The real applications app19 to app21 agree
+within 9 %.
+
+*Effect on the archives: no published value changes* for items 1 to 20.
+
+- **Target (1 to 5).** In the JSA archive every capture has a cgroup as its
+  target. The harness makes one for each run, the slices of the real
+  applications included, and does not create it again while the profiler
+  runs. The only runs whose `cpu` goes to 0 and stays there are the 15 of
+  Incus that C42 leaves out. The longest path has 170 characters.
+- **CPU time (6 to 8).** v2.1 took `cpu` from the cgroup in every run and
+  `--cpu-norm` was not used. The harness starts a VM only for the runs of
+  that deployment, in which the profiler is inside it, and takes no CPU off
+  line.
+- **Hardware counters (9 to 13).** The harness ran `perf stat` next to the
+  profiler. In every line of its 3,240 files (2,232 different runs) there is
+  a count, and the kernel had counted the event 100 % of the time. On the
+  second host these four events leave `membw_est` of v2.1 and v3.3 as it is
+  without them. When nine more are open, the four are counted only 52 to
+  67 % of the time, so the archive would show such a case.
+- **Network and disk (14 to 16).** The profiler ran in the namespace of the
+  host or of the guest. The work files were on ext4 on an NVMe disk, without
+  RAID or volumes, and `blk` of app13 in Incus (80 in v2.1) is close to that
+  of bare metal (76.5).
+- **resctrl and threads (17 to 20).** The harness makes a control group only
+  for the SystemTap variants and puts nothing in it. It ran one profiler at
+  a time: the times of the 2,340 different runs of the archive, overhead
+  runs included, do not overlap. A load is in its cgroup at least 10 s
+  before the profiler starts, and the threads that it starts later begin
+  there.
+- **SBAC-PAD.** All runs are on bare metal, without guests, and have no
+  portable metrics, so neither `membw_est` nor `psp`. v2 watched the host
+  (540 captures) or processes (277), and the 1,104 solo and pairwise runs do
+  not overlap. `mbw` of v2, with the factors of D25 and D26, is within 8 %
+  of that of v3.2 in the five solo loads that use the memory most, so no
+  memory controller was left out. (Most of the `perf-stat.txt` of v2 and
+  v3.2 have no counts: `perf` watched a process that did not run. They say
+  nothing about item 9.)
+
+The fixes come here after intp 0.12.0 is released.

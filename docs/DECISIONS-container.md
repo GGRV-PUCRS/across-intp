@@ -952,6 +952,22 @@ campaign `groundtruth.tsv` shows the v3.3 app11 run generating ~9.0 M system LLC
 misses vs ~2.5 M for the v2.1 run (~3.6×). This is the bandwidth analogue of the eBPF
 event-amplification in `docs/V3-OVERHEAD-FINDINGS.md` (188–390× ctxsw).
 
+*Corrected on 2026-12-23:* these figures come from one superseded set, and no
+archived set shows the 3.6×: the largest ratio of the host's misses is 2.2×. App11
+alone, v2.1 / v3.3, medians of 12 runs:
+
+| Set | `membw_est` on bare metal, MB/s | Host LLC misses on bare metal, M per sample | Ratios over the five deployments on the host |
+|---|---|---|---|
+| 5 June 2026, superseded, 32 CPUs | 9 / 65, 7.2× | 2.5 / 5.3, 2.2× | `membw_est` 2.5–10×, misses 1.2–2.2× |
+| Published (`final/01-tier-a-cross-deployment`), 16 CPUs | 4,050 / 4,224, 1.04× | 157 / 186, 1.2× | `membw_est` 1.04–1.6×, misses 1.0–1.5× |
+
+In the published set `llcmr` of app11 is above 0 in both variants, and so is `mbw`
+wherever it was measured (C38), so the "verified" of the next item holds for the
+5 June set only, and the gate flags no cell. The hooks are the same in the five
+deployments, but the gap of `membw_est` is 1.5–1.6× in Docker and Podman and at most
+1.1× in the other three, so that set does not show how much of it they cause. The
+decision to document and gate does not depend on these figures.
+
 - **The canonical 7 are UNAFFECTED.** `mbw`/`llcmr` are %-normalized (against the
   ~281 GB/s ceiling / as a miss ratio) and clamped 0–99, so the ~0.02%-of-ceiling
   footprint rounds to 0. Verified: app11 `mbw`=0 and `llcmr`=0 for BOTH v2.1 and v3.3.
@@ -964,6 +980,7 @@ event-amplification in `docs/V3-OVERHEAD-FINDINGS.md` (188–390× ctxsw).
   **corroboration gate**: any cell with `membw_est`>0 while `mbw`≈0 and `llcmr`≈0 is
   flagged `uncorroborated (net-path)` and must NOT be used for cross-variant
   absolute-bandwidth claims. For non-net workloads membw_est is corroborated (v2.1≈v3.3).
+  *Corrected by D35 and D38:* not in app13 and app17, where v3.3 loses cache events.
 
 - **Note on commit `7904566`** ("drop per-packet per-cgroup netp HASH update"): it is a
   valid micro-optimization (removes a redundant, cross-CPU-contended `__sync_fetch_and_add`
