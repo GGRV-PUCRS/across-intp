@@ -107,6 +107,14 @@ static int slot_skippable(const int *cpus)
     return errno == (cpus ? ENODEV : ESRCH);
 }
 
+/* The TSV has no place for "degraded". */
+static void say_lower_level(void)
+{
+    if (st.lower_level)
+        fprintf(stderr, "warning: llcmr: this CPU counts no last-level cache "
+                        "events per core; the ratio is that of a lower level\n");
+}
+
 static int hwcache_init(void)
 {
     const intp_target_t *t = intp_target_get();
@@ -133,6 +141,7 @@ static int hwcache_init(void)
     /* On AMD the kernel gives the events of the L2 for them (D39). */
     st.lower_level = detect_cached()->vendor == VENDOR_AMD;
     st.valid = 1;
+    say_lower_level();
     return 0;
 
 fail:

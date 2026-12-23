@@ -120,6 +120,14 @@ static int of_a_lower_level(int rc)
     return v == VENDOR_AMD || (v != VENDOR_INTEL && rc == PERFEV_LLC_ARCH);
 }
 
+/* The TSV has no place for "degraded". */
+static void say_lower_level(void)
+{
+    if (st.lower_level)
+        fprintf(stderr, "warning: llcmr: this CPU counts no last-level cache "
+                        "events per core; the ratio is that of a lower level\n");
+}
+
 static int hwcache_init(void)
 {
     const intp_target_t *t = intp_target_get();
@@ -147,6 +155,7 @@ static int hwcache_init(void)
     free(cpus);
     free(tids);
     st.valid = 1;
+    say_lower_level();
     return 0;
 
 fail:
@@ -343,6 +352,7 @@ static int cgroup_init(void)
     free(cpus);
     close(cgfd);
     st.valid = 1;
+    say_lower_level();
     return 0;
 
 fail:

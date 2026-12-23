@@ -518,6 +518,20 @@ static int test_arm_other_mesh(void)
     return 0;
 }
 
+/* Whether starting llcmr with `backend` says on stderr, the only place where a
+ * reader of the TSV can see it, that the events are not of the last level. */
+static int warns(const char *backend)
+{
+    char  line[256] = "";
+    int   saved = dup(2);
+    FILE *f = freopen("/tmp/stderr", "w+", stderr);
+    metric_t *mr = start(metric_llcmr(), backend);
+    if (f) { rewind(f); (void)!fgets(line, sizeof(line), f); }
+    dup2(saved, 2);
+    if (mr) metric_cleanup(mr);
+    return strstr(line, "warning: llcmr: ") != NULL;
+}
+
 /* What the cache events are of. A core of AMD counts nothing beyond its L2:
  * Linux has no last-level events for Zen, and those of the L2 for older ones. */
 static int test_amd_cache(void)
@@ -535,6 +549,7 @@ static int test_amd_cache(void)
     metric_read(mr, &s);
     ASSERT(s.status == METRIC_STATUS_DEGRADED && fabs(s.value - 25.0) < 0.01);
     metric_cleanup(mr);
+    ASSERT(warns("perf_hwcache"));
     no_ll_events = 1;
     ASSERT(start(mr, "perf_hwcache") == NULL && n_open() == 0);
     return 0;
