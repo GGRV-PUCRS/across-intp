@@ -162,10 +162,8 @@ static int put_processes(unsigned long total, unsigned long busy_used,
 static int test_process_ends(void)
 {
     char path[64];
-    busy = fork();
-    if (busy == 0) { pause(); _exit(0); }
-    idle = fork();
-    if (idle == 0) { pause(); _exit(0); }
+    busy = sandbox_process(0);
+    idle = sandbox_process(0);
     ASSERT(busy > 0 && idle > 0 && sandbox_file("/proc/stat", "") == 0);
     snprintf(path, sizeof(path), "/proc/%d/stat", (int)busy);
     ASSERT(sandbox_file(path, "") == 0);
@@ -186,8 +184,6 @@ static int test_process_ends(void)
     ASSERT(near(sample(m), 25.0));
     ASSERT(put_processes(13000, 1150, 0) == 0);
     ASSERT(near(sample(m), 20.0));
-    kill(busy, SIGKILL);
-    waitpid(busy, NULL, 0);
     return 0;
 }
 

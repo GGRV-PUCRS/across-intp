@@ -289,6 +289,137 @@ static int test_procfs(void)
     return 0;
 }
 
+/* A process with a network of its own, /tmp/<name>/dev. */
+static pid_t put_container(const char *name)
+{
+    char dir[64], net[64];
+    pid_t pid = sandbox_process(CLONE_NEWNET);
+    snprintf(dir, sizeof(dir), "/tmp/%s", name);
+    snprintf(net, sizeof(net), "/proc/%d/net", (int)pid);
+    sandbox_mkdir(dir);
+    snprintf(dir + strlen(dir), sizeof(dir) - strlen(dir), "/dev");
+    sandbox_write(dir, "");
+    *strrchr(dir, '/') = '\0';
+    return mount(dir, net, NULL, MS_BIND, NULL) == 0 ? pid : -1;
+}
+
+/* The bytes that the interface eth0 of a container counts; 0: it has none. */
+static void put_traffic(const char *name, unsigned long bytes)
+{
+    char p[64], text[256];
+    size_t n = (size_t)snprintf(text, sizeof(text), "Inter-|\n face |\n"
+                    "    lo: 7000000 1 0 0 0 0 0 0 7000000 1 0 0 0 0 0 0\n");
+    if (bytes)
+        snprintf(text + n, sizeof(text) - n,
+                 "  eth0: %lu 1 0 0 0 0 0 0 0 1 0 0 0 0 0 0\n", bytes);
+    snprintf(p, sizeof(p), "/tmp/%s/dev", name);
+    sandbox_write(p, text);
+}
+
+static void put_members(const char *cgroup, pid_t a, pid_t b)
+{
+    char p[64], text[64];
+    int n = snprintf(text, sizeof(text), "%d\n", (int)a);
+    if (b) snprintf(text + n, sizeof(text) - (size_t)n, "%d\n", (int)b);
+    snprintf(p, sizeof(p), "%s/cgroup.procs", cgroup);
+    sandbox_write(p, text);
+}
+
+/* A pod: the target holds two containers, each with a network of its own. */
+static int test_containers(void)
+{
+    pid_t web = put_container("web"), db = put_container("db");
+    ASSERT(web > 0 && db > 0);
+    intp_target_t t = { .nic_speed_bps_override = LINK, .cgroup_path = "/tmp/pod",
+                        .pids = { web, db }, .n_pids = 2 };
+    intp_target_set(&t);
+    sandbox_mkdir("/tmp/pod/web");
+    sandbox_mkdir("/tmp/pod/db");
+    sandbox_write("/tmp/pod/cgroup.procs", "");
+    put_members("/tmp/pod/web", web, 0);
+    put_members("/tmp/pod/db", db, 0);
+    put_traffic("web", 100);
+    put_traffic("db", 900000000);
+    metric_t *m = start("cgroup");
+    ASSERT(m != NULL);
+    put_traffic("web", 100 + SHARE(10));
+    put_traffic("db", 900000000 + SHARE(30));
+    wait_gap();
+    ASSERT(about(sample(m), 40.0));
+
+    /* web restarts, with a new network. */
+    pid_t web2 = put_container("web2");
+    ASSERT(web2 > 0);
+    put_members("/tmp/pod/web", web2, 0);
+    put_traffic("web2", 800000000);
+    put_traffic("db", 900000000 + SHARE(50));
+    wait_gap();
+    ASSERT(about(sample(m), 20.0));
+    put_traffic("web2", 800000000 + SHARE(30));
+    wait_gap();
+    ASSERT(about(sample(m), 30.0));
+
+    /* Only lo is left: no traffic, which is not the same as no value. */
+    put_traffic("web2", 0);
+    put_traffic("db", 0);
+    wait_gap();
+    ASSERT(sample(m) == 0.0);
+
+    /* A process of the host's network joins: its share cannot be told. */
+    put_members("/tmp/pod/db", db, sandbox_process(0));
+    ASSERT(isnan(sample(m)));
+
+    /* And with a list of processes instead of a cgroup. */
+    intp_target_t l = { .nic_speed_bps_override = LINK,
+                        .pids = { web, db }, .n_pids = 2 };
+    intp_target_set(&l);
+    put_traffic("web", 100);
+    put_traffic("db", 100);
+    ASSERT(start("cgroup") != NULL);
+    put_traffic("web", 100 + SHARE(10));
+    put_traffic("db", 100 + SHARE(10));
+    wait_gap();
+    ASSERT(about(sample(m), 20.0));
+
+    /* /proc does not show the second one (hidepid). */
+    char p[64];
+    snprintf(p, sizeof(p), "/proc/%d", (int)db);
+    ASSERT(sandbox_dir(p) == 0);
+    ASSERT(isnan(sample(m)));
+    metric_cleanup(m);
+    ASSERT(start("cgroup") == NULL);
+    return 0;
+}
+
+/* --iface gives the link also for a target with its own network and a tap,
+ * instead of eth0, which the detection takes. */
+static int test_link_of_iface(void)
+{
+    metric_t *m;
+    pid_t web = put_container("web");
+    ASSERT(web > 0 && sandbox_dir("/sys/class/net") == 0);
+    put_iface("eth0", 2, 0);
+    put_iface("eth1", 3, 0);
+    put_iface("tap0", 5, 0);
+    sandbox_write("/sys/class/net/eth0/speed", "800\n");
+    sandbox_write("/sys/class/net/eth1/speed", "8\n");    /* LINK, in Mbit/s */
+    intp_target_t t = { .iface = "eth1", .pids = { web }, .n_pids = 1 };
+    intp_target_set(&t);
+    put_traffic("web", 100);
+    ASSERT((m = start("cgroup")) != NULL);
+    put_traffic("web", 100 + SHARE(40));
+    wait_gap();
+    ASSERT(about(sample(m), 40.0));
+
+    t.tap_iface = "tap0";
+    intp_target_set(&t);
+    ASSERT((m = start("tap")) != NULL);
+    put_iface("tap0", 5, SHARE(40));
+    wait_gap();
+    ASSERT(about(sample(m), 40.0));
+    return 0;
+}
+
 /* The tap of a VM restarts with the VM. */
 static int test_tap(void)
 {
@@ -322,6 +453,8 @@ int main(void)
         { "share of the link", test_link_share },
         { "sysfs", test_sysfs },
         { "procfs", test_procfs },
+        { "containers", test_containers },
+        { "link of --iface", test_link_of_iface },
         { "tap", test_tap },
     };
     int n = (int)(sizeof(cases) / sizeof(cases[0])), skipped = 0;

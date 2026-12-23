@@ -9,10 +9,12 @@
 #define INTP_TEST_SANDBOX_H
 
 #include <sched.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mount.h>
+#include <sys/prctl.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -55,6 +57,27 @@ static inline void sandbox_mkdir(const char *path)
         *s = '/';
     }
     mkdir(p, 0755);
+}
+
+/* A process that only waits, and that ends with the case. `flags` are the
+ * namespaces that it has of its own, as for unshare(2). */
+static inline pid_t sandbox_process(int flags)
+{
+    int  ready[2];
+    char c = 1;
+    if (pipe(ready) != 0) return -1;
+    pid_t pid = fork();
+    if (pid == 0) {
+        prctl(PR_SET_PDEATHSIG, SIGKILL);
+        c = unshare(flags) == 0;
+        if (write(ready[1], &c, 1) == 1)
+            for (;;) pause();
+        _exit(1);
+    }
+    if (pid > 0 && (read(ready[0], &c, 1) != 1 || !c)) pid = -1;
+    close(ready[0]);
+    close(ready[1]);
+    return pid;
 }
 
 /* 0, or -1 where the host does not allow it (a container, or Ubuntu's

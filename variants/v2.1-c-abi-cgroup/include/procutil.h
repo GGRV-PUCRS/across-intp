@@ -55,6 +55,14 @@ int procutil_read_proc_stat(pid_t pid,
                             unsigned long *utime,
                             unsigned long *stime);
 
+/* The process (thread group) of a thread, from /proc/<id>/status; -1 when it
+ * cannot be read. */
+pid_t procutil_read_tgid(pid_t id);
+
+/* 1 when the process is there and /proc does not show it to this user (the
+ * mount option hidepid): what it uses cannot be read. 0 when it is gone. */
+int procutil_is_hidden(pid_t id);
+
 /* Read aggregate /proc/stat first line. total includes user+nice+sys+
  * idle+iowait+irq+softirq+steal+guest+guest_nice. */
 int procutil_read_stat_total(unsigned long *total_jiffies,
@@ -97,9 +105,10 @@ int procutil_read_cgroup_procs_rec(const char *cgroup_path, pid_t *out, size_t m
  * TID or a multi-threaded workload's worker threads are never counted (C38). */
 int procutil_read_cgroup_threads_rec(const char *cgroup_path, pid_t *out, size_t max);
 
-/* The same threads, however many. A list that cannot be read whole is a
- * failure. *out is malloc'd, and may be NULL when there is none. Returns the
- * count, or -1. */
+/* The same processes and threads, however many. A list that cannot be read
+ * whole is a failure. *out is malloc'd, and may be NULL when there is none.
+ * Return the count, or -1. */
+int procutil_read_all_cgroup_procs(const char *cgroup_path, pid_t **out);
 int procutil_read_all_cgroup_threads(const char *cgroup_path, pid_t **out);
 
 /* List the TIDs of process `pid` from /proc/<pid>/task into out[] (up to max).
