@@ -31,7 +31,8 @@ OBJS = $(SRCS:.c=.o)
 
 TEST_SRCS = tests/test-detect.c tests/test-procutil.c \
             tests/test-backend-registry.c tests/test-target.c \
-            tests/test-perfev-alias.c tests/test-sim.c
+            tests/test-perfev-alias.c tests/test-sim.c \
+            tests/test-counters.c
 TEST_BINS = $(TEST_SRCS:.c=)
 
 .PHONY: all clean tests run-tests integration-tests deb help
@@ -69,8 +70,12 @@ tests/test-target: tests/test-target.c $(TEST_DEPS_FULL)
 tests/test-sim: tests/test-sim.c tests/sandbox.h $(TEST_DEPS_FULL)
 	$(CC) $(CFLAGS) -o $@ $(filter-out %.h,$^) $(LDFLAGS) $(LDLIBS)
 
+# Which perf events the backends open; the test stands in for the kernel.
+tests/test-counters: tests/test-counters.c tests/sandbox.h $(TEST_DEPS_FULL)
+	$(CC) $(CFLAGS) -o $@ $(filter-out %.h,$^) $(LDFLAGS) $(LDLIBS) -ldl
+
 # IMC CAS_COUNT alias resolution on the fake sysfs trees in tests/fixtures.
-tests/test-perfev-alias: tests/test-perfev-alias.c src/perfev.o
+tests/test-perfev-alias: tests/test-perfev-alias.c src/perfev.o src/procutil.o
 	$(CC) $(CFLAGS) -o $@ $^ $(LDFLAGS) $(LDLIBS)
 
 run-tests: tests

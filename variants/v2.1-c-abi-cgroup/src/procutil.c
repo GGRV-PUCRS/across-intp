@@ -146,54 +146,127 @@ int procutil_read_cgroup_procs(const char *cgroup_path, pid_t *out, size_t max)
     return (int)n;
 }
 
-/* Recursive worker: append this cgroup's `file` (cgroup.procs or
- * cgroup.threads), then descend into every child cgroup, carrying the running
- * count `n`. Returns the new count. */
-static size_t read_cgroup_ids_rec(const char *cgroup_path, const char *file,
-                                  pid_t *out, size_t max, size_t n, int depth)
-{
-    if (n >= max || depth > 16) return n;
+/* IDs read from a tree of cgroups: into the caller's array until it is full,
+ * or into one that grows. */
+typedef struct {
+    pid_t *v;
+    size_t n, cap;
+    int    fixed;
+    int    partial;     /* one that is there could not be read */
+} id_list_t;
 
+static int id_list_full(const id_list_t *l) { return l->fixed && l->n == l->cap; }
+
+static void add_ids(id_list_t *l, FILE *f)
+{
+    int id;
+    while (!id_list_full(l) && fscanf(f, "%d", &id) == 1) {
+        if (l->n == l->cap) {
+            size_t cap = l->cap ? 2 * l->cap : 256;
+            pid_t *v = realloc(l->v, cap * sizeof(*v));
+            if (!v) { l->partial = 1; return; }
+            l->v   = v;
+            l->cap = cap;
+        }
+        l->v[l->n++] = (pid_t)id;
+    }
+}
+
+/* Append this cgroup's `file` (cgroup.procs or cgroup.threads), then descend
+ * into every child cgroup. */
+static void add_cgroup_ids(id_list_t *l, const char *cgroup_path,
+                           const char *file, int depth)
+{
     char p[512];
-    snprintf(p, sizeof(p), "%s/%s", cgroup_path, file);
+    if (depth > 16 ||
+        (size_t)snprintf(p, sizeof(p), "%s/%s", cgroup_path, file) >= sizeof(p)) {
+        l->partial = 1;
+        return;
+    }
     FILE *f = fopen(p, "r");
+    if (!f && errno == ENOENT && strcmp(file, "cgroup.threads") == 0) {
+        /* cgroup v1 lists the threads in "tasks". */
+        snprintf(p, sizeof(p), "%s/tasks", cgroup_path);
+        f = fopen(p, "r");
+    }
     if (f) {
-        int pid;
-        while (n < max && fscanf(f, "%d", &pid) == 1) out[n++] = (pid_t)pid;
+        add_ids(l, f);
         fclose(f);
+    } else if (errno != ENOENT && errno != ENODEV) {
+        l->partial = 1;
     }
 
     DIR *d = opendir(cgroup_path);
-    if (d) {
-        struct dirent *de;
-        while (n < max && (de = readdir(d)) != NULL) {
-            /* Skip ONLY "." and ".." -- NOT every dot-dir: incus/lxc place the
-             * container's payload in a ".lxc" child cgroup, so skipping all
-             * dot-dirs misses the actual workload (idle systemd-service cgroups
-             * are non-dot, so a blanket dot-skip found only those -> psp read 0). */
-            if (strcmp(de->d_name, ".") == 0 || strcmp(de->d_name, "..") == 0)
-                continue;
-            char child[512];
-            snprintf(child, sizeof(child), "%s/%s", cgroup_path, de->d_name);
-            struct stat st;
-            if (stat(child, &st) == 0 && S_ISDIR(st.st_mode))
-                n = read_cgroup_ids_rec(child, file, out, max, n, depth + 1);
-        }
-        closedir(d);
+    if (!d) {
+        l->partial |= errno != ENOENT;
+        return;
     }
-    return n;
+    struct dirent *de;
+    while (!id_list_full(l) && (de = readdir(d)) != NULL) {
+        /* Skip ONLY "." and ".." -- NOT every dot-dir: incus/lxc place the
+         * container's payload in a ".lxc" child cgroup, so skipping all
+         * dot-dirs misses the actual workload (idle systemd-service cgroups
+         * are non-dot, so a blanket dot-skip found only those -> psp read 0). */
+        if (strcmp(de->d_name, ".") == 0 || strcmp(de->d_name, "..") == 0)
+            continue;
+        char child[512];
+        struct stat st;
+        if ((size_t)snprintf(child, sizeof(child), "%s/%s", cgroup_path,
+                             de->d_name) >= sizeof(child))
+            l->partial = 1;
+        else if (stat(child, &st) == 0 && S_ISDIR(st.st_mode))
+            add_cgroup_ids(l, child, file, depth + 1);
+    }
+    closedir(d);
 }
 
 int procutil_read_cgroup_procs_rec(const char *cgroup_path, pid_t *out, size_t max)
 {
+    id_list_t l = { .v = out, .cap = max, .fixed = 1 };
     if (!cgroup_path || !out || max == 0) return 0;
-    return (int)read_cgroup_ids_rec(cgroup_path, "cgroup.procs", out, max, 0, 0);
+    add_cgroup_ids(&l, cgroup_path, "cgroup.procs", 0);
+    return (int)l.n;
 }
 
 int procutil_read_cgroup_threads_rec(const char *cgroup_path, pid_t *out, size_t max)
 {
+    id_list_t l = { .v = out, .cap = max, .fixed = 1 };
     if (!cgroup_path || !out || max == 0) return 0;
-    return (int)read_cgroup_ids_rec(cgroup_path, "cgroup.threads", out, max, 0, 0);
+    add_cgroup_ids(&l, cgroup_path, "cgroup.threads", 0);
+    return (int)l.n;
+}
+
+/* The count, and the list to the caller; -1 when it is not whole. */
+static int give_ids(id_list_t *l, pid_t **out)
+{
+    *out = NULL;
+    if (l->partial) {
+        free(l->v);
+        return -1;
+    }
+    *out = l->v;
+    return (int)l->n;
+}
+
+/* The kernel can list a task that has just ended as 0 until it is gone, for
+ * some microseconds (often on 7.0, seldom on 6.8), so a list with a 0 is read
+ * again. One that stays is a task of another PID namespace. */
+static int read_all_cgroup_ids(const char *cgroup_path, const char *file,
+                               pid_t **out)
+{
+    for (int tries = 20;; tries--) {
+        id_list_t l = { 0 };
+        size_t i = 0;
+        add_cgroup_ids(&l, cgroup_path, file, 0);
+        while (i < l.n && l.v[i] != 0) i++;
+        if (i == l.n || tries == 0) return give_ids(&l, out);
+        free(l.v);
+    }
+}
+
+int procutil_read_all_cgroup_threads(const char *cgroup_path, pid_t **out)
+{
+    return read_all_cgroup_ids(cgroup_path, "cgroup.threads", out);
 }
 
 int procutil_read_id_file(const char *path, pid_t *out, size_t max)

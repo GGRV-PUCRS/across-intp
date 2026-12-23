@@ -97,6 +97,11 @@ int procutil_read_cgroup_procs_rec(const char *cgroup_path, pid_t *out, size_t m
  * TID or a multi-threaded workload's worker threads are never counted (C38). */
 int procutil_read_cgroup_threads_rec(const char *cgroup_path, pid_t *out, size_t max);
 
+/* The same threads, however many. A list that cannot be read whole is a
+ * failure. *out is malloc'd, and may be NULL when there is none. Returns the
+ * count, or -1. */
+int procutil_read_all_cgroup_threads(const char *cgroup_path, pid_t **out);
+
 /* List the TIDs of process `pid` from /proc/<pid>/task into out[] (up to max).
  * Returns the count; 0 if the process is gone. */
 int procutil_read_proc_tasks(pid_t pid, pid_t *out, size_t max);

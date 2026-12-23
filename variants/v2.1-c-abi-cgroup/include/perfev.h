@@ -8,8 +8,9 @@
 #include <stdint.h>
 #include <sys/types.h>
 
-/* Open a perf event. pid/cpu rules per perf_event_open(2). Returns fd,
- * or -1 with errno set. The returned fd is enabled+reset. */
+/* Open a perf event. pid/cpu rules per perf_event_open(2), but a pid of 0 is
+ * refused: it would count the profiler itself. Returns fd, or -1 with errno
+ * set. The returned fd is enabled+reset. */
 int perfev_open(uint32_t type, uint64_t config, pid_t pid, int cpu);
 
 /* Read raw counter value. */
@@ -32,6 +33,15 @@ int perfev_open_llc_cache(pid_t pid, int cpu, int *fd_loads, int *fd_misses);
  * 0 .. sysconf(_SC_NPROCESSORS_ONLN) - 1. Allocates *cpus_out with malloc;
  * the caller frees it. Returns the number of CPUs (>= 1), or -1. */
 int perfev_online_cpus(int **cpus_out);
+
+/* The threads of a set of processes, for per-task events: every entry of
+ * /proc/<pid>/task, each once, in ascending order. An event on a PID counts
+ * its main thread and what that thread creates later. The threads that a
+ * server started before the profiler would be missed, and a process whose
+ * main thread only waits would read 0. A process that is gone adds nothing.
+ * Allocates *tids_out with malloc; the caller frees it. Returns the count, or
+ * -1 when there is no thread or the allocation fails. */
+int perfev_target_threads(const pid_t *pids, int n_pids, pid_t **tids_out);
 
 /* Convenience: open LL cache "loads" and "misses" in cgroup mode for the
  * given cgroup fd on one CPU (PERF_FLAG_PID_CGROUP). cgroup mode requires a

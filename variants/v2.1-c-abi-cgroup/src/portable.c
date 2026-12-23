@@ -718,39 +718,52 @@ static int mb_cg_init(void)
     return 0;
 }
 
-/* hwcache: per-PID (or system-wide on cpu 0) single miss counter. */
+/* hwcache: a miss counter per thread of the target, or per online CPU. */
 static int mb_hw_probe(void)
 {
     const intp_target_t *t = intp_target_get();
-    int need_sys = (t->n_pids == 0);
-    return mb_perf_ok(need_sys);
+    return mb_perf_ok(t->n_pids == 0 && !t->cgroup_path);
 }
 static int mb_hw_init(void)
 {
-    /* One miss counter per PID or, system-wide, per online CPU (this used
-     * to open CPU 0 only, so a system-wide membw_est saw CPU 0 alone). */
+    /* One miss counter per thread of the target's processes or, system-wide,
+     * per online CPU (this used to open one per PID, which counts the main
+     * thread only, and CPU 0 only for the whole system). */
     const intp_target_t *t = intp_target_get();
-    int *cpus = NULL;
-    int n = t->n_pids > 0 ? t->n_pids : perfev_online_cpus(&cpus);
-    if (n <= 0 || mb_alloc(n) != 0) { free(cpus); return -1; }
+    int   *cpus = NULL, opened = 0;
+    pid_t *tids = NULL;
+    int n = t->cgroup_path ? procutil_read_all_cgroup_threads(t->cgroup_path, &tids)
+          : t->n_pids > 0  ? perfev_target_threads(t->pids, t->n_pids, &tids)
+                           : perfev_online_cpus(&cpus);
+    if (n <= 0 || mb_alloc(n) != 0) goto fail;
     mb.bid = "perf_hwcache";
     for (int i = 0; i < n; i++) {
-        pid_t pid = cpus ? -1 : t->pids[i];
+        pid_t pid = cpus ? -1 : tids[i];
         int   cpu = cpus ? cpus[i] : -1;
         int loads = -1, miss = -1;
         if (perfev_open_llc_cache(pid, cpu, &loads, &miss) != 0) {
-            if (cpus && errno == ENODEV) { mb.fd_miss[i] = -1; continue; }
-            free(cpus);
-            mb_free();
-            return -1;
+            /* A CPU that went offline, or a thread that ended, since the list
+             * was read stays empty; any other failure rejects the backend
+             * rather than count a subset of the target. */
+            if (errno == (cpus ? ENODEV : ESRCH)) continue;
+            goto fail;
         }
         perfev_close(loads);
         mb.fd_miss[i] = miss;
         perfev_read(miss, &mb.prev_miss[i]);
+        opened++;
     }
+    if (opened == 0) goto fail;
     free(cpus);
+    free(tids);
     mb.valid = 1;
     return 0;
+
+fail:
+    free(cpus);
+    free(tids);
+    mb_free();
+    return -1;
 }
 
 static int mb_read(metric_sample_t *out, double iv)
@@ -788,7 +801,7 @@ static backend_t membw_est_cg = {
 };
 static backend_t membw_est_hw = {
     .backend_id = "perf_hwcache",
-    .description = "LLC misses * 64B / interval (per-PID / system perf)",
+    .description = "LLC misses * 64B / interval (per-thread / system perf)",
     .probe = mb_hw_probe, .init = mb_hw_init,
     .read = mb_read, .cleanup = mb_cleanup,
 };

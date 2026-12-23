@@ -15,6 +15,7 @@
  */
 
 #include "perfev.h"
+#include "procutil.h"
 
 #include <ctype.h>
 #include <dirent.h>
@@ -40,6 +41,12 @@ static long sys_perf_event_open(struct perf_event_attr *attr,
 
 int perfev_open(uint32_t type, uint64_t config, pid_t pid, int cpu)
 {
+    /* A cgroup lists a thread of another PID namespace as 0. For the kernel 0
+     * is the caller, so the profiler would measure itself. */
+    if (pid == 0) {
+        errno = EINVAL;
+        return -1;
+    }
     struct perf_event_attr attr;
     memset(&attr, 0, sizeof(attr));
     attr.type           = type;
@@ -689,4 +696,42 @@ int perfev_online_cpus(int **cpus_out)
     }
     *cpus_out = cpus;
     return n;
+}
+
+static int cmp_pid(const void *a, const void *b)
+{
+    pid_t x = *(const pid_t *)a, y = *(const pid_t *)b;
+    return (x > y) - (x < y);
+}
+
+int perfev_target_threads(const pid_t *pids, int n_pids, pid_t **tids_out)
+{
+    if (!tids_out) return -1;
+    *tids_out = NULL;
+    if (!pids || n_pids <= 0) return -1;
+    size_t cap = 64, n = 0;
+    pid_t *tids = malloc(cap * sizeof(*tids));
+    if (!tids) return -1;
+    for (int i = 0; i < n_pids;) {
+        size_t got = (size_t)procutil_read_proc_tasks(pids[i], tids + n, cap - n);
+        if (got < cap - n) {
+            n += got;
+            i++;
+            continue;
+        }
+        /* Full: grow, and read this process again. */
+        pid_t *p = realloc(tids, 2 * cap * sizeof(*tids));
+        if (!p) { free(tids); return -1; }
+        tids = p;
+        cap *= 2;
+    }
+
+    /* --pids may name two threads of one process: count each once. */
+    qsort(tids, n, sizeof(*tids), cmp_pid);
+    size_t kept = 0;
+    for (size_t i = 0; i < n; i++)
+        if (kept == 0 || tids[i] != tids[kept - 1]) tids[kept++] = tids[i];
+    if (kept == 0) { free(tids); return -1; }
+    *tids_out = tids;
+    return (int)kept;
 }
