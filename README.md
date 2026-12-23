@@ -227,11 +227,12 @@ and the graphical abstract, which are not in the revised manuscript.
 
 | Manuscript | Source |
 | --- | --- |
-| Table 2, environments | `final/*/metadata.txt`, `capabilities.env`, `variants.manifest` in the archive; host build in [bench/setup/REPRODUCTION.md](bench/setup/REPRODUCTION.md). The table names the environments Docker, Podman, Incus, k3s and KVM guest, as the figures do; the archive keeps the ids `container`, `container-podman`, `container-lxc`, `container-k8s` and `vm-guest` (DECISIONS.md D21) |
-| Table 3, workloads | `bench/run-intp-bench.sh` (synthetic layer), `bench/workloads/compose/` and `bench/setup/stage-next-campaigns.sh` (real applications and DeathStarBench) |
-| Table 4, experiment sets | `final/MANIFEST.md` in the archive (cell counts per experiment set) |
-| Table 5, reliability level of the original metrics | [docs/reports/p2-cross-deployment-15metric.md](docs/reports/p2-cross-deployment-15metric.md), [docs/reports/W4-faithfulness-r2.md](docs/reports/W4-faithfulness-r2.md) and the claim classes in `bench/intp_metrics.py` |
-| Table 6, original and complementary metrics in the VM | [docs/reports/portable-faithfulness.md](docs/reports/portable-faithfulness.md), [docs/reports/w5-victim-delta.md](docs/reports/w5-victim-delta.md) |
+| Table 2, defects of the conference releases | [DECISIONS.md](DECISIONS.md) D25 to D27 and D34 |
+| Table 3, environments | `final/*/metadata.txt`, `capabilities.env`, `variants.manifest` in the archive; host build in [bench/setup/REPRODUCTION.md](bench/setup/REPRODUCTION.md). The table names the environments Docker, Podman, Incus, k3s and KVM guest, as the figures do; the archive keeps the ids `container`, `container-podman`, `container-lxc`, `container-k8s` and `vm-guest` (DECISIONS.md D21) |
+| Table 4, workloads | `bench/run-intp-bench.sh` (synthetic layer), `bench/workloads/compose/` and `bench/setup/stage-next-campaigns.sh` (real applications and DeathStarBench) |
+| Table 5, experiment sets | `final/MANIFEST.md` in the archive (cell counts per experiment set) |
+| Table 6, reliability level of the original metrics | [docs/reports/p2-cross-deployment-15metric.md](docs/reports/p2-cross-deployment-15metric.md), [docs/reports/W4-faithfulness-r2.md](docs/reports/W4-faithfulness-r2.md) and the claim classes in `bench/intp_metrics.py` |
+| Table 7, original and complementary metrics in the VM | [docs/reports/portable-faithfulness.md](docs/reports/portable-faithfulness.md), [docs/reports/w5-victim-delta.md](docs/reports/w5-victim-delta.md) |
 | Table S1, corrections and open findings | [docs/DECISIONS-container.md](docs/DECISIONS-container.md) (C-entries, including C39) and [DECISIONS.md](DECISIONS.md) D16 to D18 (the v0.2.1 fix) |
 | Table S2, evidence for the reliability levels | [docs/reports/W4-faithfulness-r2.md](docs/reports/W4-faithfulness-r2.md), [docs/reports/portable-faithfulness.md](docs/reports/portable-faithfulness.md) |
 | Table S4, correlation between the conference releases | `bench/analyze-conference-agreement.py` on `aggregate-means.tsv` of the v0.1.0 artifact (DECISIONS.md D36) |
