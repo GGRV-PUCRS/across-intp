@@ -63,6 +63,19 @@ static int online_cpus(int **out)
     return -1;
 }
 
+/* The architectural events are those of the last level on Intel, but of the L2
+ * on AMD and of the L1 on ARM (D39). */
+static int arch_events_are_of_the_llc(void)
+{
+    char line[256];
+    int  intel = 0;
+    FILE *f = fopen("/proc/cpuinfo", "r");
+    while (f && !intel && fgets(line, sizeof(line), f) && line[0] != '\n')
+        intel = strstr(line, "GenuineIntel") != NULL;
+    if (f) fclose(f);
+    return intel;
+}
+
 static int open_events(cache_counters_t *c, struct bpf_program *prog,
                        unsigned long cache_result, const int *cpus, int n_cpus,
                        int cgroup_fd, int flags)
@@ -99,7 +112,7 @@ static int open_events(cache_counters_t *c, struct bpf_program *prog,
      * all CPUs to the architectural event (raise sample_period: it is much
      * higher rate, and the BPF side scales by the period so counts stay
      * correct). bare/host keeps the LL events -- the probe succeeds there. */
-    if (flags & CACHE_COUNTERS_ARCH) {
+    if (flags & CACHE_COUNTERS_ARCH && arch_events_are_of_the_llc()) {
         int probe = perf_open(&attr, cpus[0], cgroup_fd);
         if (probe >= 0) {
             close(probe);

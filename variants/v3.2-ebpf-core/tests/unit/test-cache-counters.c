@@ -236,11 +236,18 @@ static int test_events(void)
     cache_counters_close(&c);
 
     /* a KVM guest */
+    ASSERT(sandbox_file("/proc/cpuinfo", "vendor_id\t: GenuineIntel\n") == 0);
     refuse = no_ll_events;
     ASSERT(start(-1, 0) == -1 && c.n == 0 && events(NULL, -1) == 0);
     ASSERT(start(77, CACHE_COUNTERS_ARCH) == 0 && c.n == 8);
     ASSERT(all_have(PERF_TYPE_HARDWARE, 100000, 0, 77, PERF_FLAG_PID_CGROUP));
     cache_counters_close(&c);
+
+    /* On AMD those events are of the L2, on ARM of the L1. */
+    ASSERT(sandbox_file("/proc/cpuinfo", "vendor_id\t: AuthenticAMD\n") == 0);
+    ASSERT(start(77, CACHE_COUNTERS_ARCH) == -1 && c.n == 0);
+    ASSERT(sandbox_file("/proc/cpuinfo", "CPU implementer\t: 0x41\n") == 0);
+    ASSERT(start(77, CACHE_COUNTERS_ARCH) == -1 && c.n == 0);
     ASSERT(events(NULL, -1) == 0 && bad_closes == 0);
     return 0;
 }

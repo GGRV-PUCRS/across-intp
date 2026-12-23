@@ -16,8 +16,9 @@ typedef struct {
 
 #define CACHE_COUNTERS_VERBOSE 1    /* tell why an event does not open */
 #define CACHE_COUNTERS_WAKEUP  2    /* v3: wake the reader on every overflow */
-#define CACHE_COUNTERS_ARCH    4    /* v3.3: the architectural events where the
-                                     * last-level ones are not supported */
+#define CACHE_COUNTERS_ARCH    4    /* v3.3: on Intel, the architectural events
+                                     * where the last-level ones are not
+                                     * supported */
 
 /* Open both events on every online CPU, for the tasks of a cgroup (its
  * directory's descriptor) or, with cgroup_fd < 0, for all. Returns 0, or -1 and
