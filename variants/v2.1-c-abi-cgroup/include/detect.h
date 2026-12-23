@@ -70,6 +70,9 @@ int   detect_mbw_parse_dmi(const char *text, long *speed_mt); /* DIMMs     */
 const char *detect_default_iface(void);
 int detect_route_iface(const char *route_path, char *out, size_t out_sz);
 int   detect_default_disk(char *out, size_t out_sz);
+/* /sys/class/block/<disk>/<file>, for a whole disk or a partition; -1 when it
+ * does not fit in out. */
+int   detect_disk_path(char *out, size_t size, const char *disk, const char *file);
 long  detect_disk_max_bps(const char *disk); /* class estimate (bytes/s); -1 unknown */
 
 typedef struct {

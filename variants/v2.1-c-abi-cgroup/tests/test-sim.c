@@ -107,11 +107,46 @@ static int test_many_interfaces(void)
     return 0;
 }
 
+/* /sys/class/block of a disk sda with one partition, and of a disk whose
+ * driver puts a slash in its name. */
+static int put_disks(void)
+{
+    ASSERT(sandbox_dir("/sys/class/block") == 0);
+    sandbox_mkdir("/tmp/dev/sda/queue");
+    sandbox_mkdir("/tmp/dev/sda/sda1");
+    sandbox_mkdir("/tmp/dev/cciss!c0d0/queue");
+    ASSERT(symlink("/tmp/dev/sda", "/sys/class/block/sda") == 0);
+    ASSERT(symlink("/tmp/dev/sda/sda1", "/sys/class/block/sda1") == 0);
+    ASSERT(symlink("/tmp/dev/cciss!c0d0", "/sys/class/block/cciss!c0d0") == 0);
+    ASSERT(sandbox_write("/tmp/dev/sda/queue/rotational", "1\n") == 0);
+    ASSERT(sandbox_write("/tmp/dev/cciss!c0d0/queue/rotational", "0\n") == 0);
+    ASSERT(sandbox_write("/tmp/dev/sda/sda1/stat",
+                         "1 0 2 3 4 0 5 6 0 1000 7\n") == 0);
+    return 0;
+}
+
+static int test_partition(void)
+{
+    ASSERT(put_disks() == 0);
+    ASSERT(detect_disk_max_bps("sda") == 180000000L);
+    ASSERT(detect_disk_max_bps("sda1") == 180000000L);
+    ASSERT(detect_disk_max_bps("cciss/c0d0") == 550000000L);
+    ASSERT(detect_disk_max_bps("sdz") == -1);
+
+    intp_target_t t = { .disk = "sda1" };
+    intp_target_set(&t);
+    metric_t *m = start(metric_blk(), "sysfs");
+    ASSERT(m != NULL);
+    ASSERT(!isnan(sample(m)));
+    return 0;
+}
+
 int main(void)
 {
     static const struct { const char *name; int (*fn)(void); } cases[] = {
         { "many disks", test_many_disks },
         { "many interfaces", test_many_interfaces },
+        { "partition", test_partition },
     };
     int n = (int)(sizeof(cases) / sizeof(cases[0])), skipped = 0;
     for (int i = 0; i < n; i++) {

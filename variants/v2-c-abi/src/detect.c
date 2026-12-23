@@ -810,6 +810,18 @@ int detect_default_disk(char *out, size_t out_sz)
     return 0;
 }
 
+/* The path of a file of a disk or partition, whose slash (cciss/c0d0) is a
+ * "!" in sysfs. */
+int detect_disk_path(char *out, size_t size, const char *disk, const char *file)
+{
+    static const char dir[] = "/sys/class/block/";
+    int n = snprintf(out, size, "%s%s/%s", dir, disk, file);
+    if (n < 0 || (size_t)n >= size) return -1;
+    for (size_t i = 0; disk[i]; i++)
+        if (disk[i] == '/') out[sizeof(dir) - 1 + i] = '!';
+    return 0;
+}
+
 void detect_all(system_capabilities_t *caps)
 {
     if (!caps) return;

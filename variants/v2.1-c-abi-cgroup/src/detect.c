@@ -810,6 +810,18 @@ int detect_default_disk(char *out, size_t out_sz)
     return 0;
 }
 
+/* The path of a file of a disk or partition, whose slash (cciss/c0d0) is a
+ * "!" in sysfs. */
+int detect_disk_path(char *out, size_t size, const char *disk, const char *file)
+{
+    static const char dir[] = "/sys/class/block/";
+    int n = snprintf(out, size, "%s%s/%s", dir, disk, file);
+    if (n < 0 || (size_t)n >= size) return -1;
+    for (size_t i = 0; disk[i]; i++)
+        if (disk[i] == '/') out[sizeof(dir) - 1 + i] = '!';
+    return 0;
+}
+
 /* Estimate a device's max sustained bandwidth (bytes/sec) for blk
  * normalization. There is no rated disk-bandwidth value in sysfs (unlike
  * /sys/class/net/<if>/speed for NICs), so this is a zero-I/O class estimate
@@ -827,10 +839,16 @@ long detect_disk_max_bps(const char *disk)
     }
     if (strncmp(dev, "nvme", 4) == 0)
         return 3500L * 1000 * 1000;          /* NVMe class */
+    /* A partition has no queue/ of its own: its disk, one level up, has it.
+     * Looking for the partition in /sys/block found nothing, and blk took the
+     * 500 MB/s default for any SATA or SAS disk (D34). */
+    static const char *const files[] = { "queue/rotational", "../queue/rotational" };
     char path[128];
-    snprintf(path, sizeof(path), "/sys/block/%.48s/queue/rotational", dev);
     long rot = -1;
-    if (read_long_file(path, &rot) < 0)
+    for (int i = 0; i < 2 && rot < 0; i++)
+        if (detect_disk_path(path, sizeof(path), dev, files[i]) == 0)
+            (void)read_long_file(path, &rot);
+    if (rot < 0)
         return -1;                           /* unclassifiable */
     return (rot == 0) ? 550L * 1000 * 1000   /* SATA/SAS SSD */
                       : 180L * 1000 * 1000;  /* rotational HDD */

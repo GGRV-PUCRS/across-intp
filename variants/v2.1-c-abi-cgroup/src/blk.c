@@ -4,7 +4,7 @@
  *   blk_diskstats   /proc/diskstats io_ticks (sum across non-virtual whole
  *                   devices, or single device when --disk specified). This
  *                   is iostat's %util.
- *   blk_sysfs       /sys/block/<dev>/stat (same fields, per-device).
+ *   blk_sysfs       /sys/class/block/<dev>/stat (same fields, per-device).
  */
 
 #include "backend.h"
@@ -217,7 +217,8 @@ static int diskstats_read(metric_sample_t *out, double interval_sec)
 
 static void diskstats_cleanup(void) { ds.valid = 0; }
 
-/* sysfs fallback: reads /sys/block/<dev>/stat for a single device. */
+/* sysfs fallback: reads /sys/class/block/<dev>/stat for a single device, or
+ * for a partition, which /sys/block does not list. */
 
 static struct {
     int           valid;
@@ -235,7 +236,7 @@ static int sysfs_probe(void)
         return -1;
     }
     char p[128];
-    snprintf(p, sizeof(p), "/sys/block/%s/stat", dev);
+    if (detect_disk_path(p, sizeof(p), dev, "stat") != 0) return -1;
     FILE *f = fopen(p, "r");
     if (!f) return -1;
     fclose(f);
@@ -262,7 +263,7 @@ static int sysfs_init(void)
     } else if (detect_default_disk(dev, sizeof(dev)) != 0) {
         return -1;
     }
-    snprintf(sb.path, sizeof(sb.path), "/sys/block/%s/stat", dev);
+    if (detect_disk_path(sb.path, sizeof(sb.path), dev, "stat") != 0) return -1;
     sb.prev_io_ticks = read_sysfs_io_ticks(sb.path);
     sb.valid = 1;
     return 0;
@@ -297,7 +298,7 @@ static backend_t b_diskstats = {
 
 static backend_t b_sysfs = {
     .backend_id  = "sysfs",
-    .description = "/sys/block/<dev>/stat io_ticks",
+    .description = "/sys/class/block/<dev>/stat io_ticks",
     .probe = sysfs_probe, .init = sysfs_init,
     .read  = sysfs_read,  .cleanup = sysfs_cleanup,
 };
