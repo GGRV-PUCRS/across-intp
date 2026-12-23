@@ -131,7 +131,7 @@ with three differences:
   `descendant_tgids` + static `target_pids` filter so per-process
   scoping carries across.
 - *Resctrl integration*: iprof has none; eBPF-CORE keeps ebpf-ring's
-  `resctrl_create_group` + `mbm_total_bytes` summing across
+  `resctrl_target_group` + `mbm_total_bytes` summing across
   `mon_L3_*` domains, and adds the dual mbw output described in
   section 6.
 - *Probe set coverage*: iprof covers a subset of the IntP metrics
@@ -147,9 +147,8 @@ the direct template eBPF-CORE reuses.
 `mbw` column emits a bimodal discrete pattern 96/80/64/48/32/16/0
 that is **not** measurement -- it is the artifact of the
 silent clip in `resctrl_read_mbm_delta()` (ebpf-ring caps `pct` at 100
-without telling the analyst) combined with a `mem_bw_max_bps`
-configured too low (24-51 GB/s) versus the actual DDR5 8-channel
-ceiling (~281 GB/s).
+without telling the analyst) combined with the `mem_bw_max_bps` that the
+binary detected, 281 600 bytes/s and not 281 600 MB/s (D35, item 5).
 
 eBPF-CORE fixes both halves:
 
@@ -164,29 +163,31 @@ eBPF-CORE fixes both halves:
 
 ## 7. Per-thread attribution strategy
 
-Inherited from ebpf-ring unchanged in machinery:
+Inherited from ebpf-ring unchanged in machinery (its DESIGN.md §7.1 has
+the reasons):
 
-- `target_pids` static array (size 64).
+- `target_pids` static array, with the first 64 processes of the target.
 - `descendant_tgids` hash map populated by:
-  - `sched_process_fork` tracepoint (additions after attach).
-  - Userspace `seed_descendants_from_proc()` walking `/proc` once
-    at attach time (pre-existing fork tree).
-- `sched_process_exit` removes thread-leader TGIDs.
+  - `sched_process_fork` (`tp_btf`): processes that start after the
+    attach, not threads.
+  - Userspace `target_track()` right after the attach: every process of
+    the target (up to 4096) and, for `--pids`, their pre-existing fork
+    tree from `/proc`.
+- `sched_process_free` (`tp_btf`) takes a TGID out when the kernel frees
+  the process (D35).
 
-The added piece in eBPF-CORE: when a TGID exits and we delete it from
+The added piece in eBPF-CORE: when a process is gone and we delete it from
 `descendant_tgids`, we also delete its slot from `agg_per_pid` so
-the hash doesn't leak entries as workloads churn. The exit handler:
+the hash doesn't leak entries as workloads churn:
 
 ```c
-SEC("tracepoint/sched/sched_process_exit")
-int tp_sched_process_exit(struct trace_event_raw_sched_process_template *ctx)
+SEC("tp_btf/sched_process_free")
+int BPF_PROG(tp_sched_process_free, struct task_struct *task)
 {
-    __u64 pt = bpf_get_current_pid_tgid();
-    __u32 tgid = pt >> 32;
-    __u32 pid  = (__u32)pt;
-    if (pid != tgid) return 0;
+    __u32 tgid = (__u32)BPF_CORE_READ(task, tgid);
+    if ((__u32)BPF_CORE_READ(task, pid) != tgid) return 0;
     bpf_map_delete_elem(&descendant_tgids, &tgid);
-    bpf_map_delete_elem(&agg_per_pid,     &tgid);
+    bpf_map_delete_elem(&agg_per_pid,      &tgid);
     return 0;
 }
 ```
@@ -198,7 +199,7 @@ The paper's workloads (stress-ng <= 32 stressors, HiBench peaks
 `INTP_AGG_HASH_MAX = 8192`. Adding LRU complicates the map type and
 introduces eviction behavior the analyst now has to reason about
 ("did this PID's contribution get evicted before I read it?"). The
-fixed-size hash + explicit exit-time delete is simpler and the
+fixed-size hash + explicit delete when a process ends is simpler and the
 paper does not motivate the additional complexity.
 
 If a future workload exceeds 8192 simultaneously-live TGIDs, the
@@ -208,9 +209,9 @@ samples.
 
 ## 8. Hybrid with resctrl
 
-Same operational model as ebpf-ring: one mon_group per run, PIDs written
-into the tasks file via `resctrl_assign_pid_threads()`, counters
-summed across `mon_L3_*` domains. The only difference is the new
+Same operational model as ebpf-ring: one mon_group per run, every thread
+of the target written into the tasks file by `resctrl_target_group()`,
+counters summed across `mon_L3_*` domains. The only difference is the new
 `resctrl_read_mbm_pct_and_raw()` reader that surfaces both percent
 and raw MB/s in one counter step.
 

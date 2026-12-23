@@ -50,13 +50,17 @@ BPF_OBJ     := $(SRC_DIR)/intp.bpf.o
 BPF_SKEL    := $(SRC_DIR)/intp.skel.h
 VMLINUX_H   := $(SRC_DIR)/vmlinux.h
 
-USER_SRCS   := $(SRC_DIR)/intp.c $(SRC_DIR)/intp_args.c \
+USER_SRCS   := $(SRC_DIR)/intp.c $(SRC_DIR)/intp_args.c $(SRC_DIR)/idset.c \
+               $(SRC_DIR)/cache_counters.c $(SRC_DIR)/target.c \
                $(RESCTRL_DIR)/resctrl.c $(DETECT_DIR)/detect.c
 USER_OBJS   := $(USER_SRCS:.c=.o)
 
 BINARY      := intp-ebpf-ring
 
 INCLUDES    := -I$(SRC_DIR) -I$(RESCTRL_DIR) -I$(DETECT_DIR)
+
+# The unit tests need neither root nor BPF.
+UNIT_CC     := $(CC) -Wall -Wextra -Wpedantic -Werror -std=c11 -D_GNU_SOURCE $(INCLUDES)
 
 # Map uname -m into the clang BPF target macro the kernel headers expect.
 UNAME_M     := $(shell uname -m)
@@ -71,7 +75,7 @@ else
 endif
 BPF_CFLAGS += -target bpf -D__TARGET_ARCH_$(BPF_ARCH) $(INCLUDES)
 
-.PHONY: all clean deps vmlinux skeleton test test-full
+.PHONY: all clean deps vmlinux skeleton test test-full test-unit
 
 all: deps $(BINARY)
 
@@ -102,8 +106,8 @@ skeleton: $(BPF_SKEL)
 
 # Step 4: userspace objects depend on the skeleton.
 $(SRC_DIR)/intp.o: $(SRC_DIR)/intp.c $(BPF_SKEL) $(SRC_DIR)/intp.bpf.h \
-                   $(SRC_DIR)/intp_args.h $(RESCTRL_DIR)/resctrl.h \
-                   $(DETECT_DIR)/detect.h
+                   $(SRC_DIR)/intp_args.h $(SRC_DIR)/cache_counters.h $(SRC_DIR)/target.h \
+                   $(RESCTRL_DIR)/resctrl.h $(DETECT_DIR)/detect.h
 	@echo "  CC       $@"
 	@$(CC) $(CFLAGS) $(INCLUDES) -c $< -o $@
 
@@ -111,7 +115,21 @@ $(SRC_DIR)/intp_args.o: $(SRC_DIR)/intp_args.c $(SRC_DIR)/intp_args.h
 	@echo "  CC       $@"
 	@$(CC) $(CFLAGS) $(INCLUDES) -c $< -o $@
 
-$(RESCTRL_DIR)/resctrl.o: $(RESCTRL_DIR)/resctrl.c $(RESCTRL_DIR)/resctrl.h
+$(SRC_DIR)/cache_counters.o: $(SRC_DIR)/cache_counters.c \
+                             $(SRC_DIR)/cache_counters.h
+	@echo "  CC       $@"
+	@$(CC) $(CFLAGS) $(INCLUDES) -c $< -o $@
+
+$(SRC_DIR)/target.o: $(SRC_DIR)/target.c $(SRC_DIR)/target.h $(SRC_DIR)/idset.h
+	@echo "  CC       $@"
+	@$(CC) $(CFLAGS) $(INCLUDES) -c $< -o $@
+
+$(SRC_DIR)/idset.o: $(SRC_DIR)/idset.c $(SRC_DIR)/idset.h
+	@echo "  CC       $@"
+	@$(CC) $(CFLAGS) $(INCLUDES) -c $< -o $@
+
+$(RESCTRL_DIR)/resctrl.o: $(RESCTRL_DIR)/resctrl.c $(RESCTRL_DIR)/resctrl.h \
+                          $(SRC_DIR)/idset.h
 	@echo "  CC       $@"
 	@$(CC) $(CFLAGS) $(INCLUDES) -c $< -o $@
 
@@ -124,15 +142,45 @@ $(BINARY): $(USER_OBJS)
 	@echo "  LD       $@"
 	@$(CC) $(LDFLAGS) $^ $(LDLIBS) -o $@
 
-test: $(BINARY)
-	@bash tests/integration/test-load-attach.sh
+# A resctrl tree for tests/integration/test-simulated.sh.
+SIM         := tests/integration/simresctrl.so
 
-test-full: $(BINARY)
+$(SIM): tests/integration/simresctrl.c
+	@$(CC) $(CFLAGS) -shared -fPIC -o $@ $< -ldl
+
+# The target of tests/integration/test-process-tree.sh.
+FORKS       := tests/integration/forks
+
+$(FORKS): tests/integration/forks.c
+	@$(CC) $(CFLAGS) -o $@ $< -lpthread
+
+test: $(BINARY) $(SIM) $(FORKS)
 	@bash tests/integration/test-load-attach.sh
+	@BIN=./$(BINARY) bash tests/integration/test-simulated.sh
+	@BIN=./$(BINARY) bash tests/integration/test-process-tree.sh
+
+test-unit:
+	@$(UNIT_CC) -o tests/unit/test-detect \
+	  tests/unit/test-detect.c $(DETECT_DIR)/detect.c
+	@./tests/unit/test-detect
+	@$(UNIT_CC) -o tests/unit/test-idset \
+	  tests/unit/test-idset.c $(SRC_DIR)/idset.c
+	@./tests/unit/test-idset
+	@$(UNIT_CC) -o tests/unit/test-resctrl \
+	  tests/unit/test-resctrl.c $(RESCTRL_DIR)/resctrl.c $(SRC_DIR)/idset.c -ldl
+	@./tests/unit/test-resctrl
+	@$(UNIT_CC) -o tests/unit/test-cache-counters \
+	  tests/unit/test-cache-counters.c $(SRC_DIR)/cache_counters.c -ldl
+	@./tests/unit/test-cache-counters
+	@$(UNIT_CC) -o tests/unit/test-target tests/unit/test-target.c \
+	  $(SRC_DIR)/target.c $(SRC_DIR)/idset.c
+	@./tests/unit/test-target
+
+test-full: test-unit test
 	@bash tests/integration/test-metrics-accuracy.sh
 	@bash tests/integration/test-overhead.sh
 
 clean:
 	rm -f $(BPF_OBJ) $(BPF_SKEL) $(VMLINUX_H)
 	rm -f $(USER_OBJS) $(BINARY)
-	rm -f tests/unit/*.o tests/unit/test-detect
+	rm -f tests/unit/*.o $(patsubst %.c,%,$(wildcard tests/unit/test-*.c)) $(SIM) $(FORKS)

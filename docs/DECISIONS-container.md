@@ -1541,9 +1541,13 @@ with `tests/run-c38-all.sh`, logs under `variants/v2.1-c-abi-cgroup/tests/logs/`
   Only the portable fields go through `json_num()` and become `null`. The T2
   parser now maps a bare `nan` to `null`; v3.3 itself is left unchanged in
   v0.2.1 (the campaigns used TSV output), recorded here as an observation.
-- T3: **not run**. It needs resctrl L3 monitoring, which the development host
-  lacks, and no testbed with RDT is available (author, 2026-09-30). F2 (recursive RDT enrollment) is therefore covered by the unit test of
-  the `cgroup.threads`/`cgroup.procs` recursion only, not by a measurement.
+- T3: not run for v0.2.1. It needs resctrl L3 monitoring, which the
+  development host lacks, and no testbed with RDT was available (author,
+  2026-09-30). Run on 2026-12-23 on a 2x Xeon Silver 4514Y host with the code
+  of D35: PASS. On the nested slice the v2.1 of v0.2.0 reads 0 for `llcocc`
+  and `mbw`, the present one 97 and 21, and v3.3 97 and 22. Without the fix of
+  D35, item 5, T3 fails there: it passes no ceiling to v3.3, which then read
+  `mbw` 2,188,763 where v2.1 read 28.
 
 Also corrected in the same change (comments and docs): `psp` is not Volpert's
 PSP, which counts switches to PID 0 as a throttling indicator (that role is

@@ -36,24 +36,22 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
-#include <linux/perf_event.h>
-#include <dirent.h>
 #include <math.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/ioctl.h>
 #include <sys/stat.h>
-#include <sys/syscall.h>
 #include <sys/types.h>
 #include <time.h>
 #include <unistd.h>
 
 #include "intp_agg.bpf.h"
 #include "intp_agg.skel.h"
+#include "cache_counters.h"
 #include "cgroup_cap.h"
 #include "intp_agg_args.h"
+#include "tap.h"
 
 #include "../detect/detect.h"
 #include "../resctrl/resctrl.h"
@@ -68,13 +66,16 @@ static void on_signal(int sig) { (void)sig; g_running = 0; }
 
 /* Resolve a cgroup directory path to its cgroup v2 id (== directory inode)
  * and its depth under /sys/fs/cgroup (for the ancestor gate). Returns 0 on
- * success. The kernfs id bpf_get_current_cgroup_id() returns equals st_ino
- * for cgroup v2 (DESIGN §3). */
+ * success, or -1 when there is no such cgroup. The kernfs id
+ * bpf_get_current_cgroup_id() returns equals st_ino for cgroup v2 (DESIGN §3). */
 static int resolve_cgroup_identity(const char *path, __u64 *out_cgid,
                                    __u32 *out_level)
 {
+    char procs[PATH_MAX];
     struct stat st;
-    if (stat(path, &st) != 0) return -1;
+    if ((size_t)snprintf(procs, sizeof(procs), "%s/cgroup.procs", path) >=
+            sizeof(procs) || stat(procs, &st) != 0 || stat(path, &st) != 0)
+        return -1;
     /* target_cgid comes from stat() on the (possibly non-canonical) input
      * path: stat() already follows symlinks, so st_ino is the real cgroup v2
      * inode regardless of how the path was spelled. Exact-mode gating relies
@@ -152,35 +153,6 @@ static int cgroup_has_controller(const char *path, const char *name)
     return 0;
 }
 
-/* ------------------------------------------------------------------ VM tap netp (stable-ABI) */
-
-/* VM mode netp source -- mirror of v2.1's b_tap working path: read the host
- * tap/vnet iface byte counters from /sys/class/net/<tap>/statistics. The
- * cgroup_skb programs cannot see guest traffic (it crosses a tap, not a
- * cgroup socket), so for --target-vm/--tap-iface we substitute this for the
- * canonical netp. Returns 0 and sets *out_total on success. */
-static int tap_total_bytes(const char *tap, unsigned long long *out_total)
-{
-    char p[160];
-    unsigned long long tx = 0, rx = 0;
-    FILE *f;
-
-    snprintf(p, sizeof(p), "/sys/class/net/%.63s/statistics/tx_bytes", tap);
-    f = fopen(p, "r");
-    if (!f) return -1;
-    if (fscanf(f, "%llu", &tx) != 1) { fclose(f); return -1; }
-    fclose(f);
-
-    snprintf(p, sizeof(p), "/sys/class/net/%.63s/statistics/rx_bytes", tap);
-    f = fopen(p, "r");
-    if (!f) return -1;
-    if (fscanf(f, "%llu", &rx) != 1) { fclose(f); return -1; }
-    fclose(f);
-
-    *out_total = tx + rx;
-    return 0;
-}
-
 /* ------------------------------------------------------------------ VM-portable metric file reads (C26) */
 
 /* All four below are pure file reads computed by the GUEST'S OWN kernel, so
@@ -252,183 +224,6 @@ static int read_proc_stat_steal(unsigned long long *steal,
     }
     fclose(f);
     return rc;
-}
-
-/* ------------------------------------------------------------------ perf_event for llcmr */
-
-typedef struct {
-    int *fds;
-    int  n_fds;
-    struct bpf_link **links;
-} perf_attach_t;
-
-static long sys_perf_event_open(struct perf_event_attr *a,
-                                pid_t pid, int cpu, int group_fd,
-                                unsigned long flags)
-{
-    return syscall(__NR_perf_event_open, a, pid, cpu, group_fd, flags);
-}
-
-/* Open one HW_CACHE_LL counter per CPU and attach prog to each. When
- * cgroup_fd >= 0 the counter is opened in cgroup mode (PERF_FLAG_PID_CGROUP,
- * pid==cgroup_fd) so it only accrues while a task of that cgroup is on-CPU
- * -- the per-cgroup llcmr attribution (DESIGN §4). Otherwise it is opened
- * system-wide (pid=-1), matching V3.2. */
-static int open_cache_counters(struct bpf_program *prog,
-                               unsigned long cache_result,
-                               perf_attach_t *out,
-                               int n_cpus, int cgroup_fd, int verbose)
-{
-    out->fds   = calloc((size_t)n_cpus, sizeof(int));
-    out->links = calloc((size_t)n_cpus, sizeof(struct bpf_link *));
-    out->n_fds = 0;
-    if (!out->fds || !out->links) return -1;
-
-    struct perf_event_attr attr;
-    memset(&attr, 0, sizeof(attr));
-    attr.type   = PERF_TYPE_HW_CACHE;
-    attr.size   = sizeof(attr);
-    attr.config = (PERF_COUNT_HW_CACHE_LL)
-                | (PERF_COUNT_HW_CACHE_OP_READ << 8)
-                | (cache_result << 16);
-    /* Match V3: sample_period 1000 so even ~1k LLC events/sec trigger at
-     * least one BPF invocation per interval. The kernel-side increment
-     * scales by sample_period so the absolute count stays correct. */
-    attr.sample_period = 1000;
-    /* wakeup_events deliberately NOT set (D11, 2026-06-11): the attached
-     * BPF program handles every overflow and the counts live in the
-     * counter maps -- nothing ever consumes this perf fd, so per-overflow
-     * wakeups are pure waste (~6.7k ctxsw/s on a hybrid client CPU,
-     * 6.84x on the amplification gate; invisible on the Sapphire Rapids
-     * testbed). Metric values are unchanged: the handler still runs per
-     * overflow, scaled by the period. */
-    attr.disabled      = 0;
-
-    pid_t pid_arg        = cgroup_fd >= 0 ? (pid_t)cgroup_fd : -1;
-    unsigned long flags  = cgroup_fd >= 0 ? PERF_FLAG_PID_CGROUP : 0UL;
-
-    /* vm-guest fallback (C25/P5): the model-specific LL-read events are <not
-     * supported> under a KVM vPMU even with pmu=on, while the ARCHITECTURAL
-     * PERF_COUNT_HW_CACHE_REFERENCES/_MISSES are virtualized (and match the W4
-     * ground-truth). Probe the LL event on cpu 0; if it cannot open, switch all
-     * CPUs to the architectural event (raise sample_period: it is much higher
-     * rate, and the BPF side scales by the period so counts stay correct).
-     * bare/host keeps the LL events -- the probe succeeds there. */
-    {
-        int probe = (int)sys_perf_event_open(&attr, pid_arg, 0, -1, flags);
-        if (probe < 0) {
-            attr.type   = PERF_TYPE_HARDWARE;
-            attr.config = (cache_result == PERF_COUNT_HW_CACHE_RESULT_MISS)
-                        ? PERF_COUNT_HW_CACHE_MISSES
-                        : PERF_COUNT_HW_CACHE_REFERENCES;
-            attr.sample_period = 100000;
-            if (verbose)
-                fprintf(stderr, "warn: HW_CACHE LL perf unsupported (vPMU?); "
-                        "using architectural cache %s\n",
-                        cache_result == PERF_COUNT_HW_CACHE_RESULT_MISS
-                        ? "misses" : "references");
-        } else {
-            close(probe);
-        }
-    }
-
-    int opened = 0;
-    for (int cpu = 0; cpu < n_cpus; cpu++) {
-        int fd = (int)sys_perf_event_open(&attr, pid_arg, cpu, -1, flags);
-        if (fd < 0) {
-            if (verbose)
-                fprintf(stderr,
-                        "warn: perf_event_open on cpu %d failed: %s\n",
-                        cpu, strerror(errno));
-            continue;
-        }
-        struct bpf_link *link = bpf_program__attach_perf_event(prog, fd);
-        if (!link) {
-            if (verbose)
-                fprintf(stderr,
-                        "warn: attach perf_event on cpu %d failed: %s\n",
-                        cpu, strerror(errno));
-            close(fd);
-            continue;
-        }
-        out->fds[opened]   = fd;
-        out->links[opened] = link;
-        opened++;
-    }
-    out->n_fds = opened;
-    return opened > 0 ? 0 : -1;
-}
-
-static void close_cache_counters(perf_attach_t *p)
-{
-    if (!p) return;
-    for (int i = 0; i < p->n_fds; i++) {
-        if (p->links[i]) bpf_link__destroy(p->links[i]);
-        if (p->fds[i] >= 0) close(p->fds[i]);
-    }
-    free(p->fds);
-    free(p->links);
-    p->fds = NULL;
-    p->links = NULL;
-    p->n_fds = 0;
-}
-
-/* ------------------------------------------------------------------ cgroup -> PID list */
-
-/* Used only for the resctrl mon_group PID assignment (mbw/llcocc), which is
- * RDT, not eBPF (DESIGN §4). The eBPF gate no longer needs a PID list. */
-/* Read cgroup.procs of `dir` AND, recursively, of every descendant cgroup.
- * cgroup v2's "no internal processes" rule means a PARENT cgroup whose children
- * hold the tasks has an EMPTY cgroup.procs. An incus/LXD system container puts
- * its PIDs in lxc.payload.<n>/init.scope (+ exec scopes), not in the top
- * lxc.payload.<n> the harness targets -> a non-recursive read of that parent
- * seeds NOTHING, so the resctrl mon_group gets no tasks and llcocc/mbw read 0
- * (docker/k8s targets are leaf scopes, so they were unaffected). Recursing fixes
- * the seed; resctrl_assign_pid_threads' /proc descendant walk still expands the
- * process tree. */
-static int read_cgroup_ids_rec(const char *dir, const char *file, pid_t *out,
-                               int max, int n)
-{
-    char path[512];
-    snprintf(path, sizeof(path), "%s/%s", dir, file);
-    FILE *f = fopen(path, "r");
-    if (f) {
-        int pid;
-        while (n < max && fscanf(f, "%d", &pid) == 1) out[n++] = (pid_t)pid;
-        fclose(f);
-    }
-    DIR *d = opendir(dir);
-    if (d) {
-        struct dirent *e;
-        while (n < max && (e = readdir(d)) != NULL) {
-            /* Skip only '.'/'..' -- NOT all dot-prefixed names: incus runs the
-             * container payload in a child cgroup literally named '.lxc', which
-             * holds the workload's processes. Skipping it (the previous
-             * d_name[0]=='.' test) missed every stress-ng worker -> llcocc 0. */
-            if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..")) continue;
-            /* cgroupfs (kernfs) can report d_type as DT_UNKNOWN, so stat() to
-             * detect child cgroups instead of trusting d_type. */
-            char sub[512];
-            struct stat stb;
-            if ((size_t)snprintf(sub, sizeof(sub), "%s/%s", dir, e->d_name) >= sizeof(sub))
-                continue;
-            if (stat(sub, &stb) == 0 && S_ISDIR(stb.st_mode))
-                n = read_cgroup_ids_rec(sub, file, out, max, n);
-        }
-        closedir(d);
-    }
-    return n;
-}
-
-static int read_cgroup_pids(const char *cgroup, pid_t *out, int max)
-{
-    return read_cgroup_ids_rec(cgroup, "cgroup.procs", out, max, 0);
-}
-
-/* Every TID of the cgroup subtree (cgroup.threads), for the resctrl rescan. */
-static int read_cgroup_tids(const char *cgroup, pid_t *out, int max)
-{
-    return read_cgroup_ids_rec(cgroup, "cgroup.threads", out, max, 0);
 }
 
 /* ------------------------------------------------------------------ aggregate snapshot */
@@ -586,15 +381,14 @@ static double port_pct(unsigned long long cur, unsigned long long prev,
 
 /* compute_sample -- d_cg is the per-cgroup delta (canonical netp/blk/llcmr/cpu),
  * d_glob is the host-wide delta (nets_sys numerator, bytes_total denominator,
- * netp_dev diagnostic). vm_netp_pct >= 0 overrides the canonical netp with the
- * VM tap-iface reading (DESIGN §8.1 / C1). */
+ * netp_dev diagnostic). The caller puts the traffic of the tap in netp for a VM
+ * (DESIGN §8.1 / C1). */
 static void compute_sample(const struct intp_counters *d_cg,
                            const struct intp_counters *d_glob,
                            const system_capabilities_t *caps,
                            double interval_sec,
                            int num_cores,
                            double cpu_basis,
-                           double vm_netp_pct,
                            intp_sample_t *out)
 {
     memset(out, 0, sizeof(*out));
@@ -602,18 +396,14 @@ static void compute_sample(const struct intp_counters *d_cg,
     long max_nic = caps->nic_speed_bps > 0 ? caps->nic_speed_bps : 125000000L;
     double interval_ns = interval_sec * 1e9;
 
-    /* --- canonical netp: per-cgroup cgroup_skb bytes (C1), or VM tap. ---
+    /* --- canonical netp: per-cgroup cgroup_skb bytes (C1). ---
      * Read from agg_global (d_glob): cgroup_skb is attached ONLY to the target
      * cgroup, so agg_global.netp_* == the target's bytes, and the BPF side no
      * longer keeps a per-packet per-cgroup HASH netp counter (membw_est fidelity
      * fix -- see intp_agg.bpf.c cg_skb_egress; d_cg->netp_* is no longer set). */
-    if (vm_netp_pct >= 0.0) {
-        out->netp = vm_netp_pct;
-    } else {
-        double cg_bps =
-            (double)(d_glob->netp_tx_bytes + d_glob->netp_rx_bytes) / interval_sec;
-        out->netp = safe_pct(cg_bps, (double)max_nic);
-    }
+    double cg_bps =
+        (double)(d_glob->netp_tx_bytes + d_glob->netp_rx_bytes) / interval_sec;
+    out->netp = safe_pct(cg_bps, (double)max_nic);
 
     /* --- canonical nets: PROXY = nets_sys * bytes(cg) / bytes_total (C2). ---
      * nets_sys is the system-wide softirq fraction; we scale it by the
@@ -743,16 +533,26 @@ static void emit_tsv_header(FILE *out,
     fflush(out);
 }
 
-/* Format one canonical metric cell: "--" when the metric is unavailable
- * (NaN sentinel, e.g. resctrl mbw/llcocc inside a stock KVM guest where RDT is
- * host-only) instead of a fake "00". The (int) cast runs only for finite
- * values, so NaN never reaches the conversion. "--" matches the missing-value
- * token stage_report and the cross-env layer already expect. */
+/* A metric that is not available is NAN (e.g. resctrl mbw/llcocc inside a stock
+ * KVM guest where RDT is host-only): "--" in TSV, null in JSON and no line in
+ * Prometheus, never a 0 that was not measured (D34). "--" matches the
+ * missing-value token stage_report and the cross-env layer already expect. */
 static const char *metric_cell(char *buf, size_t n, double v)
 {
     if (isnan(v)) snprintf(buf, n, "--");
     else          snprintf(buf, n, "%02d", (int)(v + 0.5));
     return buf;
+}
+
+static void json_metric(FILE *out, const char *name, double v)
+{
+    if (isnan(v)) fprintf(out, ",\"%s\":null", name);
+    else          fprintf(out, ",\"%s\":%.2f", name, v);
+}
+
+static void prom_metric(FILE *out, const char *name, double v)
+{
+    if (!isnan(v)) fprintf(out, "intp_v3_3{metric=\"%s\"} %.2f\n", name, v);
 }
 
 /* Portable %-of-interval cell (schedlat/psi_mem/psi_io/schedthr/steal): "--"
@@ -800,46 +600,48 @@ static void emit_tsv(FILE *out, const intp_sample_t *s, int no_diag_cols,
             metric_cell(c4, sizeof c4, s->llcmr),
             metric_cell(c5, sizeof c5, s->llcocc),
             metric_cell(c6, sizeof c6, s->cpu));
-    if (!no_diag_cols)
-        fprintf(out, "\t%02d\t%02d\t%.0f\t%.2f",
+    if (!no_diag_cols) {
+        char raw[16];
+        pcell_rate(raw, sizeof raw, s->mbw_raw_mbps);
+        fprintf(out, "\t%02d\t%02d\t%s\t%.2f",
                 (int)(s->netp_dev + 0.5),
                 (int)(s->nets_sys + 0.5),
-                s->mbw_raw_mbps,
+                raw,
                 s->blk_MBps);
+    }
     if (portable)
         emit_portable_tsv_cells(out, s);
     fputc('\n', out);
     fflush(out);
 }
 
-/* JSON number that renders NaN as null (portable sources may be unavailable). */
-static void json_num(FILE *out, double v)
-{
-    if (isnan(v)) fprintf(out, "null");
-    else          fprintf(out, "%.2f", v);
-}
-
 static void emit_json(FILE *out, const intp_sample_t *s, double t_sec,
                       int no_diag_cols, int portable)
 {
-    fprintf(out,
-        "{\"t\":%.3f,\"netp\":%.2f,\"nets\":%.2f,\"blk\":%.2f,"
-        "\"mbw\":%.2f,\"llcmr\":%.2f,\"llcocc\":%.2f,\"cpu\":%.2f",
-        t_sec, s->netp, s->nets, s->blk, s->mbw, s->llcmr, s->llcocc, s->cpu);
-    if (!no_diag_cols)
-        fprintf(out,
-            ",\"netp_dev\":%.2f,\"nets_sys\":%.2f,\"mbw_raw_mbps\":%.2f"
-            ",\"blk_MBps\":%.2f,\"nets_note\":\"PROXY:skb-share\"",
-            s->netp_dev, s->nets_sys, s->mbw_raw_mbps, s->blk_MBps);
+    fprintf(out, "{\"t\":%.3f", t_sec);
+    json_metric(out, "netp",   s->netp);
+    json_metric(out, "nets",   s->nets);
+    json_metric(out, "blk",    s->blk);
+    json_metric(out, "mbw",    s->mbw);
+    json_metric(out, "llcmr",  s->llcmr);
+    json_metric(out, "llcocc", s->llcocc);
+    json_metric(out, "cpu",    s->cpu);
+    if (!no_diag_cols) {
+        json_metric(out, "netp_dev",     s->netp_dev);
+        json_metric(out, "nets_sys",     s->nets_sys);
+        json_metric(out, "mbw_raw_mbps", s->mbw_raw_mbps);
+        json_metric(out, "blk_MBps",     s->blk_MBps);
+        fprintf(out, ",\"nets_note\":\"PROXY:skb-share\"");
+    }
     if (portable) {
-        fprintf(out, ",\"schedlat\":");  json_num(out, s->schedlat);
-        fprintf(out, ",\"psi_mem\":");   json_num(out, s->psi_mem);
-        fprintf(out, ",\"membw_est\":"); json_num(out, s->membw_est);
-        fprintf(out, ",\"psi_io\":");    json_num(out, s->psi_io);
-        fprintf(out, ",\"schedthr\":");  json_num(out, s->schedthr);
-        fprintf(out, ",\"steal\":");     json_num(out, s->steal);
-        fprintf(out, ",\"psp\":");       json_num(out, s->psp);
-        fprintf(out, ",\"idle_preempt\":"); json_num(out, s->idle_preempt);
+        json_metric(out, "schedlat",     s->schedlat);
+        json_metric(out, "psi_mem",      s->psi_mem);
+        json_metric(out, "membw_est",    s->membw_est);
+        json_metric(out, "psi_io",       s->psi_io);
+        json_metric(out, "schedthr",     s->schedthr);
+        json_metric(out, "steal",        s->steal);
+        json_metric(out, "psp",          s->psp);
+        json_metric(out, "idle_preempt", s->idle_preempt);
     }
     fprintf(out, "}\n");
     fflush(out);
@@ -848,32 +650,28 @@ static void emit_json(FILE *out, const intp_sample_t *s, double t_sec,
 static void emit_prometheus(FILE *out, const intp_sample_t *s, int no_diag_cols,
                             int portable)
 {
-    fprintf(out,
-        "intp_v3_3{metric=\"netp\"} %.2f\n"
-        "intp_v3_3{metric=\"nets\"} %.2f\n"
-        "intp_v3_3{metric=\"blk\"} %.2f\n"
-        "intp_v3_3{metric=\"mbw\"} %.2f\n"
-        "intp_v3_3{metric=\"llcmr\"} %.2f\n"
-        "intp_v3_3{metric=\"llcocc\"} %.2f\n"
-        "intp_v3_3{metric=\"cpu\"} %.2f\n",
-        s->netp, s->nets, s->blk, s->mbw, s->llcmr, s->llcocc, s->cpu);
-    if (!no_diag_cols)
-        fprintf(out,
-            "intp_v3_3{metric=\"netp_dev\"} %.2f\n"
-            "intp_v3_3{metric=\"nets_sys\"} %.2f\n"
-            "intp_v3_3{metric=\"mbw_raw_mbps\"} %.2f\n"
-            "intp_v3_3{metric=\"blk_MBps\"} %.2f\n",
-            s->netp_dev, s->nets_sys, s->mbw_raw_mbps, s->blk_MBps);
+    prom_metric(out, "netp",   s->netp);
+    prom_metric(out, "nets",   s->nets);
+    prom_metric(out, "blk",    s->blk);
+    prom_metric(out, "mbw",    s->mbw);
+    prom_metric(out, "llcmr",  s->llcmr);
+    prom_metric(out, "llcocc", s->llcocc);
+    prom_metric(out, "cpu",    s->cpu);
+    if (!no_diag_cols) {
+        prom_metric(out, "netp_dev",     s->netp_dev);
+        prom_metric(out, "nets_sys",     s->nets_sys);
+        prom_metric(out, "mbw_raw_mbps", s->mbw_raw_mbps);
+        prom_metric(out, "blk_MBps",     s->blk_MBps);
+    }
     if (portable) {
-        /* NaN-valued portable sources are omitted (Prometheus has no null). */
-        if (!isnan(s->schedlat))  fprintf(out, "intp_v3_3{metric=\"schedlat\"} %.2f\n",  s->schedlat);
-        if (!isnan(s->psi_mem))   fprintf(out, "intp_v3_3{metric=\"psi_mem\"} %.2f\n",   s->psi_mem);
-        if (!isnan(s->membw_est)) fprintf(out, "intp_v3_3{metric=\"membw_est\"} %.2f\n", s->membw_est);
-        if (!isnan(s->psi_io))    fprintf(out, "intp_v3_3{metric=\"psi_io\"} %.2f\n",    s->psi_io);
-        if (!isnan(s->schedthr))  fprintf(out, "intp_v3_3{metric=\"schedthr\"} %.2f\n",  s->schedthr);
-        if (!isnan(s->steal))     fprintf(out, "intp_v3_3{metric=\"steal\"} %.2f\n",     s->steal);
-        if (!isnan(s->psp))          fprintf(out, "intp_v3_3{metric=\"psp\"} %.2f\n",          s->psp);
-        if (!isnan(s->idle_preempt)) fprintf(out, "intp_v3_3{metric=\"idle_preempt\"} %.2f\n", s->idle_preempt);
+        prom_metric(out, "schedlat",     s->schedlat);
+        prom_metric(out, "psi_mem",      s->psi_mem);
+        prom_metric(out, "membw_est",    s->membw_est);
+        prom_metric(out, "psi_io",       s->psi_io);
+        prom_metric(out, "schedthr",     s->schedthr);
+        prom_metric(out, "steal",        s->steal);
+        prom_metric(out, "psp",          s->psp);
+        prom_metric(out, "idle_preempt", s->idle_preempt);
     }
     fflush(out);
 }
@@ -900,10 +698,8 @@ int main(int argc, char **argv)
         caps.nic_speed_bps = args.nic_speed_bps_override;
     if (args.mem_bw_max_bps_override > 0)
         caps.mem_bw_max_bps = args.mem_bw_max_bps_override;
-    if (args.llc_size_bytes_override > 0) {
+    if (args.llc_size_bytes_override > 0)
         caps.llc_size_bytes = args.llc_size_bytes_override;
-        caps.llc_size_is_total = 1;
-    }
 
     if (args.list_capabilities) {
         print_capabilities(&caps, stdout);
@@ -919,21 +715,20 @@ int main(int argc, char **argv)
     memset(&cfg, 0, sizeof(cfg));
     int have_cgroup = 0;
     if (args.cgroup) {
+        /* Not the whole host in its place (D34). */
         if (resolve_cgroup_identity(args.cgroup, &cfg.target_cgid,
                                     &cfg.target_level) != 0) {
-            fprintf(stderr,
-                "warning: cannot stat cgroup '%s' (%s) -- falling back to "
-                "system-wide\n", args.cgroup, strerror(errno));
-        } else {
-            have_cgroup = 1;
-            cfg.exact_flag = args.exact_match ? 1 : 0;
-            /* Per-cgroup blk: the request owner (bio->bi_blkg) decides when
-             * the target has its own io css; otherwise the blkcg is an
-             * ancestor and the submitter stamped at block_rq_insert decides
-             * (D25). Read once, at attach. */
-            cfg.target_has_io =
-                cgroup_has_controller(args.cgroup, "io") == 1 ? 1 : 0;
+            fprintf(stderr, "no such cgroup: %s\n", args.cgroup);
+            return 1;
         }
+        have_cgroup = 1;
+        cfg.exact_flag = args.exact_match ? 1 : 0;
+        /* Per-cgroup blk: the request owner (bio->bi_blkg) decides when the
+         * target has its own io css; otherwise the blkcg is an ancestor and
+         * the submitter stamped at block_rq_insert decides (D25). Read once,
+         * at attach. */
+        cfg.target_has_io =
+            cgroup_has_controller(args.cgroup, "io") == 1 ? 1 : 0;
     }
     cfg.system_wide = have_cgroup ? 0 : 1;
 
@@ -1010,44 +805,28 @@ int main(int argc, char **argv)
     }
 
     /* ------- perf_event programs for llcmr (cgroup mode when targeted) ------- */
-    perf_attach_t perf_refs = {0}, perf_miss = {0};
-    if (!args.no_perf_events) {
-        int n_cpus = detect_num_cores();
-        int perf_cgroup_fd = (have_cgroup && cgroup_fd >= 0) ? cgroup_fd : -1;
-        if (open_cache_counters(skel->progs.perf_llc_refs,
-                                PERF_COUNT_HW_CACHE_RESULT_ACCESS,
-                                &perf_refs, n_cpus, perf_cgroup_fd,
-                                args.verbose) != 0
-            && args.verbose) {
-            fprintf(stderr, "warn: no LLC-refs counters opened\n");
-        }
-        if (open_cache_counters(skel->progs.perf_llc_misses,
-                                PERF_COUNT_HW_CACHE_RESULT_MISS,
-                                &perf_miss, n_cpus, perf_cgroup_fd,
-                                args.verbose) != 0
-            && args.verbose) {
-            fprintf(stderr, "warn: no LLC-miss counters opened\n");
-        }
-    }
+    cache_counters_t llc = {0};
+    if (!args.no_perf_events
+        && cache_counters_open(&llc, skel->progs.perf_llc_refs,
+                               skel->progs.perf_llc_misses,
+                               (have_cgroup && cgroup_fd >= 0) ? cgroup_fd : -1,
+                               CACHE_COUNTERS_ARCH
+                               | (args.verbose ? CACHE_COUNTERS_VERBOSE : 0)) != 0
+        && args.verbose)
+        fprintf(stderr, "warn: no cache counters; llcmr will read '--'\n");
 
     /* ------- resctrl for mbw / llcocc -------
-     * RDT, not eBPF (DESIGN §4): a targeted run gets its own mon_group seeded
-     * from cgroup.procs; system-wide uses the root group. */
+     * RDT, not eBPF (DESIGN §4): a targeted run gets its own mon_group with
+     * the threads of the cgroup; system-wide uses the root group. */
     resctrl_group_t *rg = NULL;
     if (!args.no_resctrl && caps.resctrl_usable) {
         if (have_cgroup) {
-            pid_t pids[INTP_MAX_PIDS];
-            int npids = read_cgroup_pids(args.cgroup, pids, INTP_MAX_PIDS);
-            rg = resctrl_create_group(GROUP_NAME);
-            if (rg && npids > 0
-                && resctrl_assign_pid_threads(rg, pids, npids) != 0
-                && args.verbose)
-                fprintf(stderr, "warn: failed to assign PIDs to resctrl group\n");
+            rg = resctrl_target_group(GROUP_NAME, args.cgroup, NULL, 0);
         } else {
             rg = resctrl_use_root_group();
             if (!rg && args.verbose)
                 fprintf(stderr, "warn: resctrl root group not readable; "
-                                "mbw/llcocc will be 0\n");
+                                "mbw/llcocc will read '--'\n");
         }
     }
 
@@ -1083,6 +862,9 @@ int main(int argc, char **argv)
     int mbw_warned = 0;
     struct intp_counters prev_g = {0}, cur_g = {0};
     struct intp_counters prev_c = {0}, cur_c = {0};
+    /* The first interval starts here, with everything open (D34). The sources
+     * are read in the order of the loop, each the first value of its delta. */
+    struct timespec start, prev_t, now_t;
     if (read_global_aggregate(skel, &prev_g) != 0) {
         fprintf(stderr, "failed to read agg_global: %s\n", strerror(errno));
         resctrl_destroy_group(rg);
@@ -1091,15 +873,17 @@ int main(int argc, char **argv)
     }
     if (have_cgroup)
         read_per_cgroup_aggregate(skel, cfg.target_cgid, &prev_c);
+    clock_gettime(CLOCK_MONOTONIC, &start);
+    prev_t = start;
 
-    unsigned long long tap_prev = 0;
-    int tap_ok = 0;
-    if (vm_mode)
-        tap_ok = (tap_total_bytes(args.tap_iface, &tap_prev) == 0);
-    if (vm_mode && !tap_ok)
-        fprintf(stderr, "warn: cannot read tap iface '%s' statistics "
-                        "(%s) -- VM netp will read 0\n",
-                args.tap_iface, strerror(errno));
+    tap_t tap = { .name = args.tap_iface };
+    if (vm_mode) {
+        (void)tap_rate(&tap);
+        if (tap.index == 0)
+            fprintf(stderr, "warn: cannot read tap iface '%s' statistics "
+                            "-- VM netp is unavailable until it can\n",
+                    args.tap_iface);
+    }
 
     /* ------- portable-metrics file paths + prev state (C26) ------- *
      * The PSI/cpu.stat sources are per-cgroup when a target is given, else the
@@ -1132,9 +916,7 @@ int main(int argc, char **argv)
                             "psi_mem will read '--'\n", psi_mem_path);
     }
 
-    struct timespec start, prev_t, now_t;
-    clock_gettime(CLOCK_MONOTONIC, &start);
-    prev_t = start;
+    if (rg) (void)resctrl_read_mbm_delta(rg, &caps, args.interval_sec);
 
     while (g_running) {
         struct timespec wait = {
@@ -1160,26 +942,17 @@ int main(int argc, char **argv)
         counters_diff(&cur_g, &prev_g, &delta_g);
         counters_diff(&cur_c, &prev_c, &delta_c);
 
-        /* VM netp from the tap iface (stable-ABI, host-NIC normalized). */
-        double vm_netp_pct = -1.0;
-        if (vm_mode) {
-            unsigned long long tap_cur = tap_prev;
-            if (tap_ok && tap_total_bytes(args.tap_iface, &tap_cur) == 0) {
-                unsigned long long d = (tap_cur >= tap_prev)
-                                     ? (tap_cur - tap_prev) : 0;
-                long max_nic = caps.nic_speed_bps > 0
-                                 ? caps.nic_speed_bps : 125000000L;
-                vm_netp_pct = safe_pct((double)d / interval_real,
-                                       (double)max_nic);
-                tap_prev = tap_cur;
-            } else {
-                vm_netp_pct = 0.0;
-            }
-        }
-
         intp_sample_t sample;
         compute_sample(&delta_c, &delta_g, &caps, interval_real,
-                       caps.num_cores, cpu_basis, vm_netp_pct, &sample);
+                       caps.num_cores, cpu_basis, &sample);
+        if (llc.n == 0) sample.llcmr = NAN;     /* not a ratio of 0 (D34) */
+        if (vm_mode) {
+            /* As a share of the host's NIC, like the netp of a cgroup. */
+            double bps = tap_rate(&tap);
+            sample.netp = isnan(bps) ? NAN
+                        : safe_pct(bps, caps.nic_speed_bps > 0
+                                            ? (double)caps.nic_speed_bps : 125e6);
+        }
 
         /* ------- VM-portable block (C26 / DESIGN §10). schedlat is already
          * filled by compute_sample from the BPF counter; here we add the five
@@ -1206,12 +979,11 @@ int main(int argc, char **argv)
              * llc_misses counter, which falls back to the architectural
              * cache-misses event in a vPMU guest (so this survives in-guest
              * where the LL-read llcmr does not). Emits "--" (NaN), never a fake
-             * 0, when the miss counter never opened (--no-perf-events, or
+             * 0, when the counters never opened (--no-perf-events, or
              * perf_event_open failed) so llc_misses would be a permanent 0. */
             unsigned long long miss =
                 have_cgroup ? delta_c.llc_misses : delta_g.llc_misses;
-            int membw_ok = !args.no_perf_events && perf_miss.n_fds > 0;
-            sample.membw_est = (membw_ok && interval_real > 0.0)
+            sample.membw_est = (llc.n > 0 && interval_real > 0.0)
                 ? ((double)miss * 64.0 / interval_real) / 1e6 : NAN;
 
             /* scheduling-regime rates (psp + idle_preempt; psp is not Volpert's
@@ -1257,33 +1029,16 @@ int main(int argc, char **argv)
         }
 
         if (rg) {
-            /* Re-scan cgroup.procs into the mon_group so RDT tracks PIDs that
-             * fork or get (re)placed after startup. A one-shot startup snapshot
-             * misses the workload's forked workers and, for an incus-managed
-             * system container, PIDs whose RMID points at incus's own resctrl
-             * group -> llcocc/mbw read 0 (the original snapshot's occupancy).
-             * Eager for the first samples then periodic; mirrors v2.1's
-             * resctrl_rescan_cgroup, which the v3.3 DESIGN already assumes.
-             * Re-assigning already-tracked PIDs is a harmless no-op; the root
-             * (system-wide) group needs no rescan. */
-            if (have_cgroup) {
-                /* Every sample (D27 item 9, port of intp 0.10.0): write the
-                 * cgroup's TIDs that the group lacks. A task that enters the
-                 * cgroup from outside does not inherit the RMID, and the old
-                 * cadence (first 5 samples, then every 5th) missed most of a
-                 * loop of short-lived processes. */
-                enum { RESCAN_MAX_TIDS = 8192 };
-                pid_t *want = calloc(RESCAN_MAX_TIDS, sizeof(pid_t));
-                int nw = want ? read_cgroup_tids(args.cgroup, want, RESCAN_MAX_TIDS) : 0;
-                if (nw > 0) resctrl_add_missing_tids(rg, want, (size_t)nw);
-                free(want);
-            }
-            double pct = 0.0, raw = 0.0;
+            /* Every sample (D27 item 9): the group holds the threads that the
+             * cgroup subtree has now, and no others. While the kernel refuses
+             * one, the counters are not the target's (D34). */
+            int held = !have_cgroup || resctrl_rescan_cgroup(rg, args.cgroup) == 0;
+            double pct, raw;
             resctrl_read_mbm_pct_and_raw(rg, &caps, interval_real,
                                          args.clip_mbw, &pct, &raw);
-            sample.mbw          = pct;
-            sample.mbw_raw_mbps = raw;
-            sample.llcocc       = resctrl_read_llcocc(rg, &caps);
+            sample.mbw          = held ? pct : NAN;
+            sample.mbw_raw_mbps = held ? raw : NAN;
+            sample.llcocc       = held ? resctrl_read_llcocc(rg, &caps) : NAN;
 
             if (!args.clip_mbw && pct > 100.0 && !mbw_warned) {
                 fprintf(stderr,
@@ -1333,8 +1088,7 @@ int main(int argc, char **argv)
     }
 
     /* ------- cleanup ------- */
-    close_cache_counters(&perf_refs);
-    close_cache_counters(&perf_miss);
+    cache_counters_close(&llc);
     if (skb_egress_link)  bpf_link__destroy(skb_egress_link);
     if (skb_ingress_link) bpf_link__destroy(skb_ingress_link);
     if (cgroup_fd >= 0)   close(cgroup_fd);

@@ -80,8 +80,9 @@ struct {
 /* Dynamically-tracked TGIDs of processes descended from any of the
  * configured target PIDs. Populated from two places:
  *
- *   1. Userspace seeds it at attach time by walking /proc to enumerate
- *      pre-existing descendants. Workloads like stress-ng spawn their
+ *   1. Userspace seeds it at attach time with the processes of the target,
+ *      which may be more than target_pids holds, and by walking /proc with
+ *      their pre-existing descendants. Workloads like stress-ng spawn their
  *      stressor children before the profiler attaches; without the seed
  *      those children are invisible to the PID filter even though their
  *      parent is in target_pids.
@@ -90,7 +91,7 @@ struct {
  *      task already in the filter (config or this map) forks. New forks
  *      after attach therefore stay tracked without requiring polling.
  *
- * sched_process_exit removes thread-leader TGIDs on process exit so the
+ * sched_process_free removes the TGID of a process that is gone so the
  * map doesn't grow unbounded. value is just a presence flag. */
 struct {
     __uint(type, BPF_MAP_TYPE_HASH);
@@ -98,6 +99,9 @@ struct {
     __type(key, __u32);
     __type(value, __u8);
 } descendant_tgids SEC(".maps");
+
+/* Processes that the map had no room for. */
+__u64 untracked = 0;
 
 /* -------------------------------------------------------------- Helpers */
 
@@ -649,45 +653,40 @@ int perf_llc_misses(struct bpf_perf_event_data *ctx)
  *
  * The matching pre-existing-tree problem (children that forked before
  * we attached) is handled by userspace seeding descendant_tgids at
- * load time -- see intp.c:seed_descendants_from_proc().
+ * load time -- see target_track() in target.c.
  * ===================================================================== */
 
-SEC("tracepoint/sched/sched_process_fork")
-int tp_sched_process_fork(struct trace_event_raw_sched_process_fork *ctx)
+SEC("tp_btf/sched_process_fork")
+int BPF_PROG(tp_sched_process_fork, struct task_struct *parent,
+             struct task_struct *child)
 {
     struct intp_config *cfg = intp_cfg();
     if (!cfg || cfg->system_wide) return 0;
 
-    /* sched_process_fork runs in the parent's context, so
-     * bpf_get_current_pid_tgid() gives us the parent's TGID directly --
-     * no need to go through ctx->parent_pid (which is a TID). */
-    __u32 parent_tgid = bpf_get_current_pid_tgid() >> 32;
-    if (!pid_in_filter(cfg, parent_tgid)) return 0;
+    /* A new thread is of a process that is in the filter already. Its ID used
+     * to be added as well, and stayed: a workload that starts threads all the
+     * time filled the map, and the processes that it started after that did
+     * not count (D35). */
+    __u32 tgid = (__u32)BPF_CORE_READ(child, tgid);
+    if ((__u32)BPF_CORE_READ(child, pid) != tgid) return 0;
+    if (!pid_in_filter(cfg, (__u32)BPF_CORE_READ(parent, tgid))) return 0;
 
-    /* For fork(2)/clone() without CLONE_THREAD, child_pid in the
-     * tracepoint == child task->pid, and for a thread-group leader pid
-     * == tgid -- so child_pid is the child's TGID. For CLONE_THREAD,
-     * child_pid is the new TID and child shares the parent TGID; adding
-     * the TID to a TGID-keyed map is harmless (no probe will look it up
-     * via bpf_get_current_pid_tgid()>>32) but slightly wastes a slot.
-     * We accept the waste rather than reading task_struct->tgid here. */
-    __u32 child_tgid = (__u32)ctx->child_pid;
-    __u8  one        = 1;
-    bpf_map_update_elem(&descendant_tgids, &child_tgid, &one, BPF_ANY);
+    __u8 one = 1;
+    if (bpf_map_update_elem(&descendant_tgids, &tgid, &one, BPF_ANY) != 0)
+        __sync_fetch_and_add(&untracked, 1);
     return 0;
 }
 
-SEC("tracepoint/sched/sched_process_exit")
-int tp_sched_process_exit(struct trace_event_raw_sched_process_template *ctx)
+/* The kernel frees a task after it has left the CPU for the last time, and the
+ * first task of a process after all of its threads. This used to be done at
+ * sched_process_exit, too early: a process whose first thread ended before the
+ * others, or in which another thread called exec(), was lost, and so was the
+ * CPU time since the last tick, which is all that a short process has (D35). */
+SEC("tp_btf/sched_process_free")
+int BPF_PROG(tp_sched_process_free, struct task_struct *task)
 {
-    /* Process exit (vs. thread exit) is signalled by the leader exiting
-     * last: leader has pid == tgid. Threads exiting earlier have
-     * pid != tgid; ignore those so we keep the entry alive while
-     * sibling threads are still running. */
-    __u64 pt = bpf_get_current_pid_tgid();
-    __u32 tgid = pt >> 32;
-    __u32 pid  = (__u32)pt;
-    if (pid != tgid) return 0;
+    __u32 tgid = (__u32)BPF_CORE_READ(task, tgid);
+    if ((__u32)BPF_CORE_READ(task, pid) != tgid) return 0;
     bpf_map_delete_elem(&descendant_tgids, &tgid);
     return 0;
 }

@@ -19,7 +19,7 @@
 #include <sys/types.h>
 
 #define INTP_MAX_BACKENDS_PER_METRIC 4
-#define INTP_MAX_PIDS                256
+#define INTP_MAX_PIDS                4096    /* processes of a target (D34) */
 #define INTP_MAX_TIDS                16384   /* per-TID schedlat (C38) */
 #define INTP_VERSION                 "v2-0.1"
 
@@ -45,6 +45,7 @@ typedef struct {
     struct backend   *backends[INTP_MAX_BACKENDS_PER_METRIC];   /* primary first */
     int               n_backends;
     struct backend   *active;                                   /* selected at probe time */
+    double            base_at;                                  /* when it took its baseline */
 } metric_t;
 
 #endif /* INTP_H */

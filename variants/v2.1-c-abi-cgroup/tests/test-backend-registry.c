@@ -7,9 +7,11 @@
  */
 
 #include "backend.h"
+#include "clock.h"
 #include "intp.h"
 
 #include <dirent.h>
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -156,8 +158,65 @@ static int test_probe_init_cleanup_no_leak(void)
     return 0;
 }
 
+/* ---- a counter that counts 10 % of the time ---------------------------- */
+
+static double counted_from;
+static int    answer;           /* what read() returns */
+
+static int fake_probe(void) { return 0; }
+
+static int fake_init(void)
+{
+    counted_from = clock_sec;
+    return 0;
+}
+
+static int fake_read(metric_sample_t *out, double interval_sec)
+{
+    if (answer < 0) return answer;
+    out->value   = (clock_sec - counted_from) * 10.0 / interval_sec;
+    out->status  = METRIC_STATUS_OK;
+    counted_from = clock_sec;
+    return answer;
+}
+
+static backend_t fake = {
+    .backend_id = "fake", .probe = fake_probe, .init = fake_init, .read = fake_read,
+};
+
+/* A sample `sec` after the last one, and what it must be: -1 for no value. */
+static int reads(metric_t *m, double sec, int returned, double want)
+{
+    metric_sample_t s;
+    clock_sec += sec;
+    answer = returned;
+    metric_read(m, &s);
+    if (want < 0) return s.status == METRIC_STATUS_UNAVAILABLE;
+    return s.status == METRIC_STATUS_OK && fabs(s.value - want) < 0.01;
+}
+
+/* A value is divided by the time that it covers, not by one interval (D35). */
+static int test_time_of_a_value(void)
+{
+    metric_t m = { .metric_name = "fake", .backends = { &fake }, .n_backends = 1 };
+    ASSERT(metric_init(&m) == 0);
+    ASSERT(reads(&m, 1, 0, 10.0));
+    ASSERT(reads(&m, 0.5, 0, 10.0));        /* early, or late */
+    ASSERT(reads(&m, 7, 0, 10.0));
+
+    /* Readings that fail leave their time to the next value. */
+    ASSERT(reads(&m, 1, -1, -1) && reads(&m, 1, -1, -1));
+    ASSERT(reads(&m, 1, 0, 10.0));
+
+    /* One that takes a new baseline does not. */
+    ASSERT(reads(&m, 3, METRIC_REBASED, -1));
+    ASSERT(reads(&m, 1, 0, 10.0));
+    return 0;
+}
+
 int main(void)
 {
+    if (test_time_of_a_value()             != 0) return 1;
     if (test_metric_accessors_return_valid() != 0) return 1;
     if (test_backend_priority_order()      != 0) return 1;
     if (test_probe_init_cleanup_no_leak()  != 0) return 1;

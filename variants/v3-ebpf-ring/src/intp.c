@@ -20,23 +20,21 @@
 
 #include <bpf/bpf.h>
 #include <bpf/libbpf.h>
-#include <dirent.h>
 #include <errno.h>
-#include <linux/perf_event.h>
 #include <math.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/ioctl.h>
-#include <sys/syscall.h>
 #include <sys/types.h>
 #include <time.h>
 #include <unistd.h>
 
 #include "intp.bpf.h"
 #include "intp.skel.h"
+#include "cache_counters.h"
 #include "intp_args.h"
+#include "target.h"
 
 #include "../detect/detect.h"
 #include "../resctrl/resctrl.h"
@@ -65,71 +63,6 @@ static int kernel_has_symbol(const char *sym)
 
     fclose(f);
     return 0;
-}
-
-/* Populate the descendant_tgids BPF map with every transitive descendant
- * of root_pid currently visible in /proc. Mirror of v3.1's
- * ResctrlReader._collect_descendants -- workloads such as stress-ng
- * --cache 24 fork their stressor children before the profiler attaches,
- * and without this seed the in-kernel PID filter rejects all child
- * activity. dir_fd-based traversal keeps the open-file count bounded.
- *
- * Returns the number of descendants successfully written into the map
- * (excluding root_pid itself, which is already in target_pids). */
-static int seed_descendants_from_proc(int map_fd, pid_t root_pid, int verbose)
-{
-    if (map_fd < 0 || root_pid <= 0) return 0;
-
-    /* BFS queue stays small since stress-ng-class workloads top out at
-     * ~32 stressors and HiBench peaks ~few hundred Spark executor
-     * threads (which share TGID anyway, so they collapse to one entry). */
-    enum { QMAX = 4096 };
-    pid_t queue[QMAX];
-    int head = 0, tail = 0;
-    queue[tail++] = root_pid;
-
-    int written = 0;
-    while (head < tail) {
-        pid_t pid = queue[head++];
-
-        char taskdir[64];
-        snprintf(taskdir, sizeof(taskdir), "/proc/%d/task", (int)pid);
-        DIR *td = opendir(taskdir);
-        if (!td) continue;
-
-        struct dirent *e;
-        while ((e = readdir(td)) != NULL) {
-            if (e->d_name[0] == '.') continue;
-            /* Worst case: "/proc/" + INT_MIN (11 chars w/ sign) + "/task/"
-             * + NAME_MAX (255) + "/children" + NUL = 288. Round up to
-             * 320 to satisfy -Wformat-truncation under -Werror without
-             * relying on the runtime fact that /proc/<pid>/task/<tid>
-             * names are short numeric strings. */
-            char children_path[320];
-            snprintf(children_path, sizeof(children_path),
-                     "/proc/%d/task/%s/children", (int)pid, e->d_name);
-            FILE *cf = fopen(children_path, "r");
-            if (!cf) continue;
-            int child;
-            while (fscanf(cf, "%d", &child) == 1) {
-                if (child <= 0) continue;
-                if (tail < QMAX) queue[tail++] = (pid_t)child;
-                if (child == (int)root_pid) continue;
-                __u32 key = (__u32)child;
-                __u8  one = 1;
-                if (bpf_map_update_elem(map_fd, &key, &one, BPF_ANY) == 0) {
-                    written++;
-                } else if (verbose) {
-                    fprintf(stderr,
-                            "warn: descendant_tgids update failed for tgid=%u: %s\n",
-                            key, strerror(errno));
-                }
-            }
-            fclose(cf);
-        }
-        closedir(td);
-    }
-    return written;
 }
 
 /* ------------------------------------------------------------------ state */
@@ -254,103 +187,6 @@ static int handle_event(void *ctx, void *data, size_t size)
     return 0;
 }
 
-/* ------------------------------------------------------------------ perf_event for llcmr */
-
-typedef struct {
-    int *fds;
-    int  n_fds;
-    struct bpf_link **links;
-} perf_attach_t;
-
-static long sys_perf_event_open(struct perf_event_attr *a,
-                                pid_t pid, int cpu, int group_fd,
-                                unsigned long flags)
-{
-    return syscall(__NR_perf_event_open, a, pid, cpu, group_fd, flags);
-}
-
-static int open_cache_counters(struct bpf_program *prog,
-                               unsigned long cache_result,
-                               perf_attach_t *out,
-                               int n_cpus, int verbose)
-{
-    out->fds   = calloc(n_cpus, sizeof(int));
-    out->links = calloc(n_cpus, sizeof(struct bpf_link *));
-    out->n_fds = 0;
-    if (!out->fds || !out->links) return -1;
-
-    struct perf_event_attr attr;
-    memset(&attr, 0, sizeof(attr));
-    attr.type   = PERF_TYPE_HW_CACHE;
-    attr.size   = sizeof(attr);
-    attr.config = (PERF_COUNT_HW_CACHE_LL)
-                | (PERF_COUNT_HW_CACHE_OP_READ << 8)
-                | (cache_result << 16);
-    /* sample_period was 10000 — too high for cache-friendly workloads that
-     * never accumulate enough events within the 1Hz sample interval, leaving
-     * llcmr=0 even though the counter is being incremented. Lower to 1000
-     * so even ~1k LLC events/sec triggers at least one BPF invocation per
-     * interval. The accumulated value is still scaled by sample_period in
-     * userspace, so the absolute count stays correct. */
-    attr.sample_period = 1000;
-    attr.wakeup_events = 1;
-    attr.disabled      = 0;
-
-    int opened = 0;
-    for (int cpu = 0; cpu < n_cpus; cpu++) {
-        int fd = (int)sys_perf_event_open(&attr, -1, cpu, -1, 0UL);
-        if (fd < 0) {
-            if (verbose)
-                fprintf(stderr,
-                        "warn: perf_event_open on cpu %d failed: %s\n",
-                        cpu, strerror(errno));
-            continue;
-        }
-        struct bpf_link *link = bpf_program__attach_perf_event(prog, fd);
-        if (!link) {
-            if (verbose)
-                fprintf(stderr,
-                        "warn: attach perf_event on cpu %d failed: %s\n",
-                        cpu, strerror(errno));
-            close(fd);
-            continue;
-        }
-        out->fds[opened]   = fd;
-        out->links[opened] = link;
-        opened++;
-    }
-    out->n_fds = opened;
-    return opened > 0 ? 0 : -1;
-}
-
-static void close_cache_counters(perf_attach_t *p)
-{
-    if (!p) return;
-    for (int i = 0; i < p->n_fds; i++) {
-        if (p->links[i]) bpf_link__destroy(p->links[i]);
-        if (p->fds[i] >= 0) close(p->fds[i]);
-    }
-    free(p->fds);
-    free(p->links);
-    p->fds = NULL;
-    p->links = NULL;
-    p->n_fds = 0;
-}
-
-/* ------------------------------------------------------------------ cgroup -> PID list */
-
-static int read_cgroup_pids(const char *cgroup, pid_t *out, int max)
-{
-    char path[512];
-    snprintf(path, sizeof(path), "%s/cgroup.procs", cgroup);
-    FILE *f = fopen(path, "r");
-    if (!f) return 0;
-    int n = 0, pid;
-    while (n < max && fscanf(f, "%d", &pid) == 1) out[n++] = (pid_t)pid;
-    fclose(f);
-    return n;
-}
-
 /* ------------------------------------------------------------------ metric math */
 
 static double safe_pct(double num, double den)
@@ -415,40 +251,64 @@ static void emit_tsv_header(FILE *out,
     fflush(out);
 }
 
+/* A metric that is not available is NAN: "--" in TSV, null in JSON and no line
+ * in Prometheus, never a 0 that was not measured (D34). */
+static const char *metric_cell(char *buf, size_t n, double v)
+{
+    if (isnan(v)) snprintf(buf, n, "--");
+    else          snprintf(buf, n, "%02d", (int)(v + 0.5));
+    return buf;
+}
+
+static void json_metric(FILE *out, const char *name, double v)
+{
+    if (isnan(v)) fprintf(out, ",\"%s\":null", name);
+    else          fprintf(out, ",\"%s\":%.2f", name, v);
+}
+
+static void prom_metric(FILE *out, const char *name, double v)
+{
+    if (!isnan(v)) fprintf(out, "intp_v3{metric=\"%s\"} %.2f\n", name, v);
+}
+
 static void emit_tsv(FILE *out, const intp_sample_t *s)
 {
     /* %02d formatting mirrors V0 (zero-padded integer percent). */
-    fprintf(out, "%02d\t%02d\t%02d\t%02d\t%02d\t%02d\t%02d\n",
-            (int)(s->netp   + 0.5),
-            (int)(s->nets   + 0.5),
-            (int)(s->blk    + 0.5),
-            (int)(s->mbw    + 0.5),
-            (int)(s->llcmr  + 0.5),
-            (int)(s->llcocc + 0.5),
-            (int)(s->cpu    + 0.5));
+    char c0[8], c1[8], c2[8], c3[8], c4[8], c5[8], c6[8];
+    fprintf(out, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
+            metric_cell(c0, sizeof c0, s->netp),
+            metric_cell(c1, sizeof c1, s->nets),
+            metric_cell(c2, sizeof c2, s->blk),
+            metric_cell(c3, sizeof c3, s->mbw),
+            metric_cell(c4, sizeof c4, s->llcmr),
+            metric_cell(c5, sizeof c5, s->llcocc),
+            metric_cell(c6, sizeof c6, s->cpu));
     fflush(out);
 }
 
 static void emit_json(FILE *out, const intp_sample_t *s, double t_sec)
 {
-    fprintf(out,
-        "{\"t\":%.3f,\"netp\":%.2f,\"nets\":%.2f,\"blk\":%.2f,"
-        "\"mbw\":%.2f,\"llcmr\":%.2f,\"llcocc\":%.2f,\"cpu\":%.2f}\n",
-        t_sec, s->netp, s->nets, s->blk, s->mbw, s->llcmr, s->llcocc, s->cpu);
+    fprintf(out, "{\"t\":%.3f", t_sec);
+    json_metric(out, "netp",   s->netp);
+    json_metric(out, "nets",   s->nets);
+    json_metric(out, "blk",    s->blk);
+    json_metric(out, "mbw",    s->mbw);
+    json_metric(out, "llcmr",  s->llcmr);
+    json_metric(out, "llcocc", s->llcocc);
+    json_metric(out, "cpu",    s->cpu);
+    fprintf(out, "}\n");
     fflush(out);
 }
 
 static void emit_prometheus(FILE *out, const intp_sample_t *s)
 {
-    fprintf(out,
-        "intp_v3{metric=\"netp\"} %.2f\n"
-        "intp_v3{metric=\"nets\"} %.2f\n"
-        "intp_v3{metric=\"blk\"} %.2f\n"
-        "intp_v3{metric=\"mbw\"} %.2f\n"
-        "intp_v3{metric=\"llcmr\"} %.2f\n"
-        "intp_v3{metric=\"llcocc\"} %.2f\n"
-        "intp_v3{metric=\"cpu\"} %.2f\n",
-        s->netp, s->nets, s->blk, s->mbw, s->llcmr, s->llcocc, s->cpu);
+    prom_metric(out, "netp",   s->netp);
+    prom_metric(out, "nets",   s->nets);
+    prom_metric(out, "blk",    s->blk);
+    prom_metric(out, "mbw",    s->mbw);
+    prom_metric(out, "llcmr",  s->llcmr);
+    prom_metric(out, "llcocc", s->llcocc);
+    prom_metric(out, "cpu",    s->cpu);
     fflush(out);
 }
 
@@ -475,10 +335,8 @@ int main(int argc, char **argv)
         caps.nic_speed_bps = args.nic_speed_bps_override;
     if (args.mem_bw_max_bps_override > 0)
         caps.mem_bw_max_bps = args.mem_bw_max_bps_override;
-    if (args.llc_size_bytes_override > 0) {
+    if (args.llc_size_bytes_override > 0)
         caps.llc_size_bytes = args.llc_size_bytes_override;
-        caps.llc_size_is_total = 1;
-    }
 
     if (args.list_capabilities) {
         print_capabilities(&caps, stdout);
@@ -487,16 +345,8 @@ int main(int argc, char **argv)
 
     if (!args.verbose) libbpf_set_print(libbpf_quiet);
 
-    /* If --cgroup was given, resolve its procs into the pid list (unless
-     * --pids was also specified, which takes precedence). */
-    if (args.cgroup && args.num_pids == 0) {
-        args.num_pids = read_cgroup_pids(args.cgroup, args.pids, INTP_MAX_PIDS);
-        if (args.num_pids == 0) {
-            fprintf(stderr,
-                "warning: no pids read from cgroup '%s' -- falling back to system-wide\n",
-                args.cgroup);
-        }
-    }
+    target_t target;
+    if (target_set(&target, args.pid_list, args.cgroup) != 0) return 1;
 
     /* ------- open + load BPF skeleton ------- */
     struct intp_bpf *skel = intp_bpf__open();
@@ -548,11 +398,11 @@ int main(int argc, char **argv)
     /* ------- push config into the BPF map ------- */
     struct intp_config cfg;
     memset(&cfg, 0, sizeof(cfg));
-    cfg.system_wide      = args.num_pids == 0 ? 1 : 0;
-    cfg.num_target_pids  = args.num_pids > INTP_MAX_PIDS
-                              ? INTP_MAX_PIDS : args.num_pids;
+    cfg.system_wide      = target.n == 0 ? 1 : 0;
+    /* The rest of a longer list is in descendant_tgids only. */
+    cfg.num_target_pids  = target.n < INTP_MAX_PIDS ? target.n : INTP_MAX_PIDS;
     for (int i = 0; i < (int)cfg.num_target_pids; i++)
-        cfg.target_pids[i] = (unsigned int)args.pids[i];
+        cfg.target_pids[i] = (unsigned int)target.pids[i];
 
     unsigned int cfg_key = 0;
     if (bpf_map__update_elem(skel->maps.intp_cfg_map, &cfg_key, sizeof(cfg_key),
@@ -569,42 +419,22 @@ int main(int argc, char **argv)
         return 1;
     }
 
-    /* ------- seed descendant_tgids from /proc -------
-     * Pre-existing fork tree: children spawned before attach won't fire
-     * the sched_process_fork tracepoint, so we walk /proc once here to
-     * capture them. Skipped in system_wide mode where the filter is a
-     * no-op anyway. */
-    if (!cfg.system_wide && cfg.num_target_pids > 0) {
-        int desc_fd = bpf_map__fd(skel->maps.descendant_tgids);
-        int total = 0;
-        for (__u32 i = 0; i < cfg.num_target_pids; i++) {
-            total += seed_descendants_from_proc(
-                desc_fd, (pid_t)cfg.target_pids[i], args.verbose);
-        }
-        if (args.verbose) {
-            fprintf(stderr,
-                    "info: descendant_tgids seeded with %d pre-existing tgid(s)\n",
-                    total);
-        }
+    /* ------- the processes of the target, in descendant_tgids ------- */
+    if (target.n > 0 &&
+        target_track(&target, bpf_map__fd(skel->maps.descendant_tgids)) != 0) {
+        intp_bpf__destroy(skel);
+        return 1;
     }
 
     /* ------- perf_event programs for llcmr ------- */
-    perf_attach_t perf_refs = {0}, perf_miss = {0};
-    if (!args.no_perf_events) {
-        int n_cpus = detect_num_cores();
-        if (open_cache_counters(skel->progs.perf_llc_refs,
-                                PERF_COUNT_HW_CACHE_RESULT_ACCESS,
-                                &perf_refs, n_cpus, args.verbose) != 0
-            && args.verbose) {
-            fprintf(stderr, "warn: no LLC-refs counters opened\n");
-        }
-        if (open_cache_counters(skel->progs.perf_llc_misses,
-                                PERF_COUNT_HW_CACHE_RESULT_MISS,
-                                &perf_miss, n_cpus, args.verbose) != 0
-            && args.verbose) {
-            fprintf(stderr, "warn: no LLC-miss counters opened\n");
-        }
-    }
+    cache_counters_t llc = {0};
+    if (!args.no_perf_events
+        && cache_counters_open(&llc, skel->progs.perf_llc_refs,
+                               skel->progs.perf_llc_misses, -1,
+                               CACHE_COUNTERS_WAKEUP
+                               | (args.verbose ? CACHE_COUNTERS_VERBOSE : 0)) != 0
+        && args.verbose)
+        fprintf(stderr, "warn: no cache counters; llcmr will read '--'\n");
 
     /* ------- resctrl for mbw / llcocc -------
      * With explicit --pid (or --cgroup): create our own mon_group and assign
@@ -615,16 +445,14 @@ int main(int argc, char **argv)
      * system — including any co-runner injecting interference. */
     resctrl_group_t *rg = NULL;
     if (!args.no_resctrl && caps.resctrl_usable) {
-        if (args.num_pids > 0) {
-            rg = resctrl_create_group(GROUP_NAME);
-            if (rg && resctrl_assign_pid_threads(rg, args.pids, args.num_pids) != 0
-                && args.verbose)
-                fprintf(stderr, "warn: failed to assign PIDs to resctrl group\n");
+        if (target.n > 0) {
+            rg = resctrl_target_group(GROUP_NAME, target.cgroup, target.pids,
+                                      (size_t)target.n);
         } else {
             rg = resctrl_use_root_group();
             if (!rg && args.verbose)
                 fprintf(stderr, "warn: resctrl root group not readable; "
-                                "mbw/llcocc will be 0\n");
+                                "mbw/llcocc will read '--'\n");
         }
     }
 
@@ -639,8 +467,7 @@ int main(int argc, char **argv)
                          handle_event, NULL, NULL);
     if (!rb) {
         fprintf(stderr, "failed to create ring_buffer: %s\n", strerror(errno));
-        close_cache_counters(&perf_refs);
-        close_cache_counters(&perf_miss);
+        cache_counters_close(&llc);
         resctrl_destroy_group(rg);
         intp_bpf__destroy(skel);
         return 1;
@@ -658,12 +485,19 @@ int main(int argc, char **argv)
     signal(SIGTERM, on_signal);
     setvbuf(stdout, NULL, _IOLBF, 0);
 
+    /* The first interval starts with everything open (D34): the events since
+     * the programs were attached are not part of it, and its bandwidth is the
+     * difference to this first reading. */
     struct timespec start, tick;
+    ring_buffer__consume(rb);
+    memset(&state, 0, sizeof(state));
     clock_gettime(CLOCK_MONOTONIC, &start);
     tick = start;
+    if (rg) (void)resctrl_read_mbm_delta(rg, &caps, args.interval_sec);
 
     const long interval_ms = (long)(args.interval_sec * 1000.0);
     const int  poll_ms     = interval_ms < 200 ? (int)interval_ms : 200;
+    int        full_warned = 0;
 
     while (g_running) {
         ring_buffer__poll(rb, poll_ms);
@@ -676,10 +510,13 @@ int main(int argc, char **argv)
 
         intp_sample_t sample;
         compute_sample(&state, &caps, tick_elapsed, caps.num_cores, &sample);
+        if (llc.n == 0) sample.llcmr = NAN;     /* not a ratio of 0 (D34) */
 
         if (rg) {
             sample.mbw    = resctrl_read_mbm_delta(rg, &caps, tick_elapsed);
             sample.llcocc = resctrl_read_llcocc(rg, &caps);
+        } else {
+            sample.mbw = sample.llcocc = NAN;
         }
 
         if (is_tsv)  emit_tsv(stdout, &sample);
@@ -689,6 +526,13 @@ int main(int argc, char **argv)
             emit_json(stdout, &sample, t);
         }
         if (is_prom) emit_prometheus(stdout, &sample);
+
+        if (skel->bss->untracked > 0 && !full_warned) {
+            fprintf(stderr, "warning: the target has more than %u processes; "
+                            "some of them do not count\n",
+                    bpf_map__max_entries(skel->maps.descendant_tgids));
+            full_warned = 1;
+        }
 
         memset(&state, 0, sizeof(state));
         tick = now;
@@ -702,9 +546,9 @@ int main(int argc, char **argv)
 
     /* ------- cleanup ------- */
     ring_buffer__free(rb);
-    close_cache_counters(&perf_refs);
-    close_cache_counters(&perf_miss);
+    cache_counters_close(&llc);
     resctrl_destroy_group(rg);
     intp_bpf__destroy(skel);
+    target_free(&target);
     return 0;
 }

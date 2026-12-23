@@ -75,12 +75,13 @@ static int resctrl_read_(metric_sample_t *out, double interval_sec)
 {
     if (!mb.valid || interval_sec <= 0) return -1;
     /* Keep the mon_group current with the cgroup's live members (late-spawned
-     * workers, migrations) -- cadence-gated, cheap, no-op when system-wide. */
-    resctrl_target_group_rescan(intp_target_get()->cgroup_path);
+     * workers, migrations); no-op when system-wide or for a PID list. */
+    int held = resctrl_target_group_rescan(intp_target_get()->cgroup_path);
     long now = resctrl_read_mbm_total(mb.group);
     if (now < 0) return -1;
     long delta = now - mb.prev_bytes;
     mb.prev_bytes = now;
+    if (held != 0) return METRIC_REBASED;
     double bps = (double)delta / interval_sec;
     double v   = bps / (double)mb.max_bps * 100.0;
     if (v < 0.0)  v = 0.0;
@@ -147,7 +148,8 @@ static int pu_read(metric_sample_t *out, double interval_sec)
     uint64_t total = 0;
     for (int i = 0; i < pu.n_fds; i++) {
         uint64_t v = 0;
-        perfev_read(pu.fds[i], &v);
+        if (perfev_read(pu.fds[i], &v) != 0) return -1;  /* a partial sum
+                                                          * would wrap */
         total += v;
     }
     uint64_t delta = total - pu.prev_total;

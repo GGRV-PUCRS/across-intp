@@ -26,16 +26,30 @@
 #include <errno.h>
 #include <getopt.h>
 #include <math.h>
+#include <net/if.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/resource.h>
 #include <time.h>
 #include <unistd.h>
 
 static volatile sig_atomic_t g_running = 1;
 
 static void on_signal(int sig) { (void)sig; g_running = 0; }
+
+/* The counters take several descriptors per CPU, or per thread of a process
+ * target. The usual soft limit of 1024 is too low for a host with a few
+ * hundred CPUs or a server with as many threads (D34). */
+static void raise_fd_limit(void)
+{
+    struct rlimit rl;
+    if (getrlimit(RLIMIT_NOFILE, &rl) == 0 && rl.rlim_cur < rl.rlim_max) {
+        rl.rlim_cur = rl.rlim_max;
+        (void)setrlimit(RLIMIT_NOFILE, &rl);
+    }
+}
 
 static const char *status_str(metric_status_t s)
 {
@@ -95,9 +109,65 @@ static void usage(const char *p)
         p);
 }
 
-static int read_cgroup_pids(const char *cgpath, pid_t *out, int max)
+/* Replace what the target options name by what it is: the processes, and the
+ * names that the kernel uses. Says what does not exist and returns -1. */
+static int bind_target(intp_target_t *t, const char *pids, const char *comm)
 {
-    return procutil_read_cgroup_procs(cgpath, out, (size_t)max);
+    static pid_t ids[INTP_MAX_PIDS + 1];            /* 1 more: too many */
+    static char  iface[IF_NAMESIZE], tap[IF_NAMESIZE];
+    const char  *arg;
+    int n = 0, rc = 0;
+
+    if ((arg = t->cgroup_path) != NULL) rc = intp_target_set_cgroup(t, arg);
+    if (rc == 0 && pids) {
+        n = intp_parse_pid_list(pids, ids, INTP_MAX_PIDS + 1);
+        if (n == 0) {
+            fprintf(stderr, "bad --pids list: %s\n", pids);
+            return -1;
+        }
+    } else if (rc == 0 && comm) {
+        n = intp_find_pids_by_comm(comm, ids, INTP_MAX_PIDS + 1);
+        if (n == 0) {
+            fprintf(stderr, "no process has the comm name '%s'%s\n", comm,
+                    strlen(comm) > 15 ? " (the kernel keeps 15 characters)" : "");
+            return -1;
+        }
+    }
+    if (n > INTP_MAX_PIDS) rc = -E2BIG;
+    else if (n > 0)        rc = intp_target_set_processes(t, ids, n);
+    switch (rc) {
+    case 0:
+        break;
+    case -ENOENT:
+        fprintf(stderr, "no such cgroup: %s\n", arg);
+        return -1;
+    case -ESRCH:
+        fprintf(stderr, "no process left to measure\n");
+        return -1;
+    case -EACCES:
+        fprintf(stderr, "/proc does not show a process of the target to this "
+                        "user\n");
+        return -1;
+    case -E2BIG:
+        fprintf(stderr, "the target has more than %d processes; put "
+                        "them in a cgroup and use --cgroup\n",
+                INTP_MAX_PIDS);
+        return -1;
+    default:
+        fprintf(stderr, "cannot read the cgroup %s: %s\n", arg, strerror(-rc));
+        return -1;
+    }
+    if (((arg = t->iface) != NULL && !(t->iface = intp_iface_name(arg, iface))) ||
+        ((arg = t->tap_iface) != NULL &&
+         !(t->tap_iface = intp_iface_name(arg, tap)))) {
+        fprintf(stderr, "no such network interface: %s\n", arg);
+        return -1;
+    }
+    if ((arg = t->disk) != NULL && !(t->disk = intp_disk_name(arg))) {
+        fprintf(stderr, "no such block device: %s\n", arg);
+        return -1;
+    }
+    return 0;
 }
 
 typedef struct {
@@ -260,6 +330,34 @@ static void timespec_add_sec(struct timespec *ts, double secs)
     }
 }
 
+/* Move the wake-up time that has just passed to the next one, a whole number
+ * of intervals later. Those that the profiler was held up past are left out:
+ * samples taken at once to make up for them would cover a few microseconds
+ * each. The next one covers half an interval at least (D35). */
+static void next_wake(struct timespec *wake, const struct timespec *now,
+                      double interval_sec)
+{
+    double late = (double)(now->tv_sec - wake->tv_sec)
+                + (double)(now->tv_nsec - wake->tv_nsec) / 1.0e9;
+    timespec_add_sec(wake, (floor(late / interval_sec + 0.5) + 1) * interval_sec);
+}
+
+/* Read every metric, in the order of the output. metric_read fills UNAVAILABLE
+ * ("--") for any without an active backend. */
+static void read_all(metric_t **all, int n_metrics, metric_sample_t samples[7],
+                     metric_t **port, int n_port, metric_sample_t *port_samples)
+{
+    for (int i = 0; i < 7; i++) {
+        metric_t *m = NULL;
+        for (int j = 0; j < n_metrics; j++)
+            if (strcmp(all[j]->metric_name, metric_order_names[i]) == 0)
+                m = all[j];
+        metric_read(m, &samples[i]);
+    }
+    for (int i = 0; i < n_port; i++)
+        metric_read(port[i], &port_samples[i]);
+}
+
 int main(int argc, char *argv[])
 {
     intp_target_t target;
@@ -271,6 +369,8 @@ int main(int argc, char *argv[])
     int   want_header      = 1;
     int   list_backends    = 0;
     int   want_portable    = 0;           /* --portable-metrics (C26) */
+    const char *pids       = NULL;        /* --pids and --comm */
+    const char *comm       = NULL;
 
     force_spec_t forces[16];
     int n_forces = 0;
@@ -314,22 +414,12 @@ int main(int argc, char *argv[])
     int c;
     while ((c = getopt_long(argc, argv, "h", long_opts, NULL)) != -1) {
         switch (c) {
-        case OPT_PIDS:
-            target.n_pids = intp_parse_pid_list(optarg, target.pids, INTP_MAX_PIDS);
-            break;
-        case OPT_COMM:
-            target.n_pids = intp_find_pids_by_comm(optarg, target.pids, INTP_MAX_PIDS);
-            if (target.n_pids == 0)
-                fprintf(stderr, "warning: no PIDs found for comm '%s'\n", optarg);
-            break;
-        case OPT_CGROUP:
-            target.cgroup_path = optarg;
-            target.n_pids = read_cgroup_pids(optarg, target.pids, INTP_MAX_PIDS);
-            break;
+        case OPT_PIDS:   pids = optarg; comm = NULL;  break;
+        case OPT_COMM:   comm = optarg; pids = NULL;  break;
+        case OPT_CGROUP: target.cgroup_path = optarg; break;
         case OPT_TARGET_CONTAINER:
             /* Alias of --cgroup with an explicit container targeting hint. */
             target.cgroup_path = optarg;
-            target.n_pids = read_cgroup_pids(optarg, target.pids, INTP_MAX_PIDS);
             target.kind = INTP_TARGET_CONTAINER;
             break;
         case OPT_TARGET_VM:
@@ -393,6 +483,7 @@ int main(int argc, char *argv[])
         fprintf(stderr, "warning: --cpu-norm cgroup needs a --cgroup target; "
                         "using online CPUs\n");
 
+    if (bind_target(&target, pids, comm) != 0) return 1;
     intp_target_set(&target);
     setvbuf(stdout, NULL, _IOLBF, 0);
 
@@ -457,6 +548,7 @@ int main(int argc, char *argv[])
     }
 
     /* Init each selected backend. */
+    raise_fd_limit();
     int any_ok = 0;
     for (int i = 0; i < n_metrics; i++) {
         metric_t *m = all[i];
@@ -493,36 +585,31 @@ int main(int argc, char *argv[])
     }
     if (is_tsv && want_header) emit_header_tsv(stdout, want_portable);
 
+    metric_sample_t samples[7];
+    metric_sample_t port_samples[INTP_N_PORTABLE];
     struct timespec start, wake;
     clock_gettime(CLOCK_MONOTONIC, &start);
     wake = start;
     timespec_add_sec(&wake, interval_sec);
 
+    /* Start the first interval now, for every metric at once. A backend takes
+     * its baseline when it starts, but opening the counters of a process with
+     * many threads takes a while: the first sample covered more than an
+     * interval, and read high (D34). The values read here are discarded. */
+    read_all(all, n_metrics, samples, port, n_port, port_samples);
+
     while (g_running) {
         if (clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &wake, NULL) != 0) {
             if (!g_running) break;
         }
-        timespec_add_sec(&wake, interval_sec);
 
         struct timespec now;
         clock_gettime(CLOCK_MONOTONIC, &now);
+        next_wake(&wake, &now, interval_sec);
         double t = (double)(now.tv_sec - start.tv_sec)
                  + (double)(now.tv_nsec - start.tv_nsec) / 1.0e9;
 
-        metric_sample_t samples[7];
-        for (int i = 0; i < 7; i++) {
-            metric_t *m = NULL;
-            for (int j = 0; j < n_metrics; j++)
-                if (strcmp(all[j]->metric_name, metric_order_names[i]) == 0)
-                    m = all[j];
-            metric_read(m, &samples[i], interval_sec);
-        }
-
-        /* Portable metrics read in canonical (intp_portable_metrics) order;
-         * metric_read fills UNAVAILABLE ("--") for any with no active backend. */
-        metric_sample_t port_samples[INTP_N_PORTABLE];
-        for (int i = 0; i < n_port; i++)
-            metric_read(port[i], &port_samples[i], interval_sec);
+        read_all(all, n_metrics, samples, port, n_port, port_samples);
 
         if (is_tsv)  emit_tsv(stdout, samples, port_samples, n_port);
         if (is_json) emit_json(stdout, samples, t, port_samples, n_port);

@@ -15,9 +15,8 @@ tests/unit/*.o
 
 # Binaries
 intp-ebpf-core-cgroup
-tests/unit/test-counter-snapshot
-tests/unit/test-cgroup-cap
-tests/unit/test-idset
+tests/unit/test-*
+!tests/unit/test-*.c
 
 # Editor scratch
 *~

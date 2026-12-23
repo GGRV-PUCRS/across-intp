@@ -929,7 +929,8 @@ item 4 states.
    cgroup, whose PIDs v2 reads at start, and v2.1 opens cgroup-mode
    events per CPU. Only the SBAC-PAD overhead runs of v2
    (`overhead/bare/v2`, 36 runs) were system-wide; their cost covers one
-   event pair instead of one per CPU.
+   event pair instead of one per CPU. *Corrected by D34:* the HiBench runs
+   of v2 were system-wide too.
 
 2. **llcocc denominator on multi-socket hosts (v3, v3.2, v3.3).**
    `resctrl_read_llcocc()` divided the occupancy summed over every L3
@@ -1012,9 +1013,13 @@ item 4 states.
    against 33) and app10 (28.9 against 50). The per-second Pearson r of
    v3.2 against `/proc/stat` busy time (0.23) does not rise when the v3.2
    series is averaged over 4 s (0.20), so the cycle does not explain the
-   weak correlation the paper reports. app13 to app15 (DuckDB, one
-   process with many threads) read 1.4 to 2.2 against 3.1 to 4.0, the
-   thread filter above. The v1.1 rows of the SBAC-PAD artifact (v1.1 is
+   weak correlation the paper reports. The thread filter above shows in
+   `app12b_udp_veth` (iperf3, one thread per stream): v3.2 reads 0 where
+   v2 reads 33.9 and the host was 35.6 % busy. With v2's value in that
+   cell, the r of `cpu` between v2 and v3.2 over the 17 applications is
+   0.97 instead of 0.90. (Corrected by D35: this item said that app13 to
+   app15 were DuckDB and showed the filter. They are stress-ng disk loads,
+   and v3.2 reads them right.) The v1.1 rows of the SBAC-PAD artifact (v1.1 is
    not one of the paper's three measured versions) show the TGID keying:
    stress-ng runs one process per worker, so the synthetic rows read
    within 0.5 points of v2, but HiBench's executors are JVMs with many
@@ -1418,3 +1423,319 @@ the two `netp` panels of Figure S2. If the internal review leads to
 another release before submission, the entry that moves the citation
 again supersedes this one.
 
+## D34 - Wrong readings fixed in v2, v2.1, v3, v3.2 and v3.3, ported from intp 0.11.0 (2026-12-23)
+
+A load test of each component and several reviews of intp 0.11.0 found
+readings that were wrong without a warning. That code came from the
+variants here, which had the same defects. Each fix went to every variant
+that it applies to, one commit per fix.
+
+1. **Sockets and last-level caches (all five).** The sockets were counted
+   in the first 16 KiB of `/proc/cpuinfo`, about ten CPUs, and the L3 as
+   one per socket. A host that numbers the CPUs of one socket first showed
+   a single socket: `llcocc` read double, and the `mbw` ceiling of v2 and
+   v2.1 could be half. AMD EPYC has several L3 per socket. Both are now
+   counted in `/sys/devices/system/cpu`, and `llcocc` is a share of the sum
+   of the L3 sizes.
+2. **Cache counters of `llcmr` and `membw_est` (all five).** For a target
+   made of processes, v2 and v2.1 opened one counter per process, which
+   counts its main thread and what that one starts later. They now open one
+   per thread. The per-CPU counters are now open on every online CPU, or the
+   backend is not used: the cgroup counters of v2.1 and all of v3.x assumed
+   the CPUs 0 to n-1 and left out one that failed. Every variant raises its
+   soft limit of open files when it needs to. Without counters, v3.x prints
+   `llcmr` as `--` and not as 00.
+3. **`netp` (v2, v2.1, v3.3).** v2 and v2.1 subtracted the sum over all
+   interfaces. When one went away, such as the veth of a container that
+   stopped, the subtraction wrapped and `netp` read 99 for one sample. The
+   difference is now taken interface by interface, without the limit of 32.
+   v2.1 reads every network namespace of the target at each sample; it read
+   the one of the first process, and nothing after that process had ended.
+   With `--target-vm`, `netp` has no value while the tap cannot be read.
+   v2.1 and v3.3 read 0 then and too much in the next sample, and v2.1 read
+   the traffic of the host when the tap was missing at the start.
+4. **`blk` and `nets` (v2, v2.1).** `diskstats` stopped after 64 lines and
+   the fallback of `nets` after 32 interfaces. For a partition in `--disk`,
+   `blk` of a cgroup (v2.1) takes the ceiling of its disk; it took 500 MB/s
+   for any SATA or SAS disk.
+5. **`cpu` (v2, v2.1).** `cpu` read 100 for one sample when the cgroup was
+   created again (v2.1), and 0 when one process of a list ended.
+6. **Resctrl groups of `mbw` and `llcocc` (all five).** The group now holds
+   the threads of the target and no others. It left out the processes after
+   the first 4096 of a tree and, in v2.1 and v3.3, the threads after the
+   first 8192, and it took in what a member had started and had moved to
+   another cgroup. When the kernel refuses a thread, because it is in a
+   control group of its own, both metrics are unavailable from resctrl; they
+   read 0. A thread that just ended can show as 0 in `cgroup.threads`, and
+   writing 0 to `tasks` adds the writer: on kernel 7.3.8, 48 of 57 readings
+   of v2.1 had the profiler itself in the group. The list is now read again,
+   up to 20 times, until it has no 0. v2 made one group for `mbw` and
+   another for `llcocc`, so with both on resctrl `mbw` stood still; they now
+   share one. Without resctrl, v3 and v3.2 print `--` and not 00.
+7. **Targets (all five).** A target that does not exist or that `/proc`
+   hides is refused with exit status 1. The whole host was measured instead,
+   and v2, v3 and v3.2 also did that for a cgroup whose processes are all in
+   the cgroups below it, as in an LXC container. A process counts once,
+   however it is named. Up to 4096 are taken and more are refused; v2 and
+   v2.1 stopped at 256 and v3 and v3.2 at 64, without a message. v2 and
+   v2.1 also refuse a network interface or a disk that does not exist. v3.3
+   measures by cgroup only, and now says that `--pids` has no effect.
+8. **First interval (all five).** It starts when every counter is open. In
+   v2 and v2.1 the first sample read up to 6 % high for a process with many
+   threads (measured in intp), in v3 it held every event since the programs
+   were attached, and in v3.x its `mbw` was always 0.
+
+*Not applicable.* v3, v3.2 and v3.3 count `netp`, `nets`, `blk` and `cpu`
+in the kernel, so items 3 to 5 reach them only in the tap of v3.3. v2, v3
+and v3.2 still take the processes of the target at the start, with what
+those start later (D27, item 9). Not ported: the options that intp 0.11.0
+now refuses (a value that is not a number, a stray argument, `--tap-iface`
+without `--target-vm`) and the changes to its library, output formats and
+packages. v0 to v1.1 and v3.1 do not share this code and were not audited
+for these defects.
+
+*Effect on the archives.* Derived from the archived data. Nothing is
+re-measured, and releases and DOIs stay as they are.
+
+- **JSA `llcmr`: none.** v2.1 (`llcmr=cgroup` in every capture) and v3.3
+  read the events of the cgroup as root, which count every thread.
+- **SBAC-PAD `llcmr` of v2: 0 for iperf3.** v2 has no cgroup events: it
+  takes the processes that the cgroup lists and counted their main threads.
+  The stress-ng loads run one process per worker. iperf3 3.16, the version
+  of Ubuntu 24.04, runs one thread per stream: v2 reads 0 in the 24 runs of
+  `app11b_tcp_veth` and of the pair `tcp_v_tcp_veth`, where v3.2 reads 36
+  and 40. Over the 17 applications, the r of `llcmr` between v2 and v3.2 is
+  0.96 as published and 0.995 without `app11b_tcp_veth`. The r of their
+  whole fingerprints is 0.910 as published and 0.915 with v3.2's value in
+  that cell.
+- **HiBench `llcmr` of v2: CPU 0 alone (corrects D27, item 1).** That item
+  says that every published metric row had a cgroup or PID target.
+  `run-hibench-subset.sh` passes none, so the 504 HiBench captures of v2
+  are system-wide (`cpu=procfs_system`), and v2 counted the cache events of
+  CPU 0 only until v0.2.3. Its `llcmr` is 14.1 on average over the 42
+  cells, where v0.2 and v3.2 both read 24.6. The r between v2 and v3.2 is
+  0.43, as published; between v0.2 and v3.2 it is 0.87.
+- **JSA `netp` of v2.1: 99 in one cell.** `app21_cs_imanalytics` in the KVM
+  guest reads 99 in 96 of 1,428 samples, eight in each of its 12 runs, and
+  0 in all the others; v3.3 reads 0 throughout. The container of that batch
+  job restarts about every 15 s (`restart: always`), and its veth goes with
+  it. The analysis takes the median of a run, which is 0, so no class count
+  and no figure changes. The mean of a run is 6.7 instead of 0.
+- **First sample of `mbw` in v3.2 and v3.3: 0.** The JSA analysis drops the
+  first sample of a run. The SBAC-PAD means include it: `mbw` of v3.2 is low
+  by 1.1 % of its value in the solo runs and by 2.4 % in HiBench (medians of
+  the runs that read 5 or more).
+- **Profiler in its own group: not known.** In KVM guests, on a cgroup
+  whose threads kept ending, 1 of 13,492 readings of `cgroup.threads` had a
+  0 on kernel 6.8, the one of the SBAC-PAD campaign, and 772 of 12,771 on
+  kernel 7.0. Kernel 6.17, of the JSA campaigns, was not tried.
+- **Not reached.** The testbed of both articles has one socket, one L3 and
+  48 online CPUs. Every capture of v2 and v3.2 with a cgroup had processes
+  to follow. No archived run used `--target-vm`.
+
+*`llcocc` of app10 is a lower bound.* This is how the hardware counts and
+not a defect of the code. The L3 charges a line to the group that brought
+it in. The harness starts the load, waits `WARMUP` (15 s) and then starts
+the profiler, so what the load had in the L3 by then is not counted. Seven
+campaign loads were run in both orders on a 2x Xeon Silver 4514Y host. Only
+app10, which does nothing but compute, changed much: 1.5 % with the load
+first and 8.1 % with the profiler first. Its published value is a lower
+bound: 5 to 6 % on the host in the JSA and 2 % in the SBAC-PAD campaign.
+(v2.1 in Incus reads 0 there for every load, for another reason: its group
+stayed empty, the defect F2 of C38, fixed in v0.2.1.)
+
+*Validation.* The five variants build with gcc 13.3 and clang 18.1 without
+new warnings and pass their tests. Each fix has a test that fails on the
+old code. Those tests need neither root nor RDT: they run in user, mount
+and network namespaces on simulated `/proc`, `/sys` and interfaces
+(`make run-tests` in v2 and v2.1, `make test-unit` in v3.x). For v3.x,
+`make test` now also runs the program as root on a simulated resctrl tree
+(`tests/integration/test-simulated.sh`); it passed in KVM guests with
+kernels 6.8 and 7.0.
+
+*On hardware (2026-12-23).* The five variants ran on a 2x Xeon Silver 4514Y
+host (kernel 7.3.8, two L3 of 30 MiB) next to those of v0.2.7:
+
+| Check | Reference | v0.2.7 | Now |
+| --- | --- | --- | --- |
+| sockets and L3 that the program finds | 2 and 60 MiB | 2 and 30 MiB in all five | 2 and 60 MiB in all five |
+| `llcmr`, 8 threads that already ran, `--pids` | `perf stat -p`: 20.2 | v2, v2.1: 0 | v2, v2.1: 20.2 |
+| profiler in the group of a cgroup whose threads come and go | never | v2.1: 129 of 129 looks, v3.3: 122 | none of 129, both |
+| threads of that cgroup outside the group | none | up to 6, for 0.25 s at most | the same |
+| a thread of the target in a control group | warning, no value | value, no warning, all five | warning, no value, all five |
+| `llcocc` of a load on socket 1 | files of the group: 19 to 33 | within 1.3 points | within 1.0 point, all five |
+| `mbw` of the same | group and controllers: 44 to 45 | the same | the same |
+| `mbw` of v2 with `llcocc` from resctrl as well | 44.2 | 0 | 44.3 |
+| first sample of `mbw`, v3.x | the samples after it: 44.3 to 44.7 | 0 | 44.2 to 44.4 |
+| `netp` of a VM whose tap goes away for 3 s and returns | 8.3, none while away | v2.1: 99, then 0; v3.3: 0 while away | none while away, then 8.3 |
+| the same with no tap at the start | none, then 8.3 | v2.1: all traffic of the host; v3.3: 0 to the end | v2.1 refuses it; v3.3: none, then 8.3 |
+
+`make test` of v3, v3.2 and v3.3 passes there as root. So does
+`tests/run-c38-all.sh` of v2.1 (T1, T2 and, for the first time, T3),
+once v3.3 detects the right ceiling (D35, item 5). The host switches
+context 0.996 times as often with v3.2 running as without it, and 1.000
+times with v3.3. The eBPF cache counters read `llcmr` too high at high
+rates, before and after the port (D35). A CPU with several L3 per socket
+(EPYC) was only simulated.
+
+## D35 - Five more wrong readings, found while D34 was ported and validated (2026-12-23)
+
+Items 1 to 3 are also in intp and are fixed there in a change of its own.
+
+1. **The time that a value covers (v2, v2.1).** After a failed reading a
+   metric kept its old counter, but the next value was divided by one
+   interval and not by the two that it covered. A kernel that answers
+   `Unavailable` once for `mbm_total_bytes` made `mbw` read 60 in the next
+   sample of a group that used 30 %. `cpu` lost the CPU time of a sample
+   when `/proc/stat` could not be read. Each metric now keeps the time of
+   its last good reading and divides by the time since then. When the
+   profiler itself was held up, it took the samples that it had missed one
+   right after the other, each over some microseconds. It now leaves them
+   out.
+2. **`blk` from sysfs (v2, v2.1).** In `/sys/class/block/<disk>/stat` the
+   time with I/O is the tenth field. The code took the ninth, the requests
+   in flight, so a disk that `diskstats` showed 37 % busy read 0. This
+   backend serves only when `/proc/diskstats` cannot be read, or by
+   `--force-backend blk:sysfs`.
+3. **`blk` while the disk cannot be read (v2, v2.1).** `diskstats` took a
+   file that it could not read for a busy time of 0. That sample read 0 and
+   the next one 99, for the time since the boot. Neither backend gives a
+   value now, and one that cannot be read at the start is not used.
+4. **The processes of the target (v3, v3.2).** The kernel programs look a
+   process up in a map of 8192 entries. The one that runs at each fork also
+   added the ID of every new thread, and only IDs of first threads were
+   taken out. A load that keeps starting threads filled the map, in 3 s in
+   a KVM guest with 17 threads alive at most, and the processes that it
+   started after that did not count. The entry of a process was also taken
+   out too early, when its first thread ended. The process then stopped
+   counting if other threads went on or if one of them had called `exec()`,
+   and the CPU time since the last tick was lost, which is most of what a
+   short process has. The map now holds processes only, until the kernel
+   frees them. When more than 8192 are alive, the program says so once.
+
+   Share of the CPU time in `cpu.stat` that v3 / v3.2 counted, in a KVM
+   guest with kernel 7.0:
+
+   | Target | Before | Now |
+   | --- | ---: | ---: |
+   | one process that computes | 99 / 100 % | 99 / 100 % |
+   | the same, after 62,000 threads have come and gone | 34 / 35 % | 100 / 97 % |
+   | a process whose first thread ended before the one that computes | 0 / 0 % | 99 / 100 % |
+   | a process in which another thread called `exec()` | 0 / 0 % | 100 / 100 % |
+   | processes of 0.3 ms, one after another | 23 / 24 % | 99 / 100 % |
+   | processes of 2 ms, one after another | 76 / 77 % | 100 / 100 % |
+
+5. **The `mbw` ceiling that v3, v3.2 and v3.3 detect.** They took every
+   DIMM slot that `dmidecode` lists as a memory channel, and left the
+   product in MB/s where the rest of the code expects bytes/s. On the
+   2x Xeon Silver 4514Y host the ceiling was 1.4 MB/s and not 140.8 GB/s,
+   so without `--mem-bw-max-bps` any traffic reads 100 in v3 and thousands
+   of percent in v3.2 and v3.3. They now detect it as v2 and v2.1 do (D26)
+   and `--list-capabilities` shows how.
+
+*Not applicable.* v3.3 filters by cgroup ID and has no such map. The `mbw`
+of v3.x has no value for the sample after a failed reading either, so
+nothing is doubled there. v0 to v1.1 and v3.1 were not audited.
+
+*Effect on the archives: no published value changes.*
+
+- **Item 1.** In the 1,620 captures of v2.1 (JSA) and the 817 of v2
+  (SBAC-PAD), no metric lacks a value in the middle of a run, except
+  `schedlat` and `psp` of `app21_cs_imanalytics` in the KVM guest: 28
+  samples have none. The value after it is 0, but for three of `psp` (1 to
+  3 per second), and the median of each of those runs is 0. No sample came
+  late in the captures that record the time; those of the KVM guest do not.
+- **Item 2.** No capture used `blk=sysfs`.
+- **Item 3.** A reading that failed would show as a 0 followed by 99. No
+  capture of v2 has that. In v2.1, five captures of app13 in the KVM guest
+  do, but its disk goes from 0 to 99 and back all the time.
+- **Item 4.** v3.2 had a target in the stress-ng and iperf3 runs of the
+  SBAC-PAD campaign, not in HiBench (D34). Those loads start their threads
+  and processes at the beginning, before the profiler: in KVM guests, with
+  smaller sizes, no stress-ng load started another one later, except app07,
+  whose workers come back when the OOM killer took them. For the 15
+  stress-ng loads, the `cpu` of v3.2 is within 2 points of the CPU time
+  that stress-ng itself reports, apart from app06 and app10 (D27, item 5).
+- **Item 5.** The harness has passed the ceiling to v3 and v3.2 since
+  2026-05-17, and to v3.3 from the start. The auxiliary reruns of v3 and
+  v3.2 of 2026-05-24 (`extra/` in v0.1.0: the idle host and the overhead
+  references, 42 captures) were made without it, and their `mbw` is not
+  a measurement: 100 in 1,817 of the 1,890 samples of v3, up to 14,574
+  on the idle host in v3.2. No published figure, table or text uses it.
+  The other 73 samples of v3 are multiples of 16, one step of the byte
+  counter (45,056 bytes) over 281,600 bytes/s.
+  `docs/V3-OVERHEAD-FINDINGS.md` put such values down to memory channels
+  that read zero; corrected there.
+
+*Known, not fixed: the eBPF cache counters sample.* In v3, v3.2 and v3.3,
+`llcmr` and `membw_est` come from one interrupt per 1,000 events. Once an
+event has used its share of `kernel.perf_event_max_sample_rate`, the kernel
+stops it until the next timer tick. The kernel also lowers that limit by
+itself: 20,000 on the 2x Xeon Silver 4514Y host, where the default is
+100,000. References reach it before misses do, so `llcmr` reads too high:
+
+| Load, 8 threads | `perf stat` | v2.1 | v3, v3.2, v3.3 |
+| --- | ---: | ---: | ---: |
+| 88 M references/s per thread | 22.1 | 22.1 | 91 to 93 |
+| bursts of 20,000 reads, 2 to 40 ms apart | 24 to 26 | 24 | 29 to 50 |
+| one read at a time, 15 M references/s per thread | 20.0 | 20.0 | 20.3 to 21.1 |
+| one read at a time, 9 M references/s per thread | 83.1 | 83.1 | 82.3 to 83.3 |
+
+It is older than the port: `main` reads the same. The JSA campaign has it in
+two loads of v3.3 on the host. The loss is smallest in the environments
+measured first (bare metal, Docker) and largest in the one measured last
+(k3s), as if the limit fell during the campaign:
+
+| JSA, single runs, v3.3 against v2.1 | bare metal | Docker | Podman | Incus | k3s |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| app17, highest rate of a sample, M misses/s | 367 / 650 | 294 / 650 | 183 / 649 | 189 / 652 | 116 / 654 |
+| app17, misses that v3.3 did not count | 41 % | 45 % | 60 % | 64 % | 68 % |
+| app17, median `membw_est`, MB/s | 1158 / 1281 | 1236 / 1240 | 1044 / 1403 | 997 / 1328 | 911 / 1386 |
+| app11, references, M/s | 363 / 428 | 355 / 413 | 323 / 420 | 293 / 447 | 207 / 413 |
+| app11, median `llcmr` | 18 / 15 | 21 / 11 | 22 / 11 | 8 / 5 | 10.5 / 5 |
+
+Next to app05 (bare metal), app11 reads `llcmr` 54 against 39. In the first
+three environments most of its difference has another cause: the programs
+that v3.3 runs for each packet add cache misses of their own to the cgroup.
+The other loads, the KVM guest (one interrupt per 100,000 events) and the
+real applications agree. No conclusion of the article changes: with the
+values of v2.1 for these two loads, the rank correlation over the 70 host
+cells goes from 0.85 to 0.86 for `llcmr` and from 0.81 to 0.82 for
+`membw_est`. On the 2x Xeon Silver 4514Y host, app11 with the command of the
+campaign reads 12.4 in v2.1; with v3.3 running, `perf stat` counts 19.9 and
+v3.3 itself reads 30.7.
+
+v2 and v2.1 count every event. v3.3 could do the same, since it opens its
+events for the cgroup; v3 and v3.2 would have to read the counters at each
+switch of task.
+
+*D27, item 5 corrected.* It took app13 to app15 for DuckDB and their low
+`cpu` in v3.2 (1.5, 1.6 and 2.2, against 3.4, 4.0 and 3.1 in v2) for lost
+threads. The logs show `--hdd` and `--iomix` of stress-ng, which reports
+1.5, 1.6 and 2.6 % for the runs of v3.2 and 3.4, 3.9 and 2.9 % for those of
+v2: the loads themselves used less CPU time in the runs of v3.2. The load
+that lost threads is `app12b_udp_veth`.
+
+*Validation.* Each fix has a test that fails on the old code. Those of v2
+and v2.1 run without root (`make run-tests`). The one of v3 and v3.2 runs
+as root (`tests/integration/test-process-tree.sh`, in `make test`): in KVM
+guests with kernels 6.8 and 7.0 the old programs fail each of its cases and
+the new ones pass.
+
+On the 2x Xeon Silver 4514Y host (kernel 7.3.8), before (D34) and after:
+
+| Check | Reference | Before | Now |
+| --- | --- | --- | --- |
+| `blk` from sysfs (v2, v2.1), a real disk | `/proc/diskstats`: 6 | 0 | 5.5 to 6.1 |
+| `mbw` of a steady load, v2 and v2.1 stopped for 3 s | 45 | 99, 0, 0 and 21 | 45, the lost samples left out |
+| `cpu` of the same, v2.1 | 12.5 | 44, 0, 0 and 6 | 12.5 |
+| ceiling that v3, v3.2 and v3.3 detect | 4 channels x 4400 MT/s: 140.8 GB/s | 1.4 MB/s | 140.8 GB/s |
+
+All tests of the five variants pass there as root with gcc 15.2, and
+those of v3, v3.2 and v3.3 also with clang 21.1. v2 and v2.1 do not
+compile with clang on that host, and neither do those of v0.2.7: the C
+library of Ubuntu 26.04 makes `strchr()` a generic macro, which
+`-std=c99 -Wpedantic -Werror` refuses. With that warning off they
+compile and pass. The load test of v3 now counts its own programs only
+and gives the kernel time to free them, as those of v3.2 and v3.3 do
+(D12).

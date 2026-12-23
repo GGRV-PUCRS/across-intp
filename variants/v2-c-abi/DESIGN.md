@@ -134,6 +134,11 @@ once per `--interval`; transient spikes shorter than that are smoothed
 into the surrounding window. stap-2022's SystemTap probes are event-driven and
 will catch them.
 
+A value is the mean over the time since its metric was last read. That is
+one interval, or more after a reading that failed. When the profiler itself
+is held up past the time of a sample, it leaves that sample out: the next
+one covers the whole gap, and the timestamps show it (D35).
+
 C-ABI cannot causally attribute interference between processes. resctrl
 gives per-`mon_group` byte counters but does not say *whose* requests
 hit *whose* cache lines. stap-2022's kprobes can tag stack frames with the
@@ -155,12 +160,15 @@ hard resource (32-256 per system on Intel). See section 5.
 | netp    | own netns: `/proc/<pid>/net/dev`; else system-wide | `/sys/class/net/...`           |
 | nets    | not possible without kprobes                       | always system-wide             |
 | blk     | `/proc/<pid>/io` for throughput attribution only   | `/proc/diskstats` for util     |
-| mbw     | resctrl mon_group with assigned PIDs               | system-wide via mon_group      |
-| llcocc  | resctrl mon_group with assigned PIDs               | proxy from llcmr               |
-| llcmr   | `perf_event_open(pid)` + `inherit=1`               | `perf_event_open(-1, cpu=0)`   |
+| mbw     | resctrl mon_group with every thread of the target  | system-wide via mon_group      |
+| llcocc  | resctrl mon_group with every thread of the target  | proxy from llcmr               |
+| llcmr   | `perf_event_open(tid)` per thread + `inherit=1`    | one event per online CPU       |
 
-`--cgroup` reads `cgroup.procs` once at startup, then assigns those PIDs
-to the resctrl group and to the per-PID `cpu`/`llcmr` backends.
+`--cgroup` reads `cgroup.procs` of the cgroup and of the ones below it once
+at startup, then assigns the threads of those processes to the resctrl group
+and to the per-PID `cpu`/`llcmr` backends. A process that enters later counts
+only when one of them started it. Up to 4096 processes are taken. A target
+that does not exist, or a cgroup without a process, is an error (D34).
 
 ## 5. RMID budget management
 
@@ -169,7 +177,7 @@ per L3 instance on Intel, similar on AMD. Each `mon_group` consumes one
 RMID for the duration of its existence. C-ABI follows three rules:
 
 1. **One run, one RMID.** mbw and llcocc share a single mon_group named
-   `intp_v4_<pid>` rather than allocating two distinct groups.
+   `intp_v2_rdt_<pid>` rather than allocating two distinct groups.
 2. **Cleanup on signal.** SIGINT/SIGTERM trigger `metric_cleanup()` on
    every backend, which calls `resctrl_remove_mongroup()`.
 3. **Co-existence.** `resctrl_rmids_in_use()` is exposed for higher-level

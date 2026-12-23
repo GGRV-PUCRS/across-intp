@@ -16,8 +16,8 @@
 #endif
 
 /* Kept small so the in-kernel PID filter loop stays under the 5.8 verifier's
- * instruction budget even on the first pass. Userspace may monitor more
- * PIDs via cgroup paths if needed. */
+ * instruction budget even on the first pass. The rest of a longer list of
+ * processes is in descendant_tgids. */
 #define INTP_MAX_PIDS        64
 #define INTP_RINGBUF_BYTES   (16 * 1024 * 1024)
 

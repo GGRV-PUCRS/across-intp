@@ -23,8 +23,6 @@
 
 extern double intp_llcmr_last_value(void);  /* defined in llcmr.c */
 
-#define OCC_GROUP_PREFIX "intp_v2_occ"
-#define RESCTRL_ROOT_SENTINEL "<root>"
 
 static struct {
     int   valid;
@@ -36,8 +34,10 @@ static long resolve_llc_bytes(void)
 {
     const intp_target_t *t = intp_target_get();
     if (t && t->llc_size_bytes_override > 0) return t->llc_size_bytes_override;
-    long b = detect_cached()->llc_size_bytes;
-    return b > 0 ? b * detect_cached()->num_sockets : 0;
+    /* The occupancy is a sum over every L3 domain, so the capacity is the sum
+     * over every L3. This used to be the L3 of CPU 0 times the sockets, but a
+     * socket of an AMD EPYC has several (D34). */
+    return detect_cached()->llc_size_bytes;
 }
 
 /* ---- backend 1: resctrl llc_occupancy ---------------------------------- */
@@ -56,16 +56,11 @@ static int resctrl_init_(void)
     /* Same logic as mbw.c: scoped mon_group when --pid is set, root group
      * otherwise, so co-runners are visible when the profiler runs system-wide. */
     const intp_target_t *t = intp_target_get();
-    if (t && t->n_pids > 0) {
-        snprintf(st.group, sizeof(st.group), "%s_%d", OCC_GROUP_PREFIX, getpid());
-        if (resctrl_create_mongroup(st.group) != 0) return -1;
-        resctrl_assign_pids(st.group, t->pids, (size_t)t->n_pids);
-    } else {
-        snprintf(st.group, sizeof(st.group), "%s", RESCTRL_ROOT_SENTINEL);
-        if (resctrl_create_mongroup(st.group) != 0) return -1;
-    }
+    if (resctrl_target_group_acquire(t->pids, (size_t)t->n_pids, t->cgroup_path,
+                                     st.group, sizeof(st.group)) != 0)
+        return -1;
     long b = resctrl_read_llc_occupancy(st.group);
-    if (b < 0) return -1;
+    if (b < 0) { resctrl_target_group_release(); return -1; }
     st.llc_size_bytes = resolve_llc_bytes();
     st.valid = 1;
     return 0;
@@ -90,7 +85,7 @@ static int resctrl_read_(metric_sample_t *out, double interval_sec)
 static void resctrl_cleanup_(void)
 {
     if (st.valid) {
-        resctrl_remove_mongroup(st.group);
+        resctrl_target_group_release();
         st.valid = 0;
     }
 }

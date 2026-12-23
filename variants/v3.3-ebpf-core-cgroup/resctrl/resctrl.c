@@ -1,8 +1,8 @@
 /*
  * resctrl.c -- V3 resctrl helper.
  *
- * Same operational model as V2: one mon_group per run, PIDs written into
- * the tasks file, counters summed across every mon_L3_* domain. The
+ * Same operational model as V2: one mon_group per run, the threads of the
+ * target in it, counters summed across every mon_L3_* domain. The
  * difference is the API shape: V3 consumers want a group *handle* so the
  * helper can track the previous MBM sample and compute a delta each
  * interval without the caller holding state.
@@ -13,6 +13,7 @@
 
 #include <dirent.h>
 #include <errno.h>
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -26,7 +27,7 @@
 struct resctrl_group {
     char                name[64];
     char                dir[RESCTRL_PATH_MAX];
-    long long           prev_mbm_bytes;   /* -1 = no prior sample */
+    long long           prev_mbm_bytes;   /* -1 = none to compare with */
     int                 is_root;          /* 1 = handle points at RESCTRL_ROOT (no rmdir on destroy) */
 };
 
@@ -47,7 +48,7 @@ int resctrl_ensure_mounted(void)
     return -1;
 }
 
-resctrl_group_t *resctrl_create_group(const char *name)
+static resctrl_group_t *create_group(const char *name)
 {
     if (!name || !*name)             return NULL;
     if (resctrl_ensure_mounted() != 0) return NULL;
@@ -58,7 +59,9 @@ resctrl_group_t *resctrl_create_group(const char *name)
     snprintf(g->dir,  sizeof(g->dir),
              "%s/mon_groups/%s", RESCTRL_ROOT, name);
 
-    if (mkdir(g->dir, 0755) != 0 && errno != EEXIST) {
+    /* A run that was killed left its group behind, with its threads in it. */
+    rmdir(g->dir);
+    if (mkdir(g->dir, 0755) != 0) {
         free(g);
         return NULL;
     }
@@ -81,142 +84,98 @@ resctrl_group_t *resctrl_use_root_group(void)
     return g;
 }
 
-int resctrl_assign_pids(resctrl_group_t *g,
-                        const pid_t *pids, size_t n_pids)
+/* Write one ID to a tasks file, which takes one per write on older kernels.
+ * Returns 1, 0 when the thread is gone, or -1 when the kernel refuses it: a
+ * thread of another control group cannot join a monitoring group of this one.
+ * The stream is buffered, so only fclose() tells. */
+static int write_task(const char *path, pid_t tid)
 {
-    if (!g || !pids || n_pids == 0) return -1;
+    FILE *f = fopen(path, "w");
+    if (!f) return -1;
+    fprintf(f, "%d\n", (int)tid);
+    if (fclose(f) == 0) return 1;
+    return errno == ESRCH ? 0 : -1;
+}
 
-    char tasks[RESCTRL_PATH_MAX + 16];
+/* Put every thread of the processes, and of all that they started, in the
+ * group. resctrl is per thread, and only a fork inside the group inherits it:
+ * the children that a workload such as stress-ng has already started do not. */
+static int assign_processes(resctrl_group_t *g, const pid_t *pids, size_t n_pids)
+{
+    char   tasks[RESCTRL_PATH_MAX + 16];
+    pid_t *all;
+    int    accepted = 0, refused = 0;
+    int    n = idset_read_tree(pids, n_pids, &all);
     snprintf(tasks, sizeof(tasks), "%s/tasks", g->dir);
 
-    int accepted = 0;
-    for (size_t i = 0; i < n_pids; i++) {
-        FILE *f = fopen(tasks, "w");
-        if (!f) return -1;
-        if (fprintf(f, "%d\n", (int)pids[i]) > 0) accepted++;
-        fclose(f);
-    }
-    return accepted > 0 ? 0 : -1;
-}
-
-int resctrl_add_missing_tids(resctrl_group_t *g, const pid_t *tids, size_t n)
-{
-    if (!g || g->is_root || !tids || n == 0) return 0;
-    enum { CAP = 8192 };
-    pid_t *have = calloc(CAP, sizeof(pid_t));
-    pid_t *miss = calloc(CAP, sizeof(pid_t));
-    int written = 0;
-    if (have && miss) {
-        char tasks[RESCTRL_PATH_MAX + 16];
-        snprintf(tasks, sizeof(tasks), "%s/tasks", g->dir);
-        int nh = idset_read_file(tasks, have, CAP);
-        size_t nm = idset_missing(have, (size_t)nh, tids, n, miss, CAP);
-        for (size_t i = 0; i < nm; i++) {
-            FILE *f = fopen(tasks, "w");   /* one TID per open */
-            if (!f) continue;
-            if (fprintf(f, "%d\n", (int)miss[i]) > 0) written++;
-            fclose(f);
-        }
-    }
-    free(have);
-    free(miss);
-    return written;
-}
-
-/* Walk /proc/<pid>/task/<tid>/children breadth-first, collecting every
- * transitive descendant TGID of root. Mirror of the v2 helper and of the
- * v3.1 ResctrlReader._collect_descendants Python helper. Required because
- * resctrl auto-inherits the mon_group across fork only after a task is
- * written into tasks; pre-existing forks (stress-ng stressor children)
- * are otherwise invisible. */
-static size_t collect_descendants_via_proc(pid_t root, pid_t *out, size_t cap)
-{
-    if (!out || cap == 0 || root <= 0) return 0;
-    enum { QMAX = 4096 };
-    pid_t queue[QMAX];
-    size_t qhead = 0, qtail = 0;
-    queue[qtail++] = root;
-
-    size_t n = 0;
-    while (qhead < qtail && n < cap) {
-        pid_t pid = queue[qhead++];
-        out[n++] = pid;
-
+    for (int i = 0; i < n; i++) {
         char taskdir[64];
-        snprintf(taskdir, sizeof(taskdir), "/proc/%d/task", (int)pid);
-        DIR *td = opendir(taskdir);
-        if (!td) continue;
-
-        struct dirent *e;
-        while ((e = readdir(td)) != NULL) {
-            if (e->d_name[0] == '.') continue;
-            char children_path[320];
-            snprintf(children_path, sizeof(children_path),
-                     "/proc/%d/task/%s/children", (int)pid, e->d_name);
-            FILE *cf = fopen(children_path, "r");
-            if (!cf) continue;
-            int child;
-            while (fscanf(cf, "%d", &child) == 1) {
-                if (child > 0 && qtail < QMAX)
-                    queue[qtail++] = (pid_t)child;
-            }
-            fclose(cf);
-        }
-        closedir(td);
-    }
-    return n;
-}
-
-int resctrl_assign_pid_threads(resctrl_group_t *g,
-                               const pid_t *pids, size_t n_pids)
-{
-    if (!g || !pids || n_pids == 0) return -1;
-
-    char tasks[RESCTRL_PATH_MAX + 16];
-    snprintf(tasks, sizeof(tasks), "%s/tasks", g->dir);
-
-    /* Expand input PID list with every descendant currently visible.
-     * Threads of each process are still walked explicitly below because
-     * resctrl is per-TID. */
-    enum { ALL_CAP = 8192 };
-    pid_t *all = calloc(ALL_CAP, sizeof(pid_t));
-    if (!all) return -1;
-    size_t total = 0;
-    for (size_t i = 0; i < n_pids && total < ALL_CAP; i++) {
-        total += collect_descendants_via_proc(pids[i],
-                                              all + total,
-                                              ALL_CAP - total);
-    }
-
-    int accepted = 0;
-    for (size_t i = 0; i < total; i++) {
-        char taskdir[RESCTRL_PATH_MAX];
         snprintf(taskdir, sizeof(taskdir), "/proc/%d/task", (int)all[i]);
         DIR *td = opendir(taskdir);
         if (!td) {
-            /* Process exited mid-walk: write the bare TGID, accept what
-             * the kernel returns. */
-            FILE *f = fopen(tasks, "w");
-            if (f) {
-                if (fprintf(f, "%d\n", (int)all[i]) > 0) accepted++;
-                fclose(f);
-            }
+            refused += errno != ENOENT && errno != ESRCH;   /* else it ended */
             continue;
         }
         struct dirent *e;
         while ((e = readdir(td)) != NULL) {
-            if (e->d_name[0] == '.') continue;
             int tid = atoi(e->d_name);
-            if (tid <= 0) continue;
-            FILE *f = fopen(tasks, "w");
-            if (!f) continue;
-            if (fprintf(f, "%d\n", tid) > 0) accepted++;
-            fclose(f);
+            int rc  = tid > 0 ? write_task(tasks, tid) : 0;
+            accepted += rc > 0;
+            refused  += rc < 0;
         }
         closedir(td);
     }
     free(all);
-    return accepted > 0 ? 0 : -1;
+    return accepted > 0 && !refused ? 0 : -1;
+}
+
+int resctrl_rescan_cgroup(resctrl_group_t *g, const char *cgroup)
+{
+    if (!g || !cgroup || g->is_root) return 0;
+
+    char   tasks[RESCTRL_PATH_MAX + 16];
+    pid_t *have, *want, *diff = NULL;
+    int    refused = 0;
+    snprintf(tasks, sizeof(tasks), "%s/tasks", g->dir);
+
+    /* The group first: a thread that starts in between is in the second list
+     * too, and does not look like one that left. */
+    int n_have = idset_read_file(tasks, &have);
+    int n_want = idset_read_cgroup(cgroup, "cgroup.threads", &want);
+    if (n_have >= 0 && n_want >= 0)
+        diff = malloc((size_t)(n_have + n_want + 1) * sizeof(*diff));
+    if (diff) {
+        size_t h = (size_t)n_have, w = (size_t)n_want;
+        size_t n = idset_missing(have, h, want, w, diff, w);
+        /* 0 is a thread of another PID namespace; writing it would add the
+         * profiler itself. */
+        for (size_t i = 0; i < n; i++)
+            refused += diff[i] <= 0 || write_task(tasks, diff[i]) < 0;
+        n = idset_missing(want, w, have, h, diff, h);
+        for (size_t i = 0; i < n; i++)
+            write_task(RESCTRL_ROOT "/tasks", diff[i]);
+    }
+    int rc = diff && !refused ? 0 : -1;
+    free(diff);
+    free(want);
+    free(have);
+    return rc;
+}
+
+resctrl_group_t *resctrl_target_group(const char *name, const char *cgroup,
+                                      const pid_t *pids, size_t n_pids)
+{
+    resctrl_group_t *g = create_group(name);
+    if (!g) return NULL;
+    /* A cgroup is read directly, not through its processes: what one of them
+     * started may be in another cgroup by now. */
+    if ((cgroup ? resctrl_rescan_cgroup(g, cgroup)
+                : assign_processes(g, pids, n_pids)) == 0)
+        return g;
+    fprintf(stderr, "warning: a thread of the target cannot join a resctrl "
+                    "monitoring group; mbw and llcocc are not available\n");
+    resctrl_destroy_group(g);
+    return NULL;
 }
 
 static int enumerate_domains(const resctrl_group_t *g,
@@ -280,31 +239,27 @@ long resctrl_raw_mbm_total(const resctrl_group_t *g)
     return sum_counter(g, "mbm_total_bytes");
 }
 
+/* The bytes since the last call, 0 when the counter went back, or -1 when it
+ * cannot be read now or could not then. */
+static long long mbm_delta(resctrl_group_t *g, const system_capabilities_t *caps)
+{
+    if (!caps->has_rdt_mbm && !caps->has_amd_qos && !caps->has_arm_mpam)
+        return -1;
+    long long prev = g->prev_mbm_bytes;
+    long long now  = g->prev_mbm_bytes = sum_counter(g, "mbm_total_bytes");
+    if (now < 0 || prev < 0) return -1;
+    return now > prev ? now - prev : 0;
+}
+
 double resctrl_read_mbm_delta(resctrl_group_t *g,
                               const system_capabilities_t *caps,
                               double interval_sec)
 {
-    if (!g || !caps) return 0.0;
-    if (!caps->has_rdt_mbm && !caps->has_amd_qos && !caps->has_arm_mpam)
-        return 0.0;
-    if (interval_sec <= 0.0) return 0.0;
+    long long delta = g && caps ? mbm_delta(g, caps) : -1;
+    if (delta < 0 || interval_sec <= 0.0 || caps->mem_bw_max_bps <= 0) return NAN;
 
-    long now = sum_counter(g, "mbm_total_bytes");
-    if (now < 0) return 0.0;
-
-    if (g->prev_mbm_bytes < 0) {
-        g->prev_mbm_bytes = now;
-        return 0.0;
-    }
-
-    long long delta = now - g->prev_mbm_bytes;
-    g->prev_mbm_bytes = now;
-    if (delta < 0) return 0.0;       /* counter wrap */
-
-    if (caps->mem_bw_max_bps <= 0) return 0.0;
     double bw_bps = (double)delta / interval_sec;
     double util  = bw_bps / (double)caps->mem_bw_max_bps * 100.0;
-    if (util < 0.0)   util = 0.0;
     if (util > 100.0) util = 100.0;
     return util;
 }
@@ -316,32 +271,17 @@ int resctrl_read_mbm_pct_and_raw(resctrl_group_t *g,
                                  double *out_pct,
                                  double *out_mbps)
 {
-    if (!g || !caps || !out_pct || !out_mbps) return -1;
-    *out_pct  = 0.0;
-    *out_mbps = 0.0;
+    if (!out_pct || !out_mbps) return -1;
+    *out_pct = *out_mbps = NAN;
 
-    if (!caps->has_rdt_mbm && !caps->has_amd_qos && !caps->has_arm_mpam)
-        return -1;
-    if (interval_sec <= 0.0) return -1;
-
-    long now = sum_counter(g, "mbm_total_bytes");
-    if (now < 0) return -1;
-
-    if (g->prev_mbm_bytes < 0) {
-        g->prev_mbm_bytes = now;
-        return 0;        /* first call: no diff yet */
-    }
-
-    long long delta = now - g->prev_mbm_bytes;
-    g->prev_mbm_bytes = now;
-    if (delta < 0) return 0;       /* counter wrap */
+    long long delta = g && caps ? mbm_delta(g, caps) : -1;
+    if (delta < 0 || interval_sec <= 0.0) return -1;
 
     double bw_bps = (double)delta / interval_sec;
     *out_mbps = bw_bps / 1e6;
 
     if (caps->mem_bw_max_bps > 0) {
         double pct = bw_bps / (double)caps->mem_bw_max_bps * 100.0;
-        if (pct < 0.0) pct = 0.0;
         /* V3.2: only cap when clip_at_100 is explicitly set (--clip-mbw).
          * Default is unclipped so analysts see the real reading. The
          * legacy cap value is 99 (not 100) to preserve the V3 behavior
@@ -355,22 +295,19 @@ int resctrl_read_mbm_pct_and_raw(resctrl_group_t *g,
 double resctrl_read_llcocc(resctrl_group_t *g,
                            const system_capabilities_t *caps)
 {
-    if (!g || !caps) return 0.0;
+    if (!g || !caps) return NAN;
     if (!caps->has_rdt_cmt && !caps->has_amd_qos && !caps->has_arm_mpam)
-        return 0.0;
-    if (caps->llc_size_bytes <= 0) return 0.0;
+        return NAN;
+    if (caps->llc_size_bytes <= 0) return NAN;
 
     long bytes = sum_counter(g, "llc_occupancy");
-    if (bytes < 0) return 0.0;
+    if (bytes < 0) return NAN;
 
-    /* sum_counter() adds the occupancy of every L3 domain, so the
-     * denominator is the L3 of CPU 0 times the socket count, as in v2.1
-     * and intp; an --llc-size-bytes override is the whole denominator.
-     * Dividing by one socket's L3 read twice on a two-socket host. */
-    double total = (double)caps->llc_size_bytes;
-    if (!caps->llc_size_is_total && caps->num_sockets > 1)
-        total *= (double)caps->num_sockets;
-    double pct = (double)bytes / total * 100.0;
+    /* sum_counter() adds the occupancy of every L3 domain, and llc_size_bytes
+     * is the size of every L3 of the host, as in v2.1 and intp. It used to be
+     * the L3 of CPU 0 times the socket count, and an AMD EPYC has an L3 for
+     * each core complex (D34). */
+    double pct = (double)bytes / (double)caps->llc_size_bytes * 100.0;
     if (pct < 0.0)   pct = 0.0;
     if (pct > 100.0) pct = 100.0;
     return pct;

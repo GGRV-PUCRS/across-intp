@@ -67,21 +67,21 @@ byte-compatible with ebpf-ring.
 c-abi-cgroup reuses C-ABI's per-metric formulas and backend hierarchy; the only change is
 the *attribution scope*. When run with `--cgroup <path>` it attributes a single
 cgroup: cpu/blk/llcmr continuously (child-inclusive), mbw/llcocc via a resctrl
-mon_group re-scanned from `cgroup.procs` on a cadence, and netp via the
-container's network namespace. Without `--cgroup` it is byte-for-byte C-ABI.
+mon_group that takes in the cgroup's threads at every sample, and netp via the
+network namespaces of its processes. Without `--cgroup` it is byte-for-byte C-ABI.
 
 | Metric  | V2.1 (c-abi-cgroup) vs V2 (C-ABI)                                         |
 |---------|----------------------------------------------------------------------------|
-| netp    | per-cgroup via the container's netns (`/proc/<pid>/net/dev` for a cgroup PID), normalized by the **host** NIC speed = the cgroup's share of the physical link. Falls back to system-wide sysfs/procfs when the target shares the profiler's netns (`--net=host`, bare colocation) — that case needs eBPF (ebpf-core-cgroup). |
+| netp    | per-cgroup via the network namespaces of its processes (`/proc/<pid>/net/dev`, looked up again at every sample), normalized by the **host** NIC speed = the cgroup's share of the physical link. Falls back to system-wide sysfs/procfs when the target shares the profiler's netns (`--net=host`, bare colocation) — that case needs eBPF (ebpf-core-cgroup). |
 | **nets**| ≡ C-ABI, **always system-wide** — softirq CPU time (`/proc/stat`, `/proc/softirqs`) is host-global; no per-cgroup softirq counter exists without eBPF. The one metric the ebpf-core-cgroup variant (eBPF, per-cgroup) attributes that c-abi-cgroup cannot. |
 | **blk** | per-cgroup via cgroup v2 `io.stat` (rbytes+wbytes) ÷ self-detected disk-bandwidth ceiling, vs C-ABI's system-wide `io_ticks`. Falls back to C-ABI's diskstats/sysfs when no `--cgroup`. |
-| mbw     | per-cgroup via a resctrl **MBM mon_group** re-scanned from `cgroup.procs` on a cadence (tight at startup, then periodic — so late-spawned workers are picked up), vs C-ABI's socket-wide uncore IMC. System-wide when no `--cgroup`. |
+| mbw     | per-cgroup via a resctrl **MBM mon_group** that holds every thread of the cgroup and the ones below it, brought up to date at every sample, vs C-ABI's socket-wide uncore IMC. Unavailable from resctrl when the kernel refuses a thread, which then is in a control group of its own (D34). System-wide when no `--cgroup`. |
 | llcmr   | per-cgroup via `perf_event_open` cgroup mode (`PERF_FLAG_PID_CGROUP`, one LL$ loads/misses pair per online CPU), vs C-ABI's per-PID/system-wide perf. Falls back to C-ABI's HW_CACHE/raw counters when no `--cgroup`. |
-| llcocc  | per-cgroup via a resctrl **occupancy mon_group** re-scanned from `cgroup.procs` on a cadence, vs C-ABI's system-wide group. System-wide when no `--cgroup`. |
+| llcocc  | per-cgroup via a resctrl **occupancy mon_group**, the same group as for mbw, vs C-ABI's system-wide group. System-wide when no `--cgroup`. |
 | **cpu** | per-cgroup via cgroup v2 `cpu.stat` (usage_usec, hierarchical), vs C-ABI's `/proc/stat`. Falls back to per-PID/system procfs when no `--cgroup`. |
 
 So 6/7 metrics gain per-cgroup attribution (cpu/blk/llcmr continuous,
-mbw/llcocc resctrl-mon_group re-scanned on a cadence, netp via netns); `nets` stays
+mbw/llcocc by a resctrl mon_group updated at every sample, netp via netns); `nets` stays
 system-wide by construction (host-global softirq, no per-cgroup counter without
 eBPF). The first 7 TSV columns remain the canonical IntP fingerprint.
 

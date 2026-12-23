@@ -15,7 +15,8 @@ tests/unit/*.o
 
 # Binaries
 intp-ebpf-ring
-tests/unit/test-detect
+tests/unit/test-*
+!tests/unit/test-*.c
 
 # Editor scratch
 *~

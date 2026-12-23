@@ -128,8 +128,45 @@ const char *detect_cpu_model(void)
     return model;
 }
 
+/* The number N of a "cpu<N>" entry of /sys/devices/system/cpu, or -1. */
+static int cpu_entry(const char *name)
+{
+    if (strncmp(name, "cpu", 3) != 0 || !isdigit((unsigned char)name[3]))
+        return -1;
+    return atoi(name + 3);
+}
+
+int detect_count_sockets(const char *cpu_dir)
+{
+    DIR *d = opendir(cpu_dir);
+    if (!d) return 0;
+    long ids[256];
+    int n = 0;
+    struct dirent *e;
+    while ((e = readdir(d)) != NULL) {
+        if (cpu_entry(e->d_name) < 0) continue;
+        char path[320];
+        snprintf(path, sizeof(path), "%s/%.31s/topology/physical_package_id",
+                 cpu_dir, e->d_name);
+        long id = -1;
+        if (read_long_file(path, &id) != 0 || id < 0)
+            continue;                        /* offline, or no topology */
+        int k = 0;
+        while (k < n && ids[k] != id) k++;
+        if (k == n && n < (int)(sizeof(ids) / sizeof(ids[0]))) ids[n++] = id;
+    }
+    closedir(d);
+    return n;
+}
+
 int detect_num_sockets(void)
 {
+    int n = detect_count_sockets("/sys/devices/system/cpu");
+    if (n > 0) return n;
+
+    /* This used to be the only source, and cpuinfo_text() ends after about
+     * ten CPUs: a host that numbers the CPUs of one socket first had one
+     * socket (D34). */
     const char *txt = cpuinfo_text();
     int seen[128] = {0};
     int max = 0;
@@ -335,19 +372,19 @@ long detect_nic_speed_bps(const char *iface)
     return mbps * 1000000L / 8;   /* Mbps -> bytes/sec */
 }
 
-long detect_llc_size_bytes(void)
+/* The last-level cache of one CPU: its size, and the first CPU that shares
+ * it. Returns the level, or 0 when there is none to read. */
+static int cpu_llc(const char *base, long *bytes_out, int *first_cpu)
 {
-    const char *base = "/sys/devices/system/cpu/cpu0/cache";
     DIR *d = opendir(base);
     if (!d) return 0;
 
     int  best_level = 0;
-    long best_bytes = 0;
     struct dirent *e;
     while ((e = readdir(d)) != NULL) {
         if (strncmp(e->d_name, "index", 5) != 0) continue;
 
-        char path[320];
+        char path[384];
         snprintf(path, sizeof(path), "%s/%.63s/level", base, e->d_name);
         long lvl = 0;
         if (read_long_file(path, &lvl) < 0) continue;
@@ -365,36 +402,246 @@ long detect_llc_size_bytes(void)
         else if (*end == 'M' || *end == 'm') bytes *= 1024L * 1024L;
         else continue;
 
+        snprintf(path, sizeof(path), "%s/%.63s/shared_cpu_list", base, e->d_name);
+        if (read_first_line(path, raw, sizeof(raw)) < 0 ||
+            !isdigit((unsigned char)raw[0])) continue;
+
         best_level = (int)lvl;
-        best_bytes = bytes;
+        *bytes_out = bytes;
+        *first_cpu = atoi(raw);
     }
     closedir(d);
-    return best_bytes;
+    return best_level;
+}
+
+long detect_count_llc_bytes(const char *cpu_dir)
+{
+    DIR *d = opendir(cpu_dir);
+    if (!d) return 0;
+
+    int  best_level = 0;
+    long total = 0;
+    struct dirent *e;
+    while ((e = readdir(d)) != NULL) {
+        int cpu = cpu_entry(e->d_name);
+        if (cpu < 0) continue;
+        char base[288];
+        snprintf(base, sizeof(base), "%s/%.31s/cache", cpu_dir, e->d_name);
+        long bytes = 0;
+        int  first = -1;
+        int  level = cpu_llc(base, &bytes, &first);
+        if (level > best_level) {
+            /* A core without the last level, as the low-power cores of some
+             * laptops, does not count. */
+            best_level = level;
+            total = 0;
+        }
+        /* Each cache once, at the first CPU that shares it. */
+        if (level == best_level && first == cpu) total += bytes;
+    }
+    closedir(d);
+    return total;
+}
+
+long detect_llc_size_bytes(void)
+{
+    return detect_count_llc_bytes("/sys/devices/system/cpu");
+}
+
+/* ---- mbw ceiling ---------------------------------------------------------
+ *
+ * ceiling = populated memory channels, all sockets x configured MT/s x 8 B
+ *
+ * The code of v2 and v2.1 (D26, D35). The earlier one took every DIMM slot as
+ * a channel and gave MB/s for bytes/s, so without --mem-bw-max-bps mbw was
+ * far above 100 %.
+ *
+ * Channel sources, best first:
+ *   1. EDAC (no root): distinct (memory controller, channel) pairs whose
+ *      DIMM has a size;
+ *   2. dmidecode type 17 (root): populated DIMMs, capped at uncore_imc
+ *      boxes x sockets when two DIMMs share a channel;
+ *   3. uncore_imc boxes x sockets: every channel assumed populated;
+ *   4. 2 channels, the conservative fallback.
+ * The speed comes from dmidecode (root) or is the DDR4 default. */
+static char g_mbw_source[256] = "not detected";
+
+int detect_mbw_imc_boxes(const char *devices_dir)
+{
+    /* uncore_imc_<N> only: uncore_imc_free_running_<N> are pseudo PMUs over
+     * the same controllers. One PMU per box index covers every socket, so
+     * this is the channel count of one socket. */
+    DIR *d = opendir(devices_dir);
+    if (!d) return 0;
+    int n = 0;
+    struct dirent *e;
+    while ((e = readdir(d)) != NULL) {
+        const char *p = e->d_name;
+        if (strncmp(p, "uncore_imc_", 11) != 0 || !p[11]) continue;
+        p += 11;
+        while (isdigit((unsigned char)*p)) p++;
+        if (!*p) n++;
+    }
+    closedir(d);
+    return n;
+}
+
+int detect_mbw_edac_channels(const char *mc_dir)
+{
+    DIR *d = opendir(mc_dir);
+    if (!d) return 0;
+    int keys[512];
+    int n = 0;
+    int usable = 1;
+    struct dirent *e;
+    while (usable && (e = readdir(d)) != NULL) {
+        int mc;
+        char tail;
+        if (sscanf(e->d_name, "mc%d%c", &mc, &tail) != 1 || mc < 0) continue;
+        char mcpath[512];
+        snprintf(mcpath, sizeof(mcpath), "%s/%s", mc_dir, e->d_name);
+        DIR *m = opendir(mcpath);
+        if (!m) continue;
+        struct dirent *f;
+        while ((f = readdir(m)) != NULL) {
+            if (strncmp(f->d_name, "dimm", 4) != 0 &&
+                strncmp(f->d_name, "rank", 4) != 0)
+                continue;
+            char path[800];
+            char buf[128];
+            snprintf(path, sizeof(path), "%s/%s/size", mcpath, f->d_name);
+            if (read_first_line(path, buf, sizeof(buf)) < 0 || atol(buf) <= 0)
+                continue;
+            snprintf(path, sizeof(path), "%s/%s/dimm_location", mcpath,
+                     f->d_name);
+            int ch = -1;
+            const char *c = NULL;
+            if (read_first_line(path, buf, sizeof(buf)) == 0)
+                c = strstr(buf, "channel ");
+            if (!c || sscanf(c, "channel %d", &ch) != 1 || ch < 0) {
+                /* A DIMM with a size but no channel: the driver's layers
+                 * do not say which channels are populated. */
+                usable = 0;
+                break;
+            }
+            int key = mc * 1024 + ch;
+            int seen = 0;
+            for (int i = 0; i < n; i++) seen |= keys[i] == key;
+            if (!seen && n < (int)(sizeof(keys) / sizeof(keys[0])))
+                keys[n++] = key;
+        }
+        closedir(m);
+    }
+    closedir(d);
+    return usable ? n : 0;
+}
+
+int detect_mbw_parse_dmi(const char *text, long *speed_mt)
+{
+    /* `dmidecode -t 17` output: one "Memory Device" block per slot.
+     * "Size: 32 GB" marks a populated slot ("Size: No Module Installed" an
+     * empty one); "Volatile Size:" and friends are other fields.
+     * "Configured Clock Speed" is the label dmidecode < 3.1 printed for
+     * "Configured Memory Speed". */
+    int dimms = 0;
+    long speed = 0;
+    const char *line = text;
+    while (line && *line) {
+        const char *p = line;
+        while (*p == ' ' || *p == '\t') p++;
+        if (strncmp(p, "Size:", 5) == 0) {
+            p += 5;
+            while (*p == ' ') p++;
+            if (isdigit((unsigned char)*p)) dimms++;
+        } else if (strncmp(p, "Configured Memory Speed:", 24) == 0 ||
+                   strncmp(p, "Configured Clock Speed:", 23) == 0) {
+            long v = atol(strchr(p, ':') + 1);
+            if (v > speed) speed = v;
+        }
+        line = strchr(line, '\n');
+        if (line) line++;
+    }
+    if (speed_mt) *speed_mt = speed;
+    return dimms;
+}
+
+/* Whole output of `cmd`, NUL-terminated; NULL on failure. Caller frees. */
+static char *read_command(const char *cmd)
+{
+    FILE *f = popen(cmd, "r");
+    if (!f) return NULL;
+    size_t cap = 1 << 16;
+    size_t len = 0;
+    char *buf = malloc(cap);
+    while (buf) {
+        if (cap - len < 4096) {
+            char *nb = cap < (1 << 22) ? realloc(buf, cap * 2) : NULL;
+            if (!nb) break;
+            buf = nb;
+            cap *= 2;
+        }
+        size_t r = fread(buf + len, 1, cap - len - 1, f);
+        if (r == 0) break;
+        len += r;
+    }
+    pclose(f);
+    if (buf) buf[len] = '\0';
+    return buf;
 }
 
 long detect_memory_bandwidth_max_bps(void)
 {
+    int sockets = detect_num_sockets();
+    if (sockets < 1) sockets = 1;
+    int boxes = detect_mbw_imc_boxes("/sys/devices");
+    int edac  = detect_mbw_edac_channels("/sys/devices/system/edac/mc");
+    int dimms = 0;
+    long speed_mt = 0;
     if (geteuid() == 0) {
-        FILE *p = popen("dmidecode --type 17 2>/dev/null", "r");
-        if (p) {
-            long max_mt = 0;
-            int  channels = 0;
-            char line[256];
-            while (fgets(line, sizeof(line), p)) {
-                long mt = 0;
-                if (sscanf(line, " Configured Memory Speed: %ld MT/s", &mt) == 1 ||
-                    sscanf(line, " Speed: %ld MT/s", &mt) == 1) {
-                    if (mt > max_mt) max_mt = mt;
-                }
-                if (strstr(line, "Locator:") && !strstr(line, "Bank Locator"))
-                    channels++;
-            }
-            pclose(p);
-            if (max_mt > 0 && channels > 0)
-                return (long)max_mt * 8L * channels;
+        char *dmi = read_command("dmidecode -t 17 2>/dev/null");
+        if (dmi) {
+            dimms = detect_mbw_parse_dmi(dmi, &speed_mt);
+            free(dmi);
         }
     }
-    return 51200000000L;   /* DDR4-3200 dual channel default */
+
+    int channels;
+    char how[128];
+    if (edac > 0) {
+        channels = edac;
+        snprintf(how, sizeof(how), "EDAC");
+    } else if (dimms > 0 && boxes > 0 && dimms > boxes * sockets) {
+        channels = boxes * sockets;
+        snprintf(how, sizeof(how),
+                 "dmidecode: %d DIMMs, capped at %d uncore_imc x %d sockets",
+                 dimms, boxes, sockets);
+    } else if (dimms > 0) {
+        channels = dimms;
+        snprintf(how, sizeof(how), "dmidecode: %d DIMMs", dimms);
+    } else if (boxes > 0) {
+        channels = boxes * sockets;
+        snprintf(how, sizeof(how),
+                 "%d uncore_imc x %d sockets, population unknown", boxes,
+                 sockets);
+    } else {
+        channels = 2; /* conservative fallback */
+        snprintf(how, sizeof(how), "default, no EDAC, dmidecode or uncore_imc");
+    }
+
+    int speed_fallback = 0;
+    if (speed_mt <= 0) {
+        speed_mt = 2400; /* conservative DDR4 default */
+        speed_fallback = 1;
+    }
+    snprintf(g_mbw_source, sizeof(g_mbw_source),
+             "%d memory channels (%s) x %ld MT/s (%s) x 8 B", channels, how,
+             speed_mt, speed_fallback ? "DDR4 default" : "dmidecode");
+    return (long)channels * speed_mt * 1000000L * 8L;
+}
+
+const char *detect_memory_bandwidth_source(void)
+{
+    return g_mbw_source;
 }
 
 /* Interface of the IPv4 default route with the lowest metric in a
@@ -592,5 +839,6 @@ void print_capabilities(const system_capabilities_t *c, FILE *out)
     fprintf(out, "  default disk    %s\n",
             c->default_disk[0] ? c->default_disk : "(none)");
     fprintf(out, "  LLC size        %ld bytes\n", c->llc_size_bytes);
-    fprintf(out, "  mem BW max      %ld bytes/sec\n", c->mem_bw_max_bps);
+    fprintf(out, "  mem BW max      %ld bytes/sec (%s)\n", c->mem_bw_max_bps,
+            detect_memory_bandwidth_source());
 }

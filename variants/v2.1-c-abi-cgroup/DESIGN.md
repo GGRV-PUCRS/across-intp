@@ -175,6 +175,11 @@ once per `--interval`; transient spikes shorter than that are smoothed
 into the surrounding window. V0's SystemTap probes are event-driven and
 will catch them.
 
+A value is the mean over the time since its metric was last read. That is
+one interval, or more after a reading that failed. When the profiler itself
+is held up past the time of a sample, it leaves that sample out: the next
+one covers the whole gap, and the timestamps show it (D35).
+
 V2 cannot causally attribute interference between processes. resctrl
 gives per-`mon_group` byte counters but does not say *whose* requests
 hit *whose* cache lines. V0's kprobes can tag stack frames with the
@@ -197,19 +202,20 @@ wherever one exists:
 |---------|-------------------------------------------------------|-------------------------------------------|
 | cpu     | cgroup v2 `cpu.stat usage_usec` (continuous)          | `/proc/<pid>/stat` -> `/proc/stat`        |
 | blk     | cgroup v2 `io.stat` rbytes+wbytes (continuous)        | `/proc/diskstats` io_ticks (device %util) |
-| llcmr   | `perf_event_open` cgroup mode (`PERF_FLAG_PID_CGROUP`)| `perf_event_open(pid)`+`inherit=1` -> `(-1,cpu=0)` |
-| mbw     | resctrl mon_group, PIDs re-scanned from `cgroup.procs`| system-wide via mon_group                 |
-| llcocc  | resctrl mon_group, PIDs re-scanned from `cgroup.procs`| proxy from llcmr                          |
-| netp    | own netns `/proc/<pid>/net/dev`                       | `/sys/class/net/...` system-wide          |
+| llcmr   | `perf_event_open` cgroup mode (`PERF_FLAG_PID_CGROUP`)| one event per thread + `inherit=1` -> one per online CPU |
+| mbw     | resctrl mon_group, updated from `cgroup.threads`      | system-wide via mon_group                 |
+| llcocc  | resctrl mon_group, updated from `cgroup.threads`      | proxy from llcmr                          |
+| netp    | own network namespaces, `/proc/<pid>/net/dev`         | `/sys/class/net/...` system-wide          |
 | nets    | none -- softirq is host-global                        | always system-wide                        |
 
 The "continuous" backends (cpu, blk, llcmr cgroup mode) track the cgroup's
-current and future tasks with no re-scan. mbw/llcocc re-scan `cgroup.procs` on
-a cadence (every sample for the first few, then periodic --
-`resctrl_rescan_cgroup`) and re-assign the live member set to their mon_group,
-so tasks spawned after init (late-launched workers, cgroup migrations) are
-picked up; RMID fork-inheritance covers descendants between re-scans. `nets`
-has no per-cgroup source at all.
+current and future tasks with no re-scan. mbw/llcocc share one mon_group. At
+every sample `resctrl_rescan_cgroup` reads `cgroup.threads` of the cgroup and
+of the ones below it, adds the threads that the group lacks (late-launched
+workers, cgroup migrations) and gives back those that left the cgroup; what a
+member starts in between inherits its RMID. The kernel refuses a thread that is
+in a control group of its own, and mbw/llcocc are then unavailable from resctrl
+(D34). `nets` has no per-cgroup source at all.
 
 `--cgroup PATH` selects the cgroup for the continuous backends and seeds the
 resctrl mon_group / per-PID fallbacks from `cgroup.procs`.
@@ -221,7 +227,7 @@ per L3 instance on Intel, similar on AMD. Each `mon_group` consumes one
 RMID for the duration of its existence. V2 follows three rules:
 
 1. **One run, one RMID.** mbw and llcocc share a single mon_group named
-   `intp_v4_<pid>` rather than allocating two distinct groups.
+   `intp_v2_rdt_<pid>` rather than allocating two distinct groups.
 2. **Cleanup on signal.** SIGINT/SIGTERM trigger `metric_cleanup()` on
    every backend, which calls `resctrl_remove_mongroup()`.
 3. **Co-existence.** `resctrl_rmids_in_use()` is exposed for higher-level

@@ -31,7 +31,8 @@ OBJS = $(SRCS:.c=.o)
 
 TEST_SRCS = tests/test-detect.c tests/test-procutil.c \
             tests/test-backend-registry.c tests/test-target.c \
-            tests/test-perfev-alias.c
+            tests/test-perfev-alias.c tests/test-sim.c \
+            tests/test-counters.c tests/test-netp.c tests/test-resctrl.c
 TEST_BINS = $(TEST_SRCS:.c=)
 
 .PHONY: all clean tests run-tests integration-tests deb help
@@ -60,17 +61,27 @@ tests/test-procutil: tests/test-procutil.c $(TEST_DEPS)
 	$(CC) $(CFLAGS) -o $@ $^ $(LDFLAGS) $(LDLIBS)
 
 tests/test-backend-registry: tests/test-backend-registry.c $(TEST_DEPS_FULL)
-	$(CC) $(CFLAGS) -o $@ $^ $(LDFLAGS) $(LDLIBS)
+	$(CC) $(CFLAGS) -o $@ $(filter-out %.h,$^) $(LDFLAGS) $(LDLIBS)
 
-tests/test-target: tests/test-target.c $(TEST_DEPS_FULL)
-	$(CC) $(CFLAGS) -o $@ $^ $(LDFLAGS) $(LDLIBS)
+# The backends on simulated /proc and /sys files, in namespaces of their own.
+tests/test-sim tests/test-netp tests/test-target: %: %.c tests/sandbox.h $(TEST_DEPS_FULL)
+	$(CC) $(CFLAGS) -o $@ $(filter-out %.h,$^) $(LDFLAGS) $(LDLIBS)
+
+# Which perf events the backends open, and what they write to resctrl; the
+# test stands in for the kernel.
+tests/test-counters tests/test-resctrl: %: %.c tests/sandbox.h $(TEST_DEPS_FULL)
+	$(CC) $(CFLAGS) -o $@ $(filter-out %.h,$^) $(LDFLAGS) $(LDLIBS) -ldl
 
 # IMC CAS_COUNT alias resolution on the fake sysfs trees in tests/fixtures.
-tests/test-perfev-alias: tests/test-perfev-alias.c src/perfev.o
+tests/test-perfev-alias: tests/test-perfev-alias.c src/perfev.o src/procutil.o
 	$(CC) $(CFLAGS) -o $@ $^ $(LDFLAGS) $(LDLIBS)
 
-run-tests: tests
+tests/test-backend-registry tests/test-sim tests/test-counters \
+tests/test-resctrl: tests/clock.h
+
+run-tests: tests $(TARGET)
 	@for t in $(TEST_BINS); do echo "==> $$t"; ./$$t || exit 1; done
+	@echo "==> tests/cli.sh"; tests/cli.sh ./$(TARGET)
 
 # C38 integration tests (T1-T3): live multi-threaded / churning / nested-slice
 # targets. T1 and T2 run unprivileged (systemd --user scope); T3 needs root,

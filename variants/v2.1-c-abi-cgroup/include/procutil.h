@@ -40,6 +40,12 @@ int procutil_read_netdev(netdev_entry_t *entries, size_t max);
  * (per-container netp attribution). */
 int procutil_read_netdev_at(const char *path, netdev_entry_t *entries, size_t max);
 
+/* Every entry, however many: a host with many containers or a storage network
+ * has more than a fixed array holds (D34). *out is malloc'd and is NULL on
+ * failure. Return the count, or -1. */
+int procutil_read_all_netdev(const char *path, netdev_entry_t **out);
+int procutil_read_all_diskstats(diskstats_entry_t **out);
+
 /* Sum NET_TX and NET_RX softirq columns across all CPUs. */
 int procutil_read_net_softirqs(unsigned long *net_tx,
                                unsigned long *net_rx);
@@ -48,6 +54,14 @@ int procutil_read_net_softirqs(unsigned long *net_tx,
 int procutil_read_proc_stat(pid_t pid,
                             unsigned long *utime,
                             unsigned long *stime);
+
+/* The process (thread group) of a thread, from /proc/<id>/status; -1 when it
+ * cannot be read. */
+pid_t procutil_read_tgid(pid_t id);
+
+/* 1 when the process is there and /proc does not show it to this user (the
+ * mount option hidepid): what it uses cannot be read. 0 when it is gone. */
+int procutil_is_hidden(pid_t id);
 
 /* Read aggregate /proc/stat first line. total includes user+nice+sys+
  * idle+iowait+irq+softirq+steal+guest+guest_nice. */
@@ -91,14 +105,19 @@ int procutil_read_cgroup_procs_rec(const char *cgroup_path, pid_t *out, size_t m
  * TID or a multi-threaded workload's worker threads are never counted (C38). */
 int procutil_read_cgroup_threads_rec(const char *cgroup_path, pid_t *out, size_t max);
 
+/* The same processes and threads, however many. A list that cannot be read
+ * whole is a failure. *out is malloc'd, and may be NULL when there is none.
+ * Return the count, or -1. */
+int procutil_read_all_cgroup_procs(const char *cgroup_path, pid_t **out);
+int procutil_read_all_cgroup_threads(const char *cgroup_path, pid_t **out);
+
 /* List the TIDs of process `pid` from /proc/<pid>/task into out[] (up to max).
  * Returns the count; 0 if the process is gone. */
 int procutil_read_proc_tasks(pid_t pid, pid_t *out, size_t max);
 
-/* Read whitespace-separated IDs from <path> (a resctrl group's tasks file)
- * into out[] (up to max). Returns the count; 0 when the file cannot be
- * opened. (D27 item 9, port of intp 0.10.0.) */
-int procutil_read_id_file(const char *path, pid_t *out, size_t max);
+/* Read every ID of <path> (a resctrl group's tasks file). *out is malloc'd, and
+ * may be NULL when there is none. Returns the count, or -1. */
+int procutil_read_all_ids(const char *path, pid_t **out);
 
 /* IDs of want[] that are not in have[], written to out[] (up to max) in the
  * order of want[]. Sorts have[] in place. Returns the count. */

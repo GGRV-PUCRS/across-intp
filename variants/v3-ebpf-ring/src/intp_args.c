@@ -9,22 +9,6 @@
 #include <stdlib.h>
 #include <string.h>
 
-static int parse_pid_list(const char *spec, pid_t *out, int max)
-{
-    if (!spec || !out || max <= 0) return 0;
-    int n = 0;
-    const char *p = spec;
-    while (*p && n < max) {
-        char *end;
-        long v = strtol(p, &end, 10);
-        if (end == p || v <= 0) break;
-        out[n++] = (pid_t)v;
-        if (*end == ',') p = end + 1;
-        else             p = end;
-    }
-    return n;
-}
-
 void intp_args_usage(const char *prog, FILE *out)
 {
     fprintf(out,
@@ -32,7 +16,8 @@ void intp_args_usage(const char *prog, FILE *out)
         "\n"
         "Target selection:\n"
         "  --pids PID[,PID...]     monitor specific PIDs (default: system-wide)\n"
-        "  --cgroup PATH           monitor PIDs listed in <PATH>/cgroup.procs\n"
+        "  --cgroup PATH           monitor the processes that the cgroup and the ones\n"
+        "                          below it have at the start, and what they start\n"
         "\n"
         "Sampling:\n"
         "  --interval SECONDS      sampling interval (default 1.0)\n"
@@ -100,11 +85,7 @@ int intp_args_parse(int argc, char **argv, intp_args_t *out)
     while ((c = getopt_long(argc, argv, "h", long_opts, NULL)) != -1) {
         switch (c) {
         case O_PIDS:
-            out->num_pids = parse_pid_list(optarg, out->pids, INTP_MAX_PIDS);
-            if (out->num_pids == 0) {
-                fprintf(stderr, "invalid --pids '%s'\n", optarg);
-                return -1;
-            }
+            out->pid_list = optarg;
             break;
         case O_CGROUP:
             out->cgroup = optarg;

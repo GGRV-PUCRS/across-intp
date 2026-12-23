@@ -23,7 +23,7 @@ fi
 # not attributable to this profiler -- it false-failed on the RDT testbed
 # (pre=111 post=115) while teardown was provably clean (own programs went
 # 0 -> N -> 0). Names from V3.2's BPF object (no cg_skb/tp_schedlat here;
-# tp_sched_process_{fork,exit} are V3.2-specific), truncated to the
+# tp_sched_process_{fork,free} are V3.2-specific), truncated to the
 # kernel's 15-char BPF_OBJ_NAME_LEN where longer.
 INTP_PROG_RE='tp_net_dev_xmit|tp_netif_receiv|tp_block_rq|tp_cpu_runtime|tp_sched_process|tp_softirq_|perf_llc_'
 

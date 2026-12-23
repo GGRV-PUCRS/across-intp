@@ -50,17 +50,22 @@ figure changes.
 | v2/v2.1 ceiling counted the free-running IMC PMUs as channels | variants left to detect their own ceiling: v2 `mbw` of the SBAC-PAD campaign, v2.1 `mbw` of the JSA campaign (`resctrl_mbm`) | ceiling 1.5x too high: multiply by 1.5 | D26 |
 | `netp` denominator from an unrecorded interface, and the `nets` proxy counting bridge traffic more than once | JSA real-application class counts (`max(netp, nets) >= 10`) | worst case: web-search in containers activates 4 classes instead of 3; no other count changes | D27, items 3, 4 and 6 |
 | eBPF `cpu` credited at switch-out, the lump capped at 100 % | v3.2 `cpu` of the SBAC-PAD solo runs, where workers did not share CPUs; no JSA row | rep means of app06 and app10 read 27.6 and 28.9 where v2 reads 33 and 50; others within 1.1 points; per-second values come in bursts | D27, item 5 |
+| eBPF `cpu` filtered by the ID of the thread, not of the process | v3.2 `cpu` of `app12b_udp_veth` (SBAC-PAD), where iperf3 runs one thread per stream; no JSA row | reads 0 where v2 reads 33.9; with v2's value there, the r of `cpu` between v2 and v3.2 is 0.97 instead of 0.90 | D27, item 5, corrected by D35 |
 | SystemTap on-CPU start keyed by process, not thread | v1.1 `cpu` of the SBAC-PAD HiBench runs (multithreaded JVMs; v1.1 is not one of the paper's measured versions); no JSA row | reads 14.8 on average where v2 reads 30.4; the stress-ng rows are unaffected | D27, item 5 |
+| System-wide LL-cache events opened on CPU 0 only | v2 `llcmr` of the SBAC-PAD HiBench runs, the only published metric rows of v2 without a target; no JSA row | reads 14.1 on average where v0.2 and v3.2 read 24.6; the r with v3.2 is 0.43, and 0.87 between v0.2 and v3.2 | D27, item 1, corrected by D34 |
+| v2 counted the cache events of the main thread of each process | v2 `llcmr` of `app11b_tcp_veth` and of the pair `tcp_v_tcp_veth` (SBAC-PAD), where iperf3 runs one thread per stream; no JSA row | reads 0 where v3.2 reads 36 and 40; the r of `llcmr` between v2 and v3.2 is 0.995 instead of 0.96 without that application | D34, item 2 |
+| `netp` of v2 and v2.1 subtracted the sum over all interfaces | v2.1 `netp` of `app21_cs_imanalytics` in the KVM guest (JSA) | reads 99 for one sample each time the job's container restarts, eight per run; the median of a run, which the article uses, stays 0 | D34, item 3 |
+| `mbw` of the first sample always 0 in v3.x | v3.2 `mbw` means of the SBAC-PAD campaign; the JSA analysis drops the first sample | low by 1.1 % of its value in the solo runs and 2.4 % in HiBench | D34, item 8 |
+| The cache counters of v3.x take one sample per 1,000 events, and the kernel drops the samples over its limit. Not fixed | v3.3 `llcmr` of app11 and `membw_est` of app17 on the host (JSA) | app11 reads up to 2.1 times what v2.1 reads, in part from the misses of the programs of v3.3 themselves; the median `membw_est` of app17 is up to 34 % lower than that of v2.1; the other loads, the KVM guest and the conclusions are unaffected | D35 |
 
 The `mbw` factors scale magnitudes and point differences. A per-metric
 correlation and the sign of each delta do not change; a correlation over
 fingerprints that mix metrics does, and needs recomputing.
 
-A later audit on the same host (D27) fixed three more defects that leave
-the published rows unchanged: system-wide LL-cache events opened on CPU 0
-only (v2, v2.1; every banked metric row used a cgroup or PID target), the
-v3.x `llcocc` denominator on multi-socket hosts (the testbed has one
-socket), and the `netp` interface choice (row above). It also records
+A later audit on the same host (D27) fixed two more defects that leave the
+published rows unchanged: the v3.x `llcocc` denominator on multi-socket
+hosts (the testbed has one socket) and the `netp` interface choice (row
+above). It also records
 that the eBPF `cpu` of v3.x credited a task's time only when it was
 switched out (row above, now fixed; the JSA rows read as v2.1 because
 their workers shared CPUs), and v3.1, which has no published row, lost
@@ -80,6 +85,18 @@ D29 also records two guest effects that bear on
 in-guest LLC readings: v3.3 counts the guest's cache events in steps of
 100 000 per CPU, and the bench's LLC workloads size their buffer from the
 16 MiB L3 that QEMU advertises to the guest.
+
+The fixes of intp 0.11.0 are in v2, v2.1, v3, v3.2 and v3.3 (D34). Three of
+those defects reach published rows (those with D34 as their record in the
+table), and for one, the profiler in its own monitoring group, it is not
+known. The others need a host or a target that the campaigns did not have,
+such as several sockets, a CPU that is offline or a target that does not
+exist. D34 also records that the published `llcocc` of app10, 5 to 6 % in
+the JSA and 2 % in the SBAC-PAD campaign, is a lower bound: the L3 charges
+a line to the group that brought it in, and the harness starts the profiler
+after the load. Five more defects of the same five variants, found on the
+way, change no published row (D35). D35 also describes a limit of the eBPF
+cache counters that is not fixed and reaches two loads of the JSA (table).
 
 ### SBAC-PAD 2026 paper
 
@@ -765,9 +782,7 @@ byte-compatible with ebpf-ring.
 ```bash
 cd variants/v3.3-ebpf-core-cgroup
 make
-# system-wide / per-PID (like v3.2):
-sudo ./intp-ebpf-core-cgroup --pids <PID> --interval <seconds>
-# per-cgroup (child-inclusive) -- e.g. a container's cgroup:
+# per-cgroup (child-inclusive) -- e.g. a container's cgroup; --pids has no effect:
 sudo ./intp-ebpf-core-cgroup --cgroup /sys/fs/cgroup/<path> --interval <seconds>
 # container alias / VM guest:
 sudo ./intp-ebpf-core-cgroup --target-container /sys/fs/cgroup/<path> --interval <seconds>

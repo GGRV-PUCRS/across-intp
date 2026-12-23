@@ -24,9 +24,6 @@
 #include <unistd.h>
 #include <stdint.h>
 
-#define MBW_GROUP_PREFIX "intp_v2_mbw"
-#define RESCTRL_ROOT_SENTINEL "<root>"
-
 static long resolve_mem_bw_bps(void)
 {
     const intp_target_t *t = intp_target_get();
@@ -53,20 +50,15 @@ static int resctrl_probe(void)
 
 static int resctrl_init_(void)
 {
-    /* With explicit --pid: own mon_group scoped to those tasks.
-     * Without --pid: read the resctrl root group (system-wide) so a
+    /* With explicit --pid: a mon_group scoped to those tasks, shared with
+     * llcocc.c. Without --pid: read the resctrl root group (system-wide) so a
      * stress-ng co-runner on neighbouring CPUs is captured. */
     const intp_target_t *t = intp_target_get();
-    if (t && t->n_pids > 0) {
-        snprintf(mb.group, sizeof(mb.group), "%s_%d", MBW_GROUP_PREFIX, getpid());
-        if (resctrl_create_mongroup(mb.group) != 0) return -1;
-        resctrl_assign_pids(mb.group, t->pids, (size_t)t->n_pids);
-    } else {
-        snprintf(mb.group, sizeof(mb.group), "%s", RESCTRL_ROOT_SENTINEL);
-        if (resctrl_create_mongroup(mb.group) != 0) return -1;
-    }
+    if (resctrl_target_group_acquire(t->pids, (size_t)t->n_pids, t->cgroup_path,
+                                     mb.group, sizeof(mb.group)) != 0)
+        return -1;
     long b = resctrl_read_mbm_total(mb.group);
-    if (b < 0) return -1;
+    if (b < 0) { resctrl_target_group_release(); return -1; }
     mb.prev_bytes = b;
     mb.max_bps    = resolve_mem_bw_bps();
     mb.valid      = 1;
@@ -94,7 +86,7 @@ static int resctrl_read_(metric_sample_t *out, double interval_sec)
 static void resctrl_cleanup_(void)
 {
     if (mb.valid) {
-        resctrl_remove_mongroup(mb.group);
+        resctrl_target_group_release();
         mb.valid = 0;
     }
 }
@@ -146,7 +138,8 @@ static int pu_read(metric_sample_t *out, double interval_sec)
     uint64_t total = 0;
     for (int i = 0; i < pu.n_fds; i++) {
         uint64_t v = 0;
-        perfev_read(pu.fds[i], &v);
+        if (perfev_read(pu.fds[i], &v) != 0) return -1;  /* a partial sum
+                                                          * would wrap */
         total += v;
     }
     uint64_t delta = total - pu.prev_total;

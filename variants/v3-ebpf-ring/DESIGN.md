@@ -192,8 +192,10 @@ paths.
 
 ### 7.1 Tracking the fork tree
 
-The static `target_pids` array gets seeded with the PIDs the user
-passed via `--pids`. Real workloads almost never stay as a single TGID:
+The target is the list of `--pids` or the processes that `--cgroup` and
+the cgroups below it have at the start, up to 4096 (`src/target.c`). The
+static `target_pids` array gets the first 64 of them and
+`descendant_tgids` all of them. Real workloads almost never stay as a single TGID:
 stress-ng `--cache 24` forks 24 stressor children, HiBench's Spark
 launches one driver process plus per-task executor processes,
 HDFS DataNode forks worker processes at startup. Each child has a
@@ -213,21 +215,25 @@ be tracked.
 ebpf-ring maintains the fork tree in two passes:
 
 1. **Static seed at attach time** -- userspace walks
-   `/proc/<pid>/task/<tid>/children` recursively for every PID in
-   `cfg.target_pids` and writes each descendant TGID into the
-   `descendant_tgids` BPF hash map via `bpf_map_update_elem`. This
-   captures pre-existing forks that completed before profiler attach.
-   See `seed_descendants_from_proc()` in `src/intp.c`.
+   `/proc/<pid>/task/<tid>/children` recursively for every process of a
+   `--pids` target (a cgroup lists its processes itself) and writes each
+   TGID into the `descendant_tgids` BPF hash map. This captures
+   pre-existing forks that completed before profiler attach. It repeats
+   until it finds nothing new, and the program ends with an error if the
+   map cannot hold them all. See `target_track()` in `src/target.c`.
 
-2. **Dynamic tracking via tracepoint** -- a
-   `tracepoint:sched:sched_process_fork` BPF program runs on every
-   fork. It checks whether the parent's TGID is in either filter and,
-   if so, adds the child's TGID. A paired
-   `tracepoint:sched:sched_process_exit` removes thread-leader TGIDs
-   on process exit so the map doesn't grow unbounded (the gate is
-   `pid == tgid`, which only fires when the leader exits, i.e. at
-   true process exit). See `tp_sched_process_fork` /
-   `tp_sched_process_exit` in `src/intp.bpf.c`.
+2. **Dynamic tracking via tracepoints** -- the
+   `tp_btf/sched_process_fork` BPF program runs for every new task. When
+   the task is the first of a process (`pid == tgid`) and the TGID of the
+   task that starts it is in either filter, it adds the new TGID. A new
+   thread is left out: its process is in the filter already. A second
+   program, on `tp_btf/sched_process_free`, takes a TGID out when the
+   kernel frees the first task of the process. That comes after all of
+   its threads have ended and after its last switch, so a process counts
+   to its end, also when its first thread ends before the others or when
+   another thread calls `exec()`. See `tp_sched_process_fork` /
+   `tp_sched_process_free` in `src/intp.bpf.c`, and D35 for what was lost
+   with `sched_process_exit`.
 
 The order is deliberate: the BPF tracepoints attach first, so any
 fork that races with the userspace seed is captured by the dynamic
@@ -238,7 +244,8 @@ forked between `intp_bpf__attach()` returning and the
 The map is sized at 8192 entries -- sufficient for stress-ng
 (≤ 32 stressors), HiBench (≤ a few hundred Spark executor TGIDs after
 collapsing per-thread duplicates), and reasonable container densities.
-Threads of the parent share its TGID, so they don't consume map slots.
+Only processes take a slot. A process that finds none free does not
+count, and the program says so once on stderr.
 
 This shortcoming is shared with iprof per its DESIGN comparison
 (§5 below): iprof's PID filter is "limited / best-effort" because it
@@ -258,8 +265,11 @@ interface for those counters. ebpf-ring uses:
 - **resctrl** for hardware metrics (mbw via `mbm_total_bytes`, llcocc
   via `llc_occupancy`), summed across every `mon_L3_*` domain.
 
-One `mon_group` per ebpf-ring run (named `intp-v3`), PIDs written into its
-`tasks` file at start. On shutdown the group is removed.
+One `mon_group` per ebpf-ring run (named `intp-v3`), with every thread of
+the target written into its `tasks` file at start; what those start later
+inherits the group. mbw and llcocc read `--` when the kernel refuses a
+thread, which then is in a control group of its own (D34). On shutdown the
+group is removed.
 
 ## 9. Performance characteristics
 
@@ -536,11 +546,11 @@ documented in `docs/V3-OVERHEAD-FINDINGS.md`:
 
 2. **mbw silent clipping at 100%.** ebpf-ring's
    `resctrl_read_mbm_delta()` clips at 100% whenever
-   `bytes/sec > INTP_MEM_BW_MBPS`, and the bimodal discrete-outlier
-   pattern (96/80/64/48/32/16/0) is per-channel zero reads at
-   multiples of 12.5% (8 DDR5 channels). eBPF-CORE emits both `mbw_pct`
-   and `mbw_raw_mbps` so both failure modes are detectable; clipping
-   is opt-in via `--clip-mbw`.
+   `bytes/sec > INTP_MEM_BW_MBPS`. The discrete values of an idle host
+   (96/80/64/48/32/16/0) are steps of the byte counter over a ceiling
+   that the binary detected 10^6 too low (D35, item 5). eBPF-CORE emits
+   both `mbw_pct` and `mbw_raw_mbps`, so both are visible; clipping is
+   opt-in via `--clip-mbw`.
 
 3. **`perf stat -e sched:sched_switch` under-reports by 3 orders of
    magnitude** when a BPF program is attached to the same tracepoint.

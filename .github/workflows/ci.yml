@@ -110,10 +110,13 @@ jobs:
             echo "::endgroup::"
           done
 
-      - name: Unit tests (v3.2, v3.3)
+      # As root: Ubuntu 24.04 refuses other users the namespaces in which the
+      # tests simulate /proc and /sys, and those tests would be skipped.
+      - name: Unit tests (v3, v3.2, v3.3)
         run: |
-          make -C variants/v3.2-ebpf-core test-unit
-          make -C variants/v3.3-ebpf-core-cgroup test-unit
+          sudo make -C variants/v3-ebpf-ring test-unit
+          sudo make -C variants/v3.2-ebpf-core test-unit
+          sudo make -C variants/v3.3-ebpf-core-cgroup test-unit
 
       # Loads every program through the verifier on the runner's kernel,
       # attaches, runs a few seconds and checks nothing leaks.

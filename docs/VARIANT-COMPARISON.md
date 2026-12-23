@@ -453,12 +453,12 @@ overridden with `--disk-bw-max-bps`; `llcmr` opens `perf_event_open` in cgroup
 mode (`PERF_FLAG_PID_CGROUP`), one LL-cache loads/misses pair per online CPU,
 summed. These three are **continuous and child-inclusive**: tasks the container
 spawns after the profiler starts are counted with no PID re-scan. `netp` reads
-the container's own netns view (`/proc/<pid>/net/dev` for a cgroup PID),
+the network namespaces of the container's processes (`/proc/<pid>/net/dev`),
 normalized by the host NIC speed = the cgroup's share of the physical link.
-`mbw` and `llcocc` scope a resctrl mon_group to the cgroup's PIDs,
-**re-scanned from `cgroup.procs`** on a cadence (tight at startup, then
-periodic -- `resctrl_rescan_cgroup`) so late-spawned workers are picked up;
-RMID fork-inheritance covers descendants between re-scans.
+`mbw` and `llcocc` scope a resctrl mon_group to the cgroup's threads,
+**re-scanned from `cgroup.threads`** at every sample
+(`resctrl_rescan_cgroup`) so late-spawned workers are picked up; RMID
+fork-inheritance covers descendants between re-scans.
 
 **`nets` stays system-wide -- by construction.** Softirq CPU time
 (`/proc/stat`, `/proc/softirqs`) is host-global, and there is no per-cgroup
@@ -480,8 +480,8 @@ system-wide -- host-global softirq has no per-cgroup counter without eBPF, so a
 container's network-softirq share is not isolated; (2) per-cgroup `netp` needs
 the container to own its netns (default for LXC/Docker) -- `--net=host` or bare
 colocated processes sharing the host netns fall back to system-wide; (3)
-`mbw`/`llcocc` re-scan `cgroup.procs` on a cadence, so a worker that both
-spawns and exits entirely between re-scans is missed (rare). `io.stat` is
+`mbw`/`llcocc` re-scan the cgroup's threads at every sample, so a task that
+enters the cgroup from outside and exits between two samples is missed (rare). `io.stat` is
 non-recursive in cgroup v2, so
 targeting a container's top cgroup attributes I/O charged at that level.
 
@@ -603,9 +603,9 @@ prometheus` are also offered.
 | llcocc | resctrl `llc_occupancy` (per-domain sum)                                   |
 
 In-kernel PID filtering is done via a single-entry `BPF_MAP_TYPE_ARRAY`
-config (`target_pids[INTP_MAX_PIDS=64]` + `system_wide` flag) so events
-for non-target PIDs are never reserved in the ring buffer (DESIGN.md
-section 7).
+config (`target_pids[INTP_MAX_PIDS=64]` + `system_wide` flag) and a hash
+of the target's processes and what they start, so events for non-target
+PIDs are never reserved in the ring buffer (DESIGN.md section 7).
 
 **Measurement fidelity.**
 
