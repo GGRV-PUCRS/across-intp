@@ -893,6 +893,9 @@ int main(int argc, char **argv)
     int mbw_warned = 0;
     struct intp_counters prev_g = {0}, cur_g = {0};
     struct intp_counters prev_c = {0}, cur_c = {0};
+    /* The first interval starts here, with everything open (D34). The sources
+     * are read in the order of the loop, each the first value of its delta. */
+    struct timespec start, prev_t, now_t;
     if (read_global_aggregate(skel, &prev_g) != 0) {
         fprintf(stderr, "failed to read agg_global: %s\n", strerror(errno));
         resctrl_destroy_group(rg);
@@ -901,6 +904,8 @@ int main(int argc, char **argv)
     }
     if (have_cgroup)
         read_per_cgroup_aggregate(skel, cfg.target_cgid, &prev_c);
+    clock_gettime(CLOCK_MONOTONIC, &start);
+    prev_t = start;
 
     unsigned long long tap_prev = 0;
     int tap_ok = 0;
@@ -942,9 +947,7 @@ int main(int argc, char **argv)
                             "psi_mem will read '--'\n", psi_mem_path);
     }
 
-    struct timespec start, prev_t, now_t;
-    clock_gettime(CLOCK_MONOTONIC, &start);
-    prev_t = start;
+    if (rg) (void)resctrl_read_mbm_delta(rg, &caps, args.interval_sec);
 
     while (g_running) {
         struct timespec wait = {

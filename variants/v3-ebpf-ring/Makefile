@@ -138,8 +138,15 @@ $(BINARY): $(USER_OBJS)
 	@echo "  LD       $@"
 	@$(CC) $(LDFLAGS) $^ $(LDLIBS) -o $@
 
-test: $(BINARY)
+# A resctrl tree for tests/integration/test-simulated.sh.
+SIM         := tests/integration/simresctrl.so
+
+$(SIM): tests/integration/simresctrl.c
+	@$(CC) $(CFLAGS) -shared -fPIC -o $@ $< -ldl
+
+test: $(BINARY) $(SIM)
 	@bash tests/integration/test-load-attach.sh
+	@BIN=./$(BINARY) bash tests/integration/test-simulated.sh
 
 test-unit:
 	@$(UNIT_CC) -o tests/unit/test-detect \
@@ -155,12 +162,11 @@ test-unit:
 	  tests/unit/test-cache-counters.c $(SRC_DIR)/cache_counters.c -ldl
 	@./tests/unit/test-cache-counters
 
-test-full: $(BINARY) test-unit
-	@bash tests/integration/test-load-attach.sh
+test-full: test-unit test
 	@bash tests/integration/test-metrics-accuracy.sh
 	@bash tests/integration/test-overhead.sh
 
 clean:
 	rm -f $(BPF_OBJ) $(BPF_SKEL) $(VMLINUX_H)
 	rm -f $(USER_OBJS) $(BINARY)
-	rm -f tests/unit/*.o $(patsubst %.c,%,$(wildcard tests/unit/test-*.c))
+	rm -f tests/unit/*.o $(patsubst %.c,%,$(wildcard tests/unit/test-*.c)) $(SIM)

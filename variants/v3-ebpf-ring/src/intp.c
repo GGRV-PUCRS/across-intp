@@ -585,9 +585,15 @@ int main(int argc, char **argv)
     signal(SIGTERM, on_signal);
     setvbuf(stdout, NULL, _IOLBF, 0);
 
+    /* The first interval starts with everything open (D34): the events since
+     * the programs were attached are not part of it, and its bandwidth is the
+     * difference to this first reading. */
     struct timespec start, tick;
+    ring_buffer__consume(rb);
+    memset(&state, 0, sizeof(state));
     clock_gettime(CLOCK_MONOTONIC, &start);
     tick = start;
+    if (rg) (void)resctrl_read_mbm_delta(rg, &caps, args.interval_sec);
 
     const long interval_ms = (long)(args.interval_sec * 1000.0);
     const int  poll_ms     = interval_ms < 200 ? (int)interval_ms : 200;

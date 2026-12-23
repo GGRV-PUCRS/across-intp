@@ -592,12 +592,18 @@ int main(int argc, char **argv)
     /* ------- main polling loop ------- */
     int mbw_warned = 0;
     struct intp_counters prev = {0}, cur = {0};
+    /* The first interval starts here, with everything open (D34). The sources
+     * are read in the order of the loop, each the first value of its delta. */
+    struct timespec start, prev_t, now_t;
     if (read_global_aggregate(skel, &prev) != 0) {
         fprintf(stderr, "failed to read agg_global: %s\n", strerror(errno));
         resctrl_destroy_group(rg);
         intp_agg_bpf__destroy(skel);
         return 1;
     }
+    clock_gettime(CLOCK_MONOTONIC, &start);
+    prev_t = start;
+
     /* ---- VM-portable init (--portable-metrics, C26 / F7 v3.2). SYSTEM-WIDE PSI
      * paths; seed prev so the first sample yields a real delta. ---- */
     unsigned long long p_psi_cpu = 0, p_psi_mem = 0, p_psi_io = 0,
@@ -613,9 +619,7 @@ int main(int argc, char **argv)
                             "-- schedlat will read '--'\n");
     }
 
-    struct timespec start, prev_t, now_t;
-    clock_gettime(CLOCK_MONOTONIC, &start);
-    prev_t = start;
+    if (rg) (void)resctrl_read_mbm_delta(rg, &caps, args.interval_sec);
 
     while (g_running) {
         struct timespec wait = {
