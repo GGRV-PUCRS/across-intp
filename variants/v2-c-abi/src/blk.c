@@ -42,15 +42,21 @@ static struct {
     unsigned long prev_io_ticks;
 } ds;
 
-static unsigned long sum_io_ticks(const char *target)
+/* The busy time of the target, or of every whole device, in ms. Returns -1
+ * when it cannot be read: taken as 0, all that the disk had counted since the
+ * host started came back in the next sample, which read 99 (D35). */
+static int sum_io_ticks(const char *target, unsigned long *out)
 {
     diskstats_entry_t *entries;
     int n = procutil_read_all_diskstats(&entries);
+    int found = n > 0 && !target[0];
     unsigned long sum = 0;
     for (int i = 0; i < n; i++) {
         if (target[0]) {
-            if (strcmp(entries[i].name, target) == 0)
+            if (strcmp(entries[i].name, target) == 0) {
                 sum = entries[i].io_ticks;
+                found = 1;
+            }
             continue;
         }
         if (is_virtual(entries[i].name) || is_partition(entries[i].name))
@@ -58,7 +64,8 @@ static unsigned long sum_io_ticks(const char *target)
         sum += entries[i].io_ticks;
     }
     free(entries);
-    return sum;
+    *out = sum;
+    return found ? 0 : -1;
 }
 
 static int diskstats_probe(void)
@@ -75,7 +82,7 @@ static int diskstats_init(void)
     } else {
         ds.target[0] = '\0';   /* aggregate */
     }
-    ds.prev_io_ticks = sum_io_ticks(ds.target);
+    if (sum_io_ticks(ds.target, &ds.prev_io_ticks) != 0) return -1;
     ds.valid = 1;
     return 0;
 }
@@ -83,7 +90,8 @@ static int diskstats_init(void)
 static int diskstats_read(metric_sample_t *out, double interval_sec)
 {
     if (!ds.valid || interval_sec <= 0) return -1;
-    unsigned long ticks = sum_io_ticks(ds.target);
+    unsigned long ticks;
+    if (sum_io_ticks(ds.target, &ticks) != 0) return -1;
     long delta = (long)(ticks - ds.prev_io_ticks);
     ds.prev_io_ticks = ticks;
     double interval_ms = interval_sec * 1000.0;
@@ -126,17 +134,19 @@ static int sysfs_probe(void)
     return 0;
 }
 
-static unsigned long read_sysfs_io_ticks(const char *path)
+static int read_sysfs_io_ticks(const char *path, unsigned long *out)
 {
     FILE *f = fopen(path, "r");
-    if (!f) return 0;
+    if (!f) return -1;
     /* The 10th field is io_ticks. The 9th, which this returned, is the number
      * of requests in flight (D35). */
     unsigned long v[10];
     int n = 0;
     while (n < 10 && fscanf(f, "%lu", &v[n]) == 1) n++;
     fclose(f);
-    return n == 10 ? v[9] : 0;
+    if (n < 10) return -1;
+    *out = v[9];
+    return 0;
 }
 
 static int sysfs_init(void)
@@ -149,7 +159,7 @@ static int sysfs_init(void)
         return -1;
     }
     if (detect_disk_path(sb.path, sizeof(sb.path), dev, "stat") != 0) return -1;
-    sb.prev_io_ticks = read_sysfs_io_ticks(sb.path);
+    if (read_sysfs_io_ticks(sb.path, &sb.prev_io_ticks) != 0) return -1;
     sb.valid = 1;
     return 0;
 }
@@ -157,7 +167,8 @@ static int sysfs_init(void)
 static int sysfs_read(metric_sample_t *out, double interval_sec)
 {
     if (!sb.valid || interval_sec <= 0) return -1;
-    unsigned long ticks = read_sysfs_io_ticks(sb.path);
+    unsigned long ticks;
+    if (read_sysfs_io_ticks(sb.path, &ticks) != 0) return -1;
     long delta = (long)(ticks - sb.prev_io_ticks);
     sb.prev_io_ticks = ticks;
     double interval_ms = interval_sec * 1000.0;

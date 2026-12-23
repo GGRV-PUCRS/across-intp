@@ -17,6 +17,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/resource.h>
 #include <unistd.h>
 
 #define ASSERT(cond)                                                    \
@@ -46,6 +47,17 @@ static double sample(metric_t *m)
 
 static int near(double a, double b) { return fabs(a - b) < 0.01; }
 
+/* No descriptor is left for a while, so that no file can be read. */
+static void out_of_files(int on)
+{
+    static struct rlimit was;
+    struct rlimit none;
+    if (on) getrlimit(RLIMIT_NOFILE, &was);
+    none = was;
+    none.rlim_cur = 0;
+    setrlimit(RLIMIT_NOFILE, on ? &none : &was);
+}
+
 /* 80 loop devices, as a host with many snaps has, and then two disks. */
 static void put_diskstats(unsigned sda, unsigned sdb)
 {
@@ -70,11 +82,26 @@ static int test_many_disks(void)
     put_diskstats(1200, 5100);
     ASSERT(near(sample(m), 30.0));
 
+    /* One reading fails: 400 ms of the next 2 s, not all that the disks have
+     * counted (D35). */
+    out_of_files(1);
+    ASSERT(isnan(sample(m)));
+    out_of_files(0);
+    put_diskstats(1500, 5200);
+    ASSERT(near(sample(m), 20.0));
+
     intp_target_t t = { .disk = "sdb" };
     intp_target_set(&t);
     ASSERT(start(m, "diskstats") != NULL);
-    put_diskstats(1900, 5200);
+    put_diskstats(1900, 5300);
     ASSERT(near(sample(m), 10.0));
+
+    /* Its line is not there for a while. */
+    ASSERT(sandbox_write("/proc/diskstats",
+                         "8 0 sda 1 0 2 3 4 0 5 6 0 1900 7 0 0 0 0\n") == 0);
+    ASSERT(isnan(sample(m)));
+    put_diskstats(1900, 5900);
+    ASSERT(near(sample(m), 30.0));
     return 0;
 }
 
@@ -144,6 +171,12 @@ static int test_partition(void)
     ASSERT(sandbox_write("/tmp/dev/sda/sda1/stat",
                          "1 0 2 3 4 0 5 6 3 1200 7\n") == 0);
     ASSERT(near(sample(m), 20.0));
+    out_of_files(1);
+    ASSERT(isnan(sample(m)));
+    out_of_files(0);
+    ASSERT(sandbox_write("/tmp/dev/sda/sda1/stat",
+                         "1 0 2 3 4 0 5 6 0 1500 7\n") == 0);
+    ASSERT(near(sample(m), 15.0));
     return 0;
 }
 
