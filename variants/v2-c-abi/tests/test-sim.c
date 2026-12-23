@@ -12,6 +12,7 @@
 #include "sandbox.h"
 
 #include <math.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -136,12 +137,67 @@ static int test_partition(void)
     return 0;
 }
 
+/* Two processes, in place of two that run. */
+static pid_t busy, idle;
+
+static int put_processes(unsigned long total, unsigned long busy_used,
+                         unsigned long idle_used)
+{
+    char path[64], text[256];
+    const pid_t p[2] = { busy, idle };
+    const unsigned long used[2] = { busy_used, idle_used };
+    snprintf(text, sizeof(text), "cpu  %lu 0 0 0 0 0 0 0 0 0\n", total);
+    ASSERT(sandbox_write("/proc/stat", text) == 0);
+    for (int i = 0; i < 2; i++) {
+        snprintf(path, sizeof(path), "/proc/%d/stat", (int)p[i]);
+        snprintf(text, sizeof(text), "%d (x) S 1 1 1 0 -1 0 0 0 0 0 %lu 0 0 0\n",
+                 (int)p[i], used[i]);
+        if (used[i]) ASSERT(sandbox_write(path, text) == 0);
+        else         umount2(path, MNT_DETACH);
+    }
+    return 0;
+}
+
+/* One process of a list ends: the CPU time of the others still counts. */
+static int test_process_ends(void)
+{
+    char path[64];
+    busy = fork();
+    if (busy == 0) { pause(); _exit(0); }
+    idle = fork();
+    if (idle == 0) { pause(); _exit(0); }
+    ASSERT(busy > 0 && idle > 0 && sandbox_file("/proc/stat", "") == 0);
+    snprintf(path, sizeof(path), "/proc/%d/stat", (int)busy);
+    ASSERT(sandbox_file(path, "") == 0);
+    snprintf(path, sizeof(path), "/proc/%d/stat", (int)idle);
+    ASSERT(sandbox_file(path, "") == 0);
+
+    intp_target_t t = { .pids = { idle, busy }, .n_pids = 2 };
+    intp_target_set(&t);
+    ASSERT(put_processes(10000, 500, 4000) == 0);
+    metric_t *m = start(metric_cpu(), "procfs_pid");
+    ASSERT(m != NULL);
+    ASSERT(put_processes(11000, 700, 4100) == 0);
+    ASSERT(near(sample(m), 30.0));
+
+    kill(idle, SIGKILL);
+    waitpid(idle, NULL, 0);
+    ASSERT(put_processes(12000, 950, 0) == 0);
+    ASSERT(near(sample(m), 25.0));
+    ASSERT(put_processes(13000, 1150, 0) == 0);
+    ASSERT(near(sample(m), 20.0));
+    kill(busy, SIGKILL);
+    waitpid(busy, NULL, 0);
+    return 0;
+}
+
 int main(void)
 {
     static const struct { const char *name; int (*fn)(void); } cases[] = {
         { "many disks", test_many_disks },
         { "many interfaces", test_many_interfaces },
         { "partition", test_partition },
+        { "process that ends", test_process_ends },
     };
     int n = (int)(sizeof(cases) / sizeof(cases[0])), skipped = 0;
     for (int i = 0; i < n; i++) {

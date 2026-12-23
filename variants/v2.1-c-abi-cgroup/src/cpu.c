@@ -23,7 +23,7 @@
 
 static struct {
     int valid;
-    unsigned long sum_proc_jiffies;   /* utime+stime summed across PIDs */
+    unsigned long jiffies[INTP_MAX_PIDS];   /* utime+stime, by PID */
     unsigned long total_jiffies;
 } pid_state;
 
@@ -96,7 +96,11 @@ static int cpu_cgroup_read(metric_sample_t *out, double interval_sec)
     unsigned long long now = 0;
     if (cpu_cgroup_usage(t->cgroup_path, &now) != 0) return -1;
 
-    double d_usec = (double)(now - cg_state.usage_usec);
+    /* A cgroup that was removed and created again, as when a service
+     * restarts, counts from zero: the plain difference wrapped, and cpu read
+     * 100 for one sample (D34). */
+    double d_usec = (double)(now >= cg_state.usage_usec
+                                 ? now - cg_state.usage_usec : now);
     cg_state.usage_usec = now;
 
     /* % of total machine CPU over the window -- same normalization basis as
@@ -129,21 +133,27 @@ static int cpu_pid_probe(void)
     return (t && t->n_pids > 0) ? 0 : -1;
 }
 
-static unsigned long sum_pid_jiffies(void)
+/* CPU time that the target's processes used since the last call. Taken
+ * process by process: over their sum, one that ends hides the others (D34). */
+static unsigned long pid_jiffies_used(void)
 {
     const intp_target_t *t = intp_target_get();
-    unsigned long sum = 0;
+    unsigned long used = 0;
     for (int i = 0; i < t->n_pids; i++) {
         unsigned long u = 0, s = 0;
-        if (procutil_read_proc_stat(t->pids[i], &u, &s) == 0)
-            sum += (u + s);
+        if (procutil_read_proc_stat(t->pids[i], &u, &s) != 0)
+            continue;                               /* ended */
+        if (u + s > pid_state.jiffies[i])
+            used += u + s - pid_state.jiffies[i];
+        pid_state.jiffies[i] = u + s;
     }
-    return sum;
+    return used;
 }
 
 static int cpu_pid_init(void)
 {
-    pid_state.sum_proc_jiffies = sum_pid_jiffies();
+    memset(&pid_state, 0, sizeof(pid_state));
+    (void)pid_jiffies_used();
     if (procutil_read_stat_total(&pid_state.total_jiffies, NULL) != 0)
         return -1;
     pid_state.valid = 1;
@@ -155,17 +165,15 @@ static int cpu_pid_read(metric_sample_t *out, double interval_sec)
     (void)interval_sec;
     if (!pid_state.valid) return -1;
 
-    unsigned long pj = sum_pid_jiffies();
+    unsigned long dpj = pid_jiffies_used();
     unsigned long tj = 0;
     if (procutil_read_stat_total(&tj, NULL) != 0) return -1;
 
-    long dpj = (long)(pj - pid_state.sum_proc_jiffies);
     long dtj = (long)(tj - pid_state.total_jiffies);
-    pid_state.sum_proc_jiffies = pj;
-    pid_state.total_jiffies    = tj;
+    pid_state.total_jiffies = tj;
 
     double v = 0.0;
-    if (dtj > 0 && dpj >= 0)
+    if (dtj > 0)
         v = ((double)dpj / (double)dtj) * 100.0 *
             (double)(intp_target_get()->n_pids ? 1 : 1);
     /* Per-PID fraction is relative to all CPUs; scale by num_cores so the
