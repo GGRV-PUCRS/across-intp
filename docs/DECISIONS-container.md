@@ -1463,6 +1463,11 @@ cell), its medians in Incus are within 2 points of those on bare metal for
 `mbw` and within 1 point for `llcocc`, except app10, where `llcocc` is 15 against
 11; v3.3 reads 16 against 11 there.
 
+The defect was then reproduced on that host, with six threads that read memory
+in an Incus container. The v2.1 of v0.2.0 reads 0 for both metrics. In the same
+container and under the same load, the v2.1 of v0.2.7 reads `mbw` 44.9 and
+`llcocc` 62.8, and its v3.3 reads 43.0 and 64.7.
+
 **Fix.**
 - `schedlat` (schedstat backend) and `psp` enumerate TIDs: `cgroup.threads`
   over the cgroup subtree (`procutil_read_cgroup_threads_rec()`, same traversal
