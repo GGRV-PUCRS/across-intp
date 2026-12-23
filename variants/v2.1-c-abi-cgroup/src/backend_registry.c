@@ -6,13 +6,19 @@
  */
 
 #include "backend.h"
+#include "detect.h"
 #include "intp.h"
+#include "procutil.h"
 
 #include <dirent.h>
+#include <errno.h>
+#include <limits.h>
 #include <math.h>
+#include <net/if.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 static intp_target_t g_target;
 
@@ -150,15 +156,16 @@ metric_t **intp_portable_metrics(int *n_out)
 int intp_parse_pid_list(const char *spec, pid_t *out, int max)
 {
     if (!spec || !out || max <= 0) return 0;
+    static const char sep[] = ", \t\n";
+    const char *p = spec + strspn(spec, sep);
     int n = 0;
-    const char *p = spec;
     while (*p && n < max) {
         char *end;
         long v = strtol(p, &end, 10);
-        if (end == p || v <= 0) break;
+        if (end == p || v <= 0 || v > INT_MAX || (*end && !strchr(sep, *end)))
+            return 0;
         out[n++] = (pid_t)v;
-        if (*end == ',') p = end + 1;
-        else             p = end;
+        p = end + strspn(end, sep);
     }
     return n;
 }
@@ -188,4 +195,68 @@ int intp_find_pids_by_comm(const char *comm, pid_t *out, int max)
     }
     closedir(d);
     return n;
+}
+
+/* Add the process that `id` names, once. The ID may be that of a thread, and a
+ * list may name one process twice, whose use then counted twice. */
+static int add_process(intp_target_t *t, pid_t id)
+{
+    pid_t pid = procutil_read_tgid(id);
+    if (pid <= 0) return procutil_is_hidden(id) ? -EACCES : -ESRCH;
+    for (int i = 0; i < t->n_pids; i++)
+        if (t->pids[i] == pid) return 0;
+    if (t->n_pids >= INTP_MAX_PIDS) return -E2BIG;
+    t->pids[t->n_pids++] = pid;
+    return 0;
+}
+
+int intp_target_set_processes(intp_target_t *t, const pid_t *ids, int n)
+{
+    t->n_pids = 0;
+    for (int i = 0; i < n; i++) {
+        int rc = add_process(t, ids[i]);
+        if (rc && rc != -ESRCH) return rc;
+        /* One that just ended is no reason to refuse the others. */
+        if (rc) fprintf(stderr, "no such process: %d\n", (int)ids[i]);
+    }
+    return t->n_pids > 0 ? 0 : -ESRCH;
+}
+
+int intp_target_set_cgroup(intp_target_t *t, const char *path)
+{
+    char procs[480];                    /* leaves room for longer file names */
+    if ((size_t)snprintf(procs, sizeof(procs), "%s/cgroup.procs", path) >=
+        sizeof(procs))
+        return -ENAMETOOLONG;
+    if (access(procs, F_OK) != 0) return -ENOENT;
+    /* Under the no-internal-processes rule the cgroup of a container (incus
+     * ".lxc", systemd init.scope) lists no PID of its own, so the PIDs come from
+     * the whole subtree. Most backends read the cgroup itself. */
+    t->cgroup_path = path;
+    t->n_pids = procutil_read_cgroup_procs_rec(path, t->pids, INTP_MAX_PIDS);
+    return 0;
+}
+
+const char *intp_iface_name(const char *name, char *buf)
+{
+    return strlen(name) < IF_NAMESIZE &&
+           if_indextoname(if_nametoindex(name), buf) ? buf : NULL;
+}
+
+static int have_disk(const char *name)
+{
+    char path[PATH_MAX];
+    if (!*name || *name == '.' || strchr(name, '!')) return 0;
+    return detect_disk_path(path, sizeof(path), name, "") == 0 &&
+           access(path, F_OK) == 0;
+}
+
+const char *intp_disk_name(const char *name)
+{
+    static char real[PATH_MAX];
+    if (strncmp(name, "/dev/", 5) != 0) return have_disk(name) ? name : NULL;
+    if (!realpath(name, real) || strncmp(real, "/dev/", 5) != 0) return NULL;
+    if (have_disk(real + 5)) return real + 5;
+    name = strrchr(real, '/') + 1;      /* /dev/block/sda */
+    return have_disk(name) ? name : NULL;
 }

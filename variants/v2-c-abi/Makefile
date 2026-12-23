@@ -63,11 +63,8 @@ tests/test-procutil: tests/test-procutil.c $(TEST_DEPS)
 tests/test-backend-registry: tests/test-backend-registry.c $(TEST_DEPS_FULL)
 	$(CC) $(CFLAGS) -o $@ $^ $(LDFLAGS) $(LDLIBS)
 
-tests/test-target: tests/test-target.c $(TEST_DEPS_FULL)
-	$(CC) $(CFLAGS) -o $@ $^ $(LDFLAGS) $(LDLIBS)
-
 # The backends on simulated /proc and /sys files, in namespaces of their own.
-tests/test-sim tests/test-netp: %: %.c tests/sandbox.h $(TEST_DEPS_FULL)
+tests/test-sim tests/test-netp tests/test-target: %: %.c tests/sandbox.h $(TEST_DEPS_FULL)
 	$(CC) $(CFLAGS) -o $@ $(filter-out %.h,$^) $(LDFLAGS) $(LDLIBS)
 
 # Which perf events the backends open, and what they write to resctrl; the

@@ -25,6 +25,7 @@
 #include <errno.h>
 #include <getopt.h>
 #include <math.h>
+#include <net/if.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -96,17 +97,62 @@ static void usage(const char *p)
         p);
 }
 
-static int read_cgroup_pids(const char *cgpath, pid_t *out, int max)
+/* Replace what the target options name by what it is: the processes, and the
+ * names that the kernel uses. Says what does not exist and returns -1. */
+static int bind_target(intp_target_t *t, const char *pids, const char *comm)
 {
-    char p[PATH_MAX];
-    snprintf(p, sizeof(p), "%s/cgroup.procs", cgpath);
-    FILE *f = fopen(p, "r");
-    if (!f) return 0;
-    int n = 0;
-    int pid;
-    while (n < max && fscanf(f, "%d", &pid) == 1) out[n++] = (pid_t)pid;
-    fclose(f);
-    return n;
+    static pid_t ids[INTP_MAX_PIDS + 1];            /* 1 more: too many */
+    static char  iface[IF_NAMESIZE];
+    const char  *arg;
+    int n = 0, rc = 0;
+
+    if ((arg = t->cgroup_path) != NULL) rc = intp_target_set_cgroup(t, arg);
+    if (rc == 0 && pids) {
+        n = intp_parse_pid_list(pids, ids, INTP_MAX_PIDS + 1);
+        if (n == 0) {
+            fprintf(stderr, "bad --pids list: %s\n", pids);
+            return -1;
+        }
+    } else if (rc == 0 && comm) {
+        n = intp_find_pids_by_comm(comm, ids, INTP_MAX_PIDS + 1);
+        if (n == 0) {
+            fprintf(stderr, "no process has the comm name '%s'%s\n", comm,
+                    strlen(comm) > 15 ? " (the kernel keeps 15 characters)" : "");
+            return -1;
+        }
+    }
+    if (n > INTP_MAX_PIDS) rc = -E2BIG;
+    else if (n > 0)        rc = intp_target_set_processes(t, ids, n);
+    switch (rc) {
+    case 0:
+        break;
+    case -ENOENT:
+        fprintf(stderr, "no such cgroup: %s\n", arg);
+        return -1;
+    case -ESRCH:
+        fprintf(stderr, "no process left to measure\n");
+        return -1;
+    case -EACCES:
+        fprintf(stderr, "/proc does not show a process of the target to this "
+                        "user\n");
+        return -1;
+    case -E2BIG:
+        fprintf(stderr, "the target has more than %d processes\n",
+                INTP_MAX_PIDS);
+        return -1;
+    default:
+        fprintf(stderr, "cannot read the cgroup %s: %s\n", arg, strerror(-rc));
+        return -1;
+    }
+    if ((arg = t->iface) != NULL && !(t->iface = intp_iface_name(arg, iface))) {
+        fprintf(stderr, "no such network interface: %s\n", arg);
+        return -1;
+    }
+    if ((arg = t->disk) != NULL && !(t->disk = intp_disk_name(arg))) {
+        fprintf(stderr, "no such block device: %s\n", arg);
+        return -1;
+    }
+    return 0;
 }
 
 typedef struct {
@@ -263,6 +309,8 @@ int main(int argc, char *argv[])
     int   want_header      = 1;
     int   list_backends    = 0;
     int   want_portable    = 0;           /* --portable-metrics (C26) */
+    const char *pids       = NULL;        /* --pids and --comm */
+    const char *comm       = NULL;
 
     force_spec_t forces[16];
     int n_forces = 0;
@@ -300,18 +348,9 @@ int main(int argc, char *argv[])
     int c;
     while ((c = getopt_long(argc, argv, "h", long_opts, NULL)) != -1) {
         switch (c) {
-        case OPT_PIDS:
-            target.n_pids = intp_parse_pid_list(optarg, target.pids, INTP_MAX_PIDS);
-            break;
-        case OPT_COMM:
-            target.n_pids = intp_find_pids_by_comm(optarg, target.pids, INTP_MAX_PIDS);
-            if (target.n_pids == 0)
-                fprintf(stderr, "warning: no PIDs found for comm '%s'\n", optarg);
-            break;
-        case OPT_CGROUP:
-            target.cgroup_path = optarg;
-            target.n_pids = read_cgroup_pids(optarg, target.pids, INTP_MAX_PIDS);
-            break;
+        case OPT_PIDS:   pids = optarg; comm = NULL;  break;
+        case OPT_COMM:   comm = optarg; pids = NULL;  break;
+        case OPT_CGROUP: target.cgroup_path = optarg; break;
         case OPT_INTERVAL: interval_sec = atof(optarg); break;
         case OPT_DURATION: duration_sec = atof(optarg); break;
         case OPT_OUTPUT:   out_fmt      = optarg;       break;
@@ -352,6 +391,7 @@ int main(int argc, char *argv[])
         return 1;
     }
 
+    if (bind_target(&target, pids, comm) != 0) return 1;
     intp_target_set(&target);
     setvbuf(stdout, NULL, _IOLBF, 0);
 

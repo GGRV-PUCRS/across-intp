@@ -105,8 +105,26 @@ int  metric_force_backend(metric_t *m, const char *backend_id);
 void metric_disable(metric_t *m);
 
 /* Public helpers shared with the unit tests -- safe to call at startup. */
+/* PIDs separated by commas or blanks. Returns how many were written, up to max;
+ * 0 when one item is not a PID, instead of the PIDs before it (D34). */
 int  intp_parse_pid_list(const char *spec, pid_t *out, int max);
 int  intp_find_pids_by_comm(const char *comm, pid_t *out, int max);
+
+/* Bind what the target options name. It must exist: with a target that did not,
+ * the profiler measured the whole host or read 0 (D34). They return 0, or
+ *   -ESRCH    no process is left; one that is missing in a list is reported
+ *   -EACCES   /proc does not show one to this user, or it is of another PID
+ *             namespace
+ *   -E2BIG    more than INTP_MAX_PIDS processes
+ *   -ENOENT   no such cgroup (-ENAMETOOLONG: its path does not fit) */
+int  intp_target_set_processes(intp_target_t *t, const pid_t *ids, int n);
+int  intp_target_set_cgroup(intp_target_t *t, const char *path);
+
+/* The kernel's name of a network interface, which can have alternative names,
+ * and of a block device given as "sda", "/dev/sda" or a link such as
+ * /dev/mapper/vg-lv. NULL when there is none. buf holds IF_NAMESIZE bytes. */
+const char *intp_iface_name(const char *name, char *buf);
+const char *intp_disk_name(const char *name);
 long netp_resolve_speed(const char *iface, int *assumed_out);
 
 #endif /* INTP_BACKEND_H */
