@@ -645,6 +645,19 @@ static int test_intel_guest_cache(void)
     return 0;
 }
 
+/* Only Intel has last-level events under the generic names. A Hygon Dhyana, for
+ * one, is a Zen. */
+static int test_other_vendor_cache(void)
+{
+    ASSERT(sandbox_file("/proc/cpuinfo", "vendor_id\t: HygonGenuine\n") == 0);
+    intp_target_t t = { .n_pids = 0 };
+    intp_target_set(&t);
+    no_ll_events = 1;
+    ASSERT(cache_status("perf_hwcache") == METRIC_STATUS_DEGRADED);
+    ASSERT(!has_membw_est("perf_hwcache"));
+    return 0;
+}
+
 /* The uncore counters are one sum: with one missing it would fall. */
 static int test_uncore_read(void)
 {
@@ -685,6 +698,7 @@ int main(void)
         { "cache events of AMD", test_amd_cache },
         { "cache events of ARM", test_arm_cache },
         { "cache events of a guest on Intel", test_intel_guest_cache },
+        { "cache events of another vendor", test_other_vendor_cache },
         { "cgroup target without root", test_cgroup_without_root },
     };
     int n = (int)(sizeof(cases) / sizeof(cases[0])), skipped = 0;

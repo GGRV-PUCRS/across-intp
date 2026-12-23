@@ -112,11 +112,12 @@ static int slot_skippable(const int *cpus)
 }
 
 /* Whether the events, which rc says were opened, are of a lower level than the
- * last one. On AMD the kernel gives those of the L2 for all of them (D39). */
+ * last one. On AMD the kernel gives those of the L2 for all of them, and the
+ * generic ones are those of the last level on Intel only (D39). */
 static int of_a_lower_level(int rc)
 {
     cpu_vendor_t v = detect_cached()->vendor;
-    return v == VENDOR_AMD || (v == VENDOR_ARM && rc == PERFEV_LLC_ARCH);
+    return v == VENDOR_AMD || (v != VENDOR_INTEL && rc == PERFEV_LLC_ARCH);
 }
 
 static int hwcache_init(void)
