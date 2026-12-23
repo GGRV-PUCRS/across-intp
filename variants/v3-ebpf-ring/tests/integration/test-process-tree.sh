@@ -57,12 +57,18 @@ seen()
             '{ s += $2 / 100 * cpus * ($1 - t); t = $1 } END { printf "%.3f", s }'
 }
 
-modes=(threads leader exec short)
+modes=(threads leader exec short many)
 for m in "${modes[@]}"; do measure "$m" & done
 wait
 
 for m in "${modes[@]}"; do
     used=$(cat "$d/$m.used")
+    # The last process of "many" finds the map full, which must be said.
+    if [ "$m" = many ]; then
+        grep -q 'more than 8192 processes' "$d/$m.err" ||
+            fail "no word on the processes that do not fit: $(cat "$d/$m.err")"
+        continue
+    fi
     awk -v seen="$(seen "$m")" -v used="${used:-0}" 'BEGIN {
         exit !(used > 0.2 && seen > used * 0.85 && seen < used * 1.1) }' ||
         fail "$m: cpu shows $(seen "$m") s of CPU, the target used ${used:-?} s"

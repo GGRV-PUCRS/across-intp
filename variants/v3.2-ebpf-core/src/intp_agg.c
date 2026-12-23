@@ -508,7 +508,7 @@ int main(int argc, char **argv)
     setvbuf(stdout, NULL, _IOLBF, 0);
 
     /* ------- main polling loop ------- */
-    int mbw_warned = 0;
+    int mbw_warned = 0, full_warned = 0;
     struct intp_counters prev = {0}, cur = {0};
     /* The first interval starts here, with everything open (D34). The sources
      * are read in the order of the loop, each the first value of its delta. */
@@ -627,6 +627,13 @@ int main(int argc, char **argv)
             emit_json(stdout, &sample, t, args.no_raw_mbw, args.portable_metrics);
         }
         if (is_prom) emit_prometheus(stdout, &sample, args.no_raw_mbw, args.portable_metrics);
+
+        if (skel->bss->untracked > 0 && !full_warned) {
+            fprintf(stderr, "warning: the target has more than %u processes; "
+                            "some of them do not count\n",
+                    bpf_map__max_entries(skel->maps.descendant_tgids));
+            full_warned = 1;
+        }
 
         prev   = cur;
         prev_t = now_t;

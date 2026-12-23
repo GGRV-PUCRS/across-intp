@@ -497,6 +497,7 @@ int main(int argc, char **argv)
 
     const long interval_ms = (long)(args.interval_sec * 1000.0);
     const int  poll_ms     = interval_ms < 200 ? (int)interval_ms : 200;
+    int        full_warned = 0;
 
     while (g_running) {
         ring_buffer__poll(rb, poll_ms);
@@ -525,6 +526,13 @@ int main(int argc, char **argv)
             emit_json(stdout, &sample, t);
         }
         if (is_prom) emit_prometheus(stdout, &sample);
+
+        if (skel->bss->untracked > 0 && !full_warned) {
+            fprintf(stderr, "warning: the target has more than %u processes; "
+                            "some of them do not count\n",
+                    bpf_map__max_entries(skel->maps.descendant_tgids));
+            full_warned = 1;
+        }
 
         memset(&state, 0, sizeof(state));
         tick = now;

@@ -8,17 +8,24 @@
  *   leader   a process whose first thread ends before the one that works
  *   exec     a process in which another thread than the first calls exec()
  *   short    processes of 0.3 ms, one after another
+ *   many     a process that starts while 9000 others wait
  */
 
 #include <pthread.h>
+#include <sched.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/mman.h>
+#include <sys/prctl.h>
 #include <sys/resource.h>
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
+
+#define WAITING 9000
+#define STACK   16384
 
 static char *self;
 
@@ -61,6 +68,14 @@ static void *do_exec(void *arg)
     return arg;
 }
 
+static int do_wait(void *arg)
+{
+    (void)arg;
+    prctl(PR_SET_PDEATHSIG, SIGKILL);
+    while (pause() < 0) continue;
+    return 0;
+}
+
 /* What the new process does. */
 static void child(const char *mode)
 {
@@ -79,7 +94,7 @@ static void child(const char *mode)
 int main(int argc, char **argv)
 {
     const char *mode = argc > 1 ? argv[1] : "";
-    int n = strcmp(mode, "short") == 0 ? 3000 : 1, sig;
+    int n = strcmp(mode, "short") == 0 ? 3000 : 1, waiting = 0, sig;
     sigset_t set;
     self = argv[0];
     if (strcmp(mode, "work") == 0) {        /* what "exec" runs */
@@ -96,12 +111,26 @@ int main(int argc, char **argv)
         if (pthread_create(&t, NULL, do_nothing, NULL) != 0) return 1;
         pthread_join(t, NULL);
     }
+    if (strcmp(mode, "many") == 0) {
+        /* They share the memory of this one, so that they need little. */
+        char *stacks = mmap(NULL, (size_t)WAITING * STACK, PROT_READ | PROT_WRITE,
+                            MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
+        if (stacks == MAP_FAILED) return 1;
+        setpgid(0, 0);
+        while (waiting < WAITING &&
+               clone(do_wait, stacks + (size_t)(waiting + 1) * STACK,
+                     CLONE_VM | SIGCHLD, NULL) > 0)
+            waiting++;
+        signal(SIGTERM, SIG_IGN);           /* it is what ends the others */
+        if (waiting < WAITING) fprintf(stderr, "only %d processes\n", waiting);
+    }
     for (int i = 0; i < n; i++) {
         pid_t pid = fork();
         if (pid < 0) return 1;
         if (pid == 0) child(mode);
         waitpid(pid, NULL, 0);
     }
+    if (waiting) kill(0, SIGTERM);
     while (wait(NULL) > 0) continue;
     printf("%.3f\n", cpu_sec(RUSAGE_SELF) + cpu_sec(RUSAGE_CHILDREN));
     return 0;

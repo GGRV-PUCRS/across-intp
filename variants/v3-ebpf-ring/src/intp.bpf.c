@@ -100,6 +100,9 @@ struct {
     __type(value, __u8);
 } descendant_tgids SEC(".maps");
 
+/* Processes that the map had no room for. */
+__u64 untracked = 0;
+
 /* -------------------------------------------------------------- Helpers */
 
 static __always_inline struct intp_config *intp_cfg(void)
@@ -669,7 +672,8 @@ int BPF_PROG(tp_sched_process_fork, struct task_struct *parent,
     if (!pid_in_filter(cfg, (__u32)BPF_CORE_READ(parent, tgid))) return 0;
 
     __u8 one = 1;
-    bpf_map_update_elem(&descendant_tgids, &tgid, &one, BPF_ANY);
+    if (bpf_map_update_elem(&descendant_tgids, &tgid, &one, BPF_ANY) != 0)
+        __sync_fetch_and_add(&untracked, 1);
     return 0;
 }
 
