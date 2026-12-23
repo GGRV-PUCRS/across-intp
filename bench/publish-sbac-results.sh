@@ -3,9 +3,9 @@
 # publish-sbac-results.sh -- copy a run-big-batch.sh campaign output tree into
 # sbac-results/ following the layout documented in sbac-results/README.md.
 #
-# The SBAC-PAD artifact is assembled from TWO per-OS campaigns that run on
-# different hosts (UB24 -> v1.1,v2,v3.2 ; UB22 -> v0.2). This script is
-# therefore MERGE-friendly: it never clobbers another host's variant subtrees,
+# The SBAC-PAD artifact is assembled from TWO per-OS campaigns of one dual-boot
+# host (UB24 -> v1.1,v2,v3.2 ; UB22 -> v0.2). This script is therefore
+# MERGE-friendly: it never clobbers the variant subtrees of the other system,
 # and it appends into the shared aggregate-means.tsv (dedup by env+variant+
 # stage+workload+rep, last write wins) so both campaigns can target the same
 # sbac-results/ directory.
@@ -84,7 +84,7 @@ fi
 
 # ---- 2. stress-ng tree (run-intp-bench.sh output) --------------------------
 # bench-full/{bare,overhead}/<variant>/<stage>/<workload>/rep<R>/...
-# Per-variant subdirs are disjoint across hosts, so cp -a merges cleanly.
+# Per-variant subdirs are disjoint across systems, so cp -a merges cleanly.
 if [ -d "$BENCH_FULL" ]; then
     for sub in bare overhead; do
         if [ -d "$BENCH_FULL/$sub" ]; then

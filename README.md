@@ -471,7 +471,7 @@ Cloning the repository will not produce them; download them instead.
 | v0.1.0 release asset | What it holds |
 | --- | --- |
 | `across-intp-sbac-results-v0.1.0.tar.gz` | The anonymized campaign payload: the fusion tree of `run.json` records and profiler traces, `aggregate-means.tsv`, the fragility tables, the §V backing tables under `paper-tables/`, and `published/` with the 33 figure PDFs (13 of them camera-ready renders) plus `QA-FIGS.md`, the typography gate report |
-| `consolidation-raw.tar.gz` | The pre-anonymization raw sources: the five measurement sessions across two hosts, the auxiliary reruns behind the §V-B amplification result, and the fusion trees with their PROVENANCE records |
+| `consolidation-raw.tar.gz` | The pre-anonymization raw sources: the five measurement sessions, on the two systems of one host (D41), the auxiliary reruns behind the §V-B amplification result, and the fusion trees with their PROVENANCE records |
 | `SHA256SUMS` | Integrity reference covering both tarballs |
 
 What this repository *does* carry is everything that **produced** those assets:

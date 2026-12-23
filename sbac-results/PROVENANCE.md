@@ -7,12 +7,14 @@ published tree in release v0.1.0 (`sbac_results-publish/`) is the
 anonymized copy of the fusion tree described here (`ub22-and-24-full`);
 measurement values are untouched.
 
-## Source campaigns and hosts
+## Source campaigns and systems
 
-The four measured endpoints come from five campaign sessions on **two
-different hosts** (both Intel Xeon Gold 5412U machines per
-`capabilities-<leg>.env`; hostnames and internal IPs in the published copy
-are placeholders — see `ANONYMIZATION.md`):
+The four measured endpoints come from five campaign sessions on **one host**,
+an Intel Xeon Gold 5412U machine that boots either of two systems
+(`capabilities-<leg>.env`). Each system has a host name of its own; hostnames
+and internal IPs in the published copy are placeholders (see
+`ANONYMIZATION.md`). Until 2026-12-23 this file said two different hosts;
+`DECISIONS.md` D41 has the evidence for one:
 
 | Leg | OS / kernel | stress-ng | Sessions |
 | --- | --- | --- | --- |
@@ -42,13 +44,14 @@ kernel-5.15 GA environment is runnable without the V0 fragility cliff (see
 
 The overhead figure is a within-session ratio
 `(baseline − with-profiler)/baseline`. The no-profiler baseline drifts
-across sessions and much more across hosts, so each variant divides by the
-baseline measured on its own host/session. Three baselines coexist under
+across sessions and much more between the two systems, whose kernel and
+stress-ng differ, so each variant divides by the baseline measured in its own
+session. Three baselines coexist under
 `overhead/bare/`: `_baseline` (serves v1.1, v2), `_baseline.v3.2` and
 `_baseline.v0.2`. `plot-intp-bench.py` picks `_baseline.<variant>` when
 present, else the shared `_baseline`. The ratio cancels the absolute
-level, so variants remain comparable in fig04/04b/04c even though v0.2 is
-a different host.
+level, so variants remain comparable in fig04/04b/04c even though v0.2 ran
+on the other system.
 
 ## v0.2 throughput recovery
 
@@ -74,7 +77,7 @@ from `cpu_stat.tsv` / `perf_stat.csv`.
   v1.1/v2, so one run-dir per profile was dropped, keeping the
   higher-sample-capture replicate (ties → earliest; netp kept the later
   `20260521_040403`).
-- `capabilities-ub24.env` / `capabilities-ub22.env` record each host;
+- `capabilities-ub24.env` / `capabilities-ub22.env` record each system;
   `capabilities.env` is ub24's (primary).
 
 ## Harness invocations

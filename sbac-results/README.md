@@ -169,9 +169,10 @@ sudo bash ub24run.sh      # Ubuntu 24.04 leg → v1.1, v2, v3.2
 sudo bash ub22run.sh      # Ubuntu 22.04 leg → v0.2
 ```
 
-Each leg runs on its own host and calls `bench/publish-sbac-results.sh`,
-which copies that leg's profiler tree + figures here and dedup-merges the
-shared `aggregate-means.tsv`. The two legs touch disjoint `<variant>/`
+Each leg runs on its own system (the campaign booted one host into each in
+turn) and calls `bench/publish-sbac-results.sh`, which copies that leg's
+profiler tree + figures here and dedup-merges the shared
+`aggregate-means.tsv`. The two legs touch disjoint `<variant>/`
 subtrees, so running both (in either order) assembles the full four-variant
 artifact. Per-leg host snapshots land as `capabilities-ub24.env` /
 `capabilities-ub22.env`; figures under `figures/<leg>/`. See

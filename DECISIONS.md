@@ -271,7 +271,8 @@ clobbered in place" stance, both by author decision:
 
 1. **The raw sources are now public.** `consolidation-raw.tar.gz` joins the
    anonymized artifact as a second release asset: the five source campaign
-   sessions (two hosts), the Fig. 6 auxiliary reruns, and the fusion trees
+   sessions (two hosts; *corrected by D41:* one host with two systems), the
+   Fig. 6 auxiliary reruns, and the fusion trees
    (`ub24-concat`, `ub22-and-24-full`) with their PROVENANCE records. The
    original privacy rationale had weakened — the rented testbed nodes are
    decommissioned and the hostname/IP mapping was already public in
@@ -2216,3 +2217,29 @@ between runs in the same environment, on a host in the same state.
 
 *D35 corrected.* It gives the same wrong cause for `llcmr` of app11, and so did
 the table of defects in README.md.
+
+## D41 - The SBAC-PAD campaign ran on one host, not on two (2026-12-23)
+
+`sbac-results/PROVENANCE.md` said that the five sessions behind the conference
+paper ran on two different hosts, and five other files repeated it. It was one
+Xeon Gold 5412U machine that boots either Ubuntu 22.04 or 24.04, as the paper
+and the testbed section of README.md say. The raw sources in
+`consolidation-raw.tar.gz` agree:
+
+- The sessions follow one another, with at least 69 minutes to change the
+  system. First and last sample, in UTC:
+
+  | Session | System | From | To |
+  | --- | --- | --- | --- |
+  | `ub24-campaign-20260518_021737` | 24.04 | 18 May 00:17 | 21 May 07:40 |
+  | `ub22-campaign-20260521_162957` | 22.04 | 21 May 16:30 | 22 May 04:28 |
+  | `ub24-campaign-20260522_183908` | 24.04 | 22 May 16:39 | 23 May 03:51 |
+  | `ub24-campaign-20260523_131301` | 24.04 | 23 May 11:30 | 23 May 17:38 |
+  | `ub22-campaign-20260523_184651` | 22.04 | 23 May 18:47 | 24 May 01:46 |
+
+- Both systems record the same CPU, cache, memory and network interface, and
+  each has its own disk: `nvme0n1` for 22.04 and `nvme1n1` for 24.04.
+
+The two host names in the records are those of the two systems. No number
+changes. Kernel, system and version of stress-ng still differ between v0.2 and
+the other variants.
