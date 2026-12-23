@@ -7,9 +7,11 @@
 #include <ctype.h>
 #include <dirent.h>
 #include <errno.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 int procutil_read_file(const char *path, char *buf, size_t bufsize)
@@ -131,6 +133,114 @@ int procutil_read_all_diskstats(diskstats_entry_t **out)
     }
 }
 
+/* IDs read from a tree of cgroups. */
+typedef struct {
+    pid_t *v;
+    size_t n, cap;
+    int    partial;             /* one that is there could not be read */
+} id_list_t;
+
+static void add_ids(id_list_t *l, FILE *f)
+{
+    int id;
+    while (fscanf(f, "%d", &id) == 1) {
+        if (l->n == l->cap) {
+            size_t cap = l->cap ? 2 * l->cap : 256;
+            pid_t *v = realloc(l->v, cap * sizeof(*v));
+            if (!v) { l->partial = 1; return; }
+            l->v   = v;
+            l->cap = cap;
+        }
+        l->v[l->n++] = (pid_t)id;
+    }
+}
+
+/* Append this cgroup's `file` (cgroup.procs or cgroup.threads), then descend
+ * into every child cgroup. */
+static void add_cgroup_ids(id_list_t *l, const char *cgroup_path,
+                           const char *file, int depth)
+{
+    char p[512];
+    if (depth > 16 ||
+        (size_t)snprintf(p, sizeof(p), "%s/%s", cgroup_path, file) >= sizeof(p)) {
+        l->partial = 1;
+        return;
+    }
+    FILE *f = fopen(p, "r");
+    if (!f && errno == ENOENT && strcmp(file, "cgroup.threads") == 0) {
+        /* cgroup v1 lists the threads in "tasks". */
+        snprintf(p, sizeof(p), "%s/tasks", cgroup_path);
+        f = fopen(p, "r");
+    }
+    if (f) {
+        add_ids(l, f);
+        fclose(f);
+    } else if (errno != ENOENT && errno != ENODEV) {
+        l->partial = 1;
+    }
+
+    DIR *d = opendir(cgroup_path);
+    if (!d) {
+        l->partial |= errno != ENOENT;
+        return;
+    }
+    struct dirent *de;
+    while ((de = readdir(d)) != NULL) {
+        /* Skip ONLY "." and ".." -- NOT every dot-dir: incus/lxc place the
+         * container's payload in a ".lxc" child cgroup, so skipping all
+         * dot-dirs misses the actual workload (idle systemd-service cgroups
+         * are non-dot, so a blanket dot-skip found only those -> psp read 0). */
+        if (strcmp(de->d_name, ".") == 0 || strcmp(de->d_name, "..") == 0)
+            continue;
+        char child[512];
+        struct stat st;
+        if ((size_t)snprintf(child, sizeof(child), "%s/%s", cgroup_path,
+                             de->d_name) >= sizeof(child))
+            l->partial = 1;
+        else if (stat(child, &st) == 0 && S_ISDIR(st.st_mode))
+            add_cgroup_ids(l, child, file, depth + 1);
+    }
+    closedir(d);
+}
+
+/* The count, and the list to the caller; -1 when it is not whole. */
+static int give_ids(id_list_t *l, pid_t **out)
+{
+    *out = NULL;
+    if (l->partial) {
+        free(l->v);
+        return -1;
+    }
+    *out = l->v;
+    return (int)l->n;
+}
+
+/* The kernel can list a task that has just ended as 0 until it is gone, for
+ * some microseconds (often on 7.0, seldom on 6.8), so a list with a 0 is read
+ * again. One that stays is a task of another PID namespace. */
+static int read_all_cgroup_ids(const char *cgroup_path, const char *file,
+                               pid_t **out)
+{
+    for (int tries = 20;; tries--) {
+        id_list_t l = { 0 };
+        size_t i = 0;
+        add_cgroup_ids(&l, cgroup_path, file, 0);
+        while (i < l.n && l.v[i] != 0) i++;
+        if (i == l.n || tries == 0) return give_ids(&l, out);
+        free(l.v);
+    }
+}
+
+int procutil_read_all_cgroup_procs(const char *cgroup_path, pid_t **out)
+{
+    return read_all_cgroup_ids(cgroup_path, "cgroup.procs", out);
+}
+
+int procutil_read_all_cgroup_threads(const char *cgroup_path, pid_t **out)
+{
+    return read_all_cgroup_ids(cgroup_path, "cgroup.threads", out);
+}
+
 int procutil_read_proc_tasks(pid_t pid, pid_t *out, size_t max)
 {
     if (!out || max == 0) return 0;
@@ -188,6 +298,22 @@ int procutil_read_net_softirqs(unsigned long *net_tx, unsigned long *net_rx)
     }
     fclose(f);
     return found == 2 ? 0 : -1;
+}
+
+pid_t procutil_read_tgid(pid_t id)
+{
+    char path[64], buf[4096];
+    snprintf(path, sizeof(path), "/proc/%d/status", (int)id);
+    if (procutil_read_file(path, buf, sizeof(buf)) <= 0) return -1;
+    const char *p = strstr(buf, "\nTgid:");
+    int tgid;
+    return p && sscanf(p, "\nTgid: %d", &tgid) == 1 ? (pid_t)tgid : -1;
+}
+
+int procutil_is_hidden(pid_t id)
+{
+    return procutil_read_tgid(id) <= 0 &&
+           (kill(id, 0) == 0 || errno != ESRCH);
 }
 
 int procutil_read_proc_stat(pid_t pid,

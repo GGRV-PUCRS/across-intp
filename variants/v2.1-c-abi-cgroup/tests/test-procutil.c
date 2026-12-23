@@ -203,10 +203,11 @@ static int test_ids_missing(void)
     ASSERT(f);
     fputs("3007\n3001\n3005\n", f);
     fclose(f);
-    pid_t have[8], miss[8];
-    ASSERT(procutil_read_id_file(path, have, 8) == 3);
+    pid_t *have, miss[8];
+    ASSERT(procutil_read_all_ids(path, &have) == 3 && have[1] == 3001);
+    free(have);
     unlink(path);
-    ASSERT(procutil_read_id_file("/nonexistent/tasks", have, 8) == 0);
+    ASSERT(procutil_read_all_ids("/nonexistent/tasks", &have) == -1 && !have);
     pid_t held[] = {3007, 3001, 3005};
     const pid_t want[] = {3001, 3002, 3005, 3009};
     ASSERT(procutil_ids_missing(held, 3, want, 4, miss, 8) == 2);

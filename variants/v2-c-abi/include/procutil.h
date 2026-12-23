@@ -53,6 +53,14 @@ int procutil_read_proc_stat(pid_t pid,
                             unsigned long *utime,
                             unsigned long *stime);
 
+/* The process (thread group) of a thread, from /proc/<id>/status; -1 when it
+ * cannot be read. */
+pid_t procutil_read_tgid(pid_t id);
+
+/* 1 when the process is there and /proc does not show it to this user (the
+ * mount option hidepid): what it uses cannot be read. 0 when it is gone. */
+int procutil_is_hidden(pid_t id);
+
 /* Read aggregate /proc/stat first line. total includes user+nice+sys+
  * idle+iowait+irq+softirq+steal+guest+guest_nice. */
 int procutil_read_stat_total(unsigned long *total_jiffies,
@@ -62,6 +70,14 @@ int procutil_read_stat_total(unsigned long *total_jiffies,
 int procutil_read_proc_io(pid_t pid,
                           unsigned long long *read_bytes,
                           unsigned long long *write_bytes);
+
+/* The processes (cgroup.procs) and threads (cgroup.threads) of a cgroup and of
+ * its descendants, however many: a parent slice, and a container of incus or
+ * lxc, has none of its own. A list that cannot be read whole is a failure.
+ * *out is malloc'd, and may be NULL when there is none. Return the count, or
+ * -1. */
+int procutil_read_all_cgroup_procs(const char *cgroup_path, pid_t **out);
+int procutil_read_all_cgroup_threads(const char *cgroup_path, pid_t **out);
 
 /* List the TIDs of process `pid` from /proc/<pid>/task into out[] (up to max).
  * Returns the count; 0 if the process is gone. /proc/<pid>/schedstat describes

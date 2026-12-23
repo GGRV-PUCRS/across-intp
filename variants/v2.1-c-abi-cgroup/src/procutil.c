@@ -275,16 +275,17 @@ int procutil_read_all_cgroup_threads(const char *cgroup_path, pid_t **out)
     return read_all_cgroup_ids(cgroup_path, "cgroup.threads", out);
 }
 
-int procutil_read_id_file(const char *path, pid_t *out, size_t max)
+int procutil_read_all_ids(const char *path, pid_t **out)
 {
-    if (!path || !out || max == 0) return 0;
+    id_list_t l = { 0 };
     FILE *f = fopen(path, "r");
-    if (!f) return 0;
-    size_t n = 0;
-    int id;
-    while (n < max && fscanf(f, "%d", &id) == 1) out[n++] = (pid_t)id;
-    fclose(f);
-    return (int)n;
+    if (f) {
+        add_ids(&l, f);
+        fclose(f);
+    } else {
+        l.partial = 1;
+    }
+    return give_ids(&l, out);
 }
 
 static int cmp_pid(const void *a, const void *b)

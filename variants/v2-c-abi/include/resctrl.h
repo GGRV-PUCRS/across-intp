@@ -26,8 +26,9 @@ int resctrl_ensure_mounted(void);
  * Idempotent: returns 0 if it already exists. */
 int resctrl_create_mongroup(const char *name);
 
-/* Append PIDs to <group>/tasks. Returns 0 if at least one PID was
- * accepted (kernel rejects exited PIDs with ESRCH). */
+/* Write every thread of the PIDs and of their descendants to <group>/tasks.
+ * Returns 0 if one was accepted and none refused; a thread that ended meanwhile
+ * (ESRCH) is neither. */
 int resctrl_assign_pids(const char *name,
                         const pid_t *pids,
                         size_t n_pids);
@@ -45,6 +46,18 @@ int resctrl_remove_mongroup(const char *name);
 /* RMID budget */
 int resctrl_max_rmids(void);          /* num_rmids from info, -1 if unknown   */
 int resctrl_rmids_in_use(void);       /* count CTRL_MON + mon_groups, -1 err  */
+
+/* The monitoring group of the target, shared by mbw and llcocc: a task can be
+ * in only one RMID, so with a group each the second one took the threads from
+ * the first, whose counters then stood still (D12, D34). The first acquire
+ * creates it with every thread of the target, as it is then; the last release
+ * removes it. Without PIDs it is the root group (no RMID cost). acquire()
+ * fails when the group cannot hold every thread of the target: its counters
+ * are then not the target's. */
+int  resctrl_target_group_acquire(const pid_t *pids, size_t n_pids,
+                                  const char *cgroup_path,
+                                  char *out, size_t out_sz);
+void resctrl_target_group_release(void);
 
 /* Lower-level helper for callers that need per-domain values. */
 int  resctrl_enumerate_domains(const char *group_name,

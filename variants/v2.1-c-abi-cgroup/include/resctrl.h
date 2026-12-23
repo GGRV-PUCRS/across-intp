@@ -26,8 +26,9 @@ int resctrl_ensure_mounted(void);
  * Idempotent: returns 0 if it already exists. */
 int resctrl_create_mongroup(const char *name);
 
-/* Append PIDs to <group>/tasks. Returns 0 if at least one PID was
- * accepted (kernel rejects exited PIDs with ESRCH). */
+/* Write every thread of the PIDs and of their descendants to <group>/tasks.
+ * Returns 0 if one was accepted and none refused; a thread that ended meanwhile
+ * (ESRCH) is neither. */
 int resctrl_assign_pids(const char *name,
                         const pid_t *pids,
                         size_t n_pids);
@@ -53,14 +54,12 @@ int  resctrl_enumerate_domains(const char *group_name,
                                int max_domains);
 long resctrl_sum_paths(char paths[][RESCTRL_PATH_MAX], int n_paths);
 
-/* Re-read cgroup.procs of <cgroup_path> AND its descendant cgroups (recursive
- * since C38: a parent slice has no processes of its own) and re-assign the live member set to the
- * mon_group <name>, on a cadence keyed by <sample_idx> (tight for the first
- * few samples to catch an app's initial fork storm, then periodic). Picks up
- * tasks that joined the cgroup after init (late-launched workers, cgroup
- * migrations) that RMID fork-inheritance alone would miss. No-op when
- * cgroup_path is NULL or off-cadence; the root group is skipped by
- * resctrl_assign_pids. Returns 0 when nothing was done or assignment succeeded. */
+/* Make the mon_group <name> hold the threads of <cgroup_path> and of its
+ * descendant cgroups (C38: a parent slice has no processes of its own), and no
+ * others: one that joined since the last call is added, one that left goes
+ * back to the default group. sample_idx is not used. No-op when cgroup_path is
+ * NULL and for the root group. Returns 0, or -1 when the group does not hold
+ * exactly the target: a list could not be read, or a thread was refused. */
 int resctrl_rescan_cgroup(const char *name, const char *cgroup_path, int sample_idx);
 
 /* Shared per-target monitoring group (D12). mbm_total_bytes and
@@ -69,11 +68,13 @@ int resctrl_rescan_cgroup(const char *name, const char *cgroup_path, int sample_
  * group per target, or each steals the cgroup/PID tasks from the other
  * and the loser reads 0. Refcounted: first acquire creates+populates,
  * second reuses, removed when the last releases. With no pids and no
- * cgroup it yields the root group (no RMID cost). */
+ * cgroup it yields the root group (no RMID cost). acquire() fails, and
+ * rescan() returns -1, when the group cannot hold every thread of the target:
+ * its counters are then not the target's. */
 int  resctrl_target_group_acquire(const pid_t *pids, size_t n_pids,
                                   const char *cgroup_path,
                                   char *out, size_t out_sz);
-void resctrl_target_group_rescan(const char *cgroup_path);
+int  resctrl_target_group_rescan(const char *cgroup_path);
 void resctrl_target_group_release(void);
 
 #endif /* INTP_RESCTRL_H */
