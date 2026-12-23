@@ -58,6 +58,9 @@ BINARY      := intp-ebpf-ring
 
 INCLUDES    := -I$(SRC_DIR) -I$(RESCTRL_DIR) -I$(DETECT_DIR)
 
+# The unit tests need neither root nor BPF.
+UNIT_CC     := $(CC) -Wall -Wextra -Wpedantic -Werror -std=c11 -D_GNU_SOURCE $(INCLUDES)
+
 # Map uname -m into the clang BPF target macro the kernel headers expect.
 UNAME_M     := $(shell uname -m)
 ifeq ($(UNAME_M),x86_64)
@@ -71,7 +74,7 @@ else
 endif
 BPF_CFLAGS += -target bpf -D__TARGET_ARCH_$(BPF_ARCH) $(INCLUDES)
 
-.PHONY: all clean deps vmlinux skeleton test test-full
+.PHONY: all clean deps vmlinux skeleton test test-full test-unit
 
 all: deps $(BINARY)
 
@@ -127,7 +130,12 @@ $(BINARY): $(USER_OBJS)
 test: $(BINARY)
 	@bash tests/integration/test-load-attach.sh
 
-test-full: $(BINARY)
+test-unit:
+	@$(UNIT_CC) -o tests/unit/test-detect \
+	  tests/unit/test-detect.c $(DETECT_DIR)/detect.c
+	@./tests/unit/test-detect
+
+test-full: $(BINARY) test-unit
 	@bash tests/integration/test-load-attach.sh
 	@bash tests/integration/test-metrics-accuracy.sh
 	@bash tests/integration/test-overhead.sh
@@ -135,4 +143,4 @@ test-full: $(BINARY)
 clean:
 	rm -f $(BPF_OBJ) $(BPF_SKEL) $(VMLINUX_H)
 	rm -f $(USER_OBJS) $(BINARY)
-	rm -f tests/unit/*.o tests/unit/test-detect
+	rm -f tests/unit/*.o $(patsubst %.c,%,$(wildcard tests/unit/test-*.c))

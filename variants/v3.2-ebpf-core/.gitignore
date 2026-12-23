@@ -15,7 +15,8 @@ tests/unit/*.o
 
 # Binaries
 intp-ebpf-core
-tests/unit/test-counter-snapshot
+tests/unit/test-*
+!tests/unit/test-*.c
 
 # Editor scratch
 *~

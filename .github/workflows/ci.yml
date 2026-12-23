@@ -110,8 +110,9 @@ jobs:
             echo "::endgroup::"
           done
 
-      - name: Unit tests (v3.2, v3.3)
+      - name: Unit tests (v3, v3.2, v3.3)
         run: |
+          make -C variants/v3-ebpf-ring test-unit
           make -C variants/v3.2-ebpf-core test-unit
           make -C variants/v3.3-ebpf-core-cgroup test-unit
 

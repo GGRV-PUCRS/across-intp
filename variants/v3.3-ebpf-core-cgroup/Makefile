@@ -56,6 +56,9 @@ BINARY      := intp-ebpf-core-cgroup
 
 INCLUDES    := -I$(SRC_DIR) -I$(RESCTRL_DIR) -I$(DETECT_DIR)
 
+# The unit tests need neither root nor BPF.
+UNIT_CC     := $(CC) -Wall -Wextra -Wpedantic -Werror -std=c11 -D_GNU_SOURCE $(INCLUDES)
+
 UNAME_M     := $(shell uname -m)
 ifeq ($(UNAME_M),x86_64)
   BPF_ARCH := x86
@@ -140,6 +143,9 @@ test-unit:
 	  -o tests/unit/test-idset \
 	  tests/unit/test-idset.c $(SRC_DIR)/idset.c
 	@./tests/unit/test-idset
+	@$(UNIT_CC) -o tests/unit/test-detect \
+	  tests/unit/test-detect.c $(DETECT_DIR)/detect.c
+	@./tests/unit/test-detect
 
 test-full: $(BINARY) test-unit
 	@bash tests/integration/test-load-attach.sh
@@ -149,4 +155,4 @@ test-full: $(BINARY) test-unit
 clean:
 	rm -f $(BPF_OBJ) $(BPF_SKEL) $(VMLINUX_H)
 	rm -f $(USER_OBJS) $(BINARY)
-	rm -f tests/unit/*.o tests/unit/test-counter-snapshot tests/unit/test-idset
+	rm -f tests/unit/*.o $(patsubst %.c,%,$(wildcard tests/unit/test-*.c))

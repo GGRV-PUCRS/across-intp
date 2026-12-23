@@ -363,14 +363,11 @@ double resctrl_read_llcocc(resctrl_group_t *g,
     long bytes = sum_counter(g, "llc_occupancy");
     if (bytes < 0) return 0.0;
 
-    /* sum_counter() adds the occupancy of every L3 domain, so the
-     * denominator is the L3 of CPU 0 times the socket count, as in v2.1
-     * and intp; an --llc-size-bytes override is the whole denominator.
-     * Dividing by one socket's L3 read twice on a two-socket host. */
-    double total = (double)caps->llc_size_bytes;
-    if (!caps->llc_size_is_total && caps->num_sockets > 1)
-        total *= (double)caps->num_sockets;
-    double pct = (double)bytes / total * 100.0;
+    /* sum_counter() adds the occupancy of every L3 domain, and llc_size_bytes
+     * is the size of every L3 of the host, as in v2.1 and intp. It used to be
+     * the L3 of CPU 0 times the socket count, and an AMD EPYC has an L3 for
+     * each core complex (D34). */
+    double pct = (double)bytes / (double)caps->llc_size_bytes * 100.0;
     if (pct < 0.0)   pct = 0.0;
     if (pct > 100.0) pct = 100.0;
     return pct;

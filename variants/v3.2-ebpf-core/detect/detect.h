@@ -30,6 +30,8 @@ typedef enum {
 cpu_vendor_t  detect_cpu_vendor(void);
 const char   *detect_cpu_model(void);
 int           detect_num_sockets(void);
+/* The same from a given /sys/devices/system/cpu; 0 when it has none. */
+int           detect_count_sockets(const char *cpu_dir);
 int           detect_num_cores(void);
 
 /* resctrl / RDT / MPAM capabilities. */
@@ -54,7 +56,10 @@ int          detect_pmu_passthrough(void);
 
 /* Hardware constants (rate-limit normalization). */
 long  detect_nic_speed_bps(const char *iface);
+/* Capacity of every last-level cache of the host: one per socket on Intel
+ * Xeon, one per core complex on AMD EPYC. 0 if unknown. */
 long  detect_llc_size_bytes(void);
+long  detect_count_llc_bytes(const char *cpu_dir);
 long  detect_memory_bandwidth_max_bps(void);
 const char *detect_default_iface(void);
 int   detect_route_iface(const char *route_path, char *out, size_t out_sz);
@@ -64,7 +69,6 @@ typedef struct {
     cpu_vendor_t vendor;
     char         cpu_model[128];
     int          num_sockets;
-    int          llc_size_is_total;  /* 1 when --llc-size-bytes set llc_size_bytes */
     int          num_cores;
 
     int has_rdt_cmt;
