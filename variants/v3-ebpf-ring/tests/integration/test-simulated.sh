@@ -139,6 +139,33 @@ $(cat "$out")"
 $(cat "$out")"
 }
 
+# The traffic of a VM crosses its tap. While that could not be read, netp was 0.
+test_vm_tap()
+{
+    local d=/sys/class/net/tap0 t0
+    mount -t tmpfs none /sys/class/net || exit 1
+    run --no-resctrl --nic-speed-bps 100000000 --target-vm tap0 2> /dev/null
+    awk '$1 != "--" { bad = 1 } END { exit bad || NR < 3 }' "$out" ||
+        fail "netp of a VM without its tap:
+$(cat "$out")"
+
+    # 50 bytes in a microsecond
+    mkdir -p $d/statistics
+    echo 5 > $d/ifindex
+    echo 0 > $d/statistics/rx_bytes
+    t0=${EPOCHREALTIME/[.,]/}
+    while :; do
+        echo $(((${EPOCHREALTIME/[.,]/} - t0) * 50)) > $d/new
+        mv $d/new $d/statistics/tx_bytes
+        sleep 0.01
+    done &
+    started+=($!)
+    until [ -e $d/statistics/tx_bytes ]; do sleep 0.01; done
+    run --no-resctrl --nic-speed-bps 100000000 --target-vm tap0
+    between 1 40 60 || fail "netp of a VM is not about 50 at every sample:
+$(cat "$out")"
+}
+
 for ((i = 0; i < ($(nproc) + 1) / 2; i++)); do
     start "$CG/busy/x" bash -c 'while :; do :; done'
 done
@@ -150,6 +177,7 @@ test_bandwidth_from_the_start
 test_slow_start
 test_bad_targets
 test_every_process
+[ $by_pid = 1 ] || test_vm_tap
 
 [ "$fails" -eq 0 ] || exit 1
 echo "OK: test-simulated.sh"

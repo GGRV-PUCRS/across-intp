@@ -51,6 +51,7 @@
 #include "cache_counters.h"
 #include "cgroup_cap.h"
 #include "intp_agg_args.h"
+#include "tap.h"
 
 #include "../detect/detect.h"
 #include "../resctrl/resctrl.h"
@@ -149,35 +150,6 @@ static int cgroup_has_controller(const char *path, const char *name)
     size_t n = strlen(name);
     for (char *tok = strtok(buf, " \t\n"); tok; tok = strtok(NULL, " \t\n"))
         if (strlen(tok) == n && strncmp(tok, name, n) == 0) return 1;
-    return 0;
-}
-
-/* ------------------------------------------------------------------ VM tap netp (stable-ABI) */
-
-/* VM mode netp source -- mirror of v2.1's b_tap working path: read the host
- * tap/vnet iface byte counters from /sys/class/net/<tap>/statistics. The
- * cgroup_skb programs cannot see guest traffic (it crosses a tap, not a
- * cgroup socket), so for --target-vm/--tap-iface we substitute this for the
- * canonical netp. Returns 0 and sets *out_total on success. */
-static int tap_total_bytes(const char *tap, unsigned long long *out_total)
-{
-    char p[160];
-    unsigned long long tx = 0, rx = 0;
-    FILE *f;
-
-    snprintf(p, sizeof(p), "/sys/class/net/%.63s/statistics/tx_bytes", tap);
-    f = fopen(p, "r");
-    if (!f) return -1;
-    if (fscanf(f, "%llu", &tx) != 1) { fclose(f); return -1; }
-    fclose(f);
-
-    snprintf(p, sizeof(p), "/sys/class/net/%.63s/statistics/rx_bytes", tap);
-    f = fopen(p, "r");
-    if (!f) return -1;
-    if (fscanf(f, "%llu", &rx) != 1) { fclose(f); return -1; }
-    fclose(f);
-
-    *out_total = tx + rx;
     return 0;
 }
 
@@ -409,15 +381,14 @@ static double port_pct(unsigned long long cur, unsigned long long prev,
 
 /* compute_sample -- d_cg is the per-cgroup delta (canonical netp/blk/llcmr/cpu),
  * d_glob is the host-wide delta (nets_sys numerator, bytes_total denominator,
- * netp_dev diagnostic). vm_netp_pct >= 0 overrides the canonical netp with the
- * VM tap-iface reading (DESIGN §8.1 / C1). */
+ * netp_dev diagnostic). The caller puts the traffic of the tap in netp for a VM
+ * (DESIGN §8.1 / C1). */
 static void compute_sample(const struct intp_counters *d_cg,
                            const struct intp_counters *d_glob,
                            const system_capabilities_t *caps,
                            double interval_sec,
                            int num_cores,
                            double cpu_basis,
-                           double vm_netp_pct,
                            intp_sample_t *out)
 {
     memset(out, 0, sizeof(*out));
@@ -425,18 +396,14 @@ static void compute_sample(const struct intp_counters *d_cg,
     long max_nic = caps->nic_speed_bps > 0 ? caps->nic_speed_bps : 125000000L;
     double interval_ns = interval_sec * 1e9;
 
-    /* --- canonical netp: per-cgroup cgroup_skb bytes (C1), or VM tap. ---
+    /* --- canonical netp: per-cgroup cgroup_skb bytes (C1). ---
      * Read from agg_global (d_glob): cgroup_skb is attached ONLY to the target
      * cgroup, so agg_global.netp_* == the target's bytes, and the BPF side no
      * longer keeps a per-packet per-cgroup HASH netp counter (membw_est fidelity
      * fix -- see intp_agg.bpf.c cg_skb_egress; d_cg->netp_* is no longer set). */
-    if (vm_netp_pct >= 0.0) {
-        out->netp = vm_netp_pct;
-    } else {
-        double cg_bps =
-            (double)(d_glob->netp_tx_bytes + d_glob->netp_rx_bytes) / interval_sec;
-        out->netp = safe_pct(cg_bps, (double)max_nic);
-    }
+    double cg_bps =
+        (double)(d_glob->netp_tx_bytes + d_glob->netp_rx_bytes) / interval_sec;
+    out->netp = safe_pct(cg_bps, (double)max_nic);
 
     /* --- canonical nets: PROXY = nets_sys * bytes(cg) / bytes_total (C2). ---
      * nets_sys is the system-wide softirq fraction; we scale it by the
@@ -909,14 +876,14 @@ int main(int argc, char **argv)
     clock_gettime(CLOCK_MONOTONIC, &start);
     prev_t = start;
 
-    unsigned long long tap_prev = 0;
-    int tap_ok = 0;
-    if (vm_mode)
-        tap_ok = (tap_total_bytes(args.tap_iface, &tap_prev) == 0);
-    if (vm_mode && !tap_ok)
-        fprintf(stderr, "warn: cannot read tap iface '%s' statistics "
-                        "(%s) -- VM netp will read 0\n",
-                args.tap_iface, strerror(errno));
+    tap_t tap = { .name = args.tap_iface };
+    if (vm_mode) {
+        (void)tap_rate(&tap);
+        if (tap.index == 0)
+            fprintf(stderr, "warn: cannot read tap iface '%s' statistics "
+                            "-- VM netp is unavailable until it can\n",
+                    args.tap_iface);
+    }
 
     /* ------- portable-metrics file paths + prev state (C26) ------- *
      * The PSI/cpu.stat sources are per-cgroup when a target is given, else the
@@ -975,27 +942,17 @@ int main(int argc, char **argv)
         counters_diff(&cur_g, &prev_g, &delta_g);
         counters_diff(&cur_c, &prev_c, &delta_c);
 
-        /* VM netp from the tap iface (stable-ABI, host-NIC normalized). */
-        double vm_netp_pct = -1.0;
-        if (vm_mode) {
-            unsigned long long tap_cur = tap_prev;
-            if (tap_ok && tap_total_bytes(args.tap_iface, &tap_cur) == 0) {
-                unsigned long long d = (tap_cur >= tap_prev)
-                                     ? (tap_cur - tap_prev) : 0;
-                long max_nic = caps.nic_speed_bps > 0
-                                 ? caps.nic_speed_bps : 125000000L;
-                vm_netp_pct = safe_pct((double)d / interval_real,
-                                       (double)max_nic);
-                tap_prev = tap_cur;
-            } else {
-                vm_netp_pct = 0.0;
-            }
-        }
-
         intp_sample_t sample;
         compute_sample(&delta_c, &delta_g, &caps, interval_real,
-                       caps.num_cores, cpu_basis, vm_netp_pct, &sample);
+                       caps.num_cores, cpu_basis, &sample);
         if (llc.n == 0) sample.llcmr = NAN;     /* not a ratio of 0 (D34) */
+        if (vm_mode) {
+            /* As a share of the host's NIC, like the netp of a cgroup. */
+            double bps = tap_rate(&tap);
+            sample.netp = isnan(bps) ? NAN
+                        : safe_pct(bps, caps.nic_speed_bps > 0
+                                            ? (double)caps.nic_speed_bps : 125e6);
+        }
 
         /* ------- VM-portable block (C26 / DESIGN §10). schedlat is already
          * filled by compute_sample from the BPF counter; here we add the five
