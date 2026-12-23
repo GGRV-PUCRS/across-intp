@@ -93,7 +93,7 @@ sockets, a CPU that is offline or a target that does not exist. D34 also
 records that the published `llcocc` of app10, 5 to 6 % in the JSA and 2 %
 in the SBAC-PAD campaign, is a lower bound: the L3 charges a line to the
 group that brought it in, and the harness starts the profiler after the
-load. Four more defects of the same five variants, found on the way, change
+load. Five more defects of the same five variants, found on the way, change
 no published row (D35).
 
 ### SBAC-PAD 2026 paper

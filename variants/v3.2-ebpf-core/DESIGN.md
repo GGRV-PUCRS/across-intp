@@ -147,9 +147,8 @@ the direct template eBPF-CORE reuses.
 `mbw` column emits a bimodal discrete pattern 96/80/64/48/32/16/0
 that is **not** measurement -- it is the artifact of the
 silent clip in `resctrl_read_mbm_delta()` (ebpf-ring caps `pct` at 100
-without telling the analyst) combined with a `mem_bw_max_bps`
-configured too low (24-51 GB/s) versus the actual DDR5 8-channel
-ceiling (~281 GB/s).
+without telling the analyst) combined with the `mem_bw_max_bps` that the
+binary detected, 281 600 bytes/s and not 281 600 MB/s (D35, item 5).
 
 eBPF-CORE fixes both halves:
 

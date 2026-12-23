@@ -546,11 +546,11 @@ documented in `docs/V3-OVERHEAD-FINDINGS.md`:
 
 2. **mbw silent clipping at 100%.** ebpf-ring's
    `resctrl_read_mbm_delta()` clips at 100% whenever
-   `bytes/sec > INTP_MEM_BW_MBPS`, and the bimodal discrete-outlier
-   pattern (96/80/64/48/32/16/0) is per-channel zero reads at
-   multiples of 12.5% (8 DDR5 channels). eBPF-CORE emits both `mbw_pct`
-   and `mbw_raw_mbps` so both failure modes are detectable; clipping
-   is opt-in via `--clip-mbw`.
+   `bytes/sec > INTP_MEM_BW_MBPS`. The discrete values of an idle host
+   (96/80/64/48/32/16/0) are steps of the byte counter over a ceiling
+   that the binary detected 10^6 too low (D35, item 5). eBPF-CORE emits
+   both `mbw_pct` and `mbw_raw_mbps`, so both are visible; clipping is
+   opt-in via `--clip-mbw`.
 
 3. **`perf stat -e sched:sched_switch` under-reports by 3 orders of
    magnitude** when a BPF program is attached to the same tracepoint.

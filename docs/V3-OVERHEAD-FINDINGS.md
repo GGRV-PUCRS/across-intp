@@ -99,37 +99,34 @@ interval.
 
 ---
 
-## 3. mbw normalisation: silent clipping and discrete-outlier artifact
+## 3. mbw normalisation: silent clipping and discrete values
 
-ebpf-ring's `resctrl_read_mbm_delta()` normalises memory bandwidth as
-`100 * bytes_per_sec / INTP_MEM_BW_MBPS_BYTES`. On `intp-master`,
-`INTP_MEM_BW_MBPS` is 281 600 (8 DDR5 channels times the per-channel
-theoretical peak). Two failure modes:
+ebpf-ring's `resctrl_read_mbm_delta()` gives memory bandwidth as a share
+of a ceiling, which on `intp-master` is 281 600 MB/s (8 DDR5 channels
+times the per-channel theoretical peak). The runs of this section had no
+`--mem-bw-max-bps`, and the ceiling that the binary detected was 10^6 too
+low: 281 600 bytes/s, because the product was left in MB/s (fixed,
+DECISIONS.md D35, item 5). It had two effects:
 
-1. **Silent saturation at 100%.** When the observed bandwidth
-   exceeds the configured ceiling -- which happens whenever the
-   ceiling is misconfigured, or when a workload pushes past the
-   theoretical peak under measurement skew -- ebpf-ring clips at 100% with
-   no warning. The trailing fraction is lost.
+1. **Silent saturation at 100%.** Any real traffic is above such a
+   ceiling, and ebpf-ring clips at 100% with no warning. The rest is lost.
 
-2. **Discrete outliers (96, 80, 64, 48, 32, 16, 0).** When one or
-   more of the 8 memory channels read as zero in a sample window,
-   the normalised value lands on a multiple of `100 / 8 = 12.5%`,
-   rounded -- producing the bimodal pattern of discrete outliers
-   that was initially misread as a measurement artifact. The cause
-   is per-channel zero reads, not a normalisation bug per se; the
-   bug is that ebpf-ring cannot tell zero-read from genuinely-zero
-   bandwidth and the clipping/discretisation hide both.
+2. **Discrete values (96, 80, 64, 48, 32, 16, 0).** On an almost idle host
+   the byte counter moves by a few of its steps in a second. All values
+   are multiples of 16%, which is one step of 45 056 bytes over
+   281 600 bytes/s. An earlier version of this section put them down to
+   memory channels that read as zero.
 
 ### Confirming the signal is real
 
 The resctrl-derived `mbw` byte counter (read separately, before any
 normalisation) shows the actual noise-floor bandwidth at about
-**5.65 GB/s** under idle load on `intp-master`. The signal is
-present and non-zero; ebpf-ring's binary normalisation is what produces
-the misleading display. eBPF-CORE emits both `mbw_pct` (normalised) and
-`mbw_raw_mbps` (the raw byte rate), so consumers can detect either
-failure mode immediately. Clipping at 100% is opt-in via
+**5.65 GB/s** under idle load on `intp-master`. (The archived idle-host
+reruns of 2026-05-24 do not show that value: their `mbw_raw_mbps` is
+2.4 MB/s on average and 45 MB/s at most.) The signal is present and
+non-zero; the ceiling is what makes the display misleading.
+eBPF-CORE emits both `mbw_pct` (normalised) and `mbw_raw_mbps` (the raw
+byte rate), so consumers can detect either failure mode immediately. Clipping at 100% is opt-in via
 `--clip-mbw` rather than the default.
 
 ---

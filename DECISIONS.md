@@ -1556,7 +1556,7 @@ changes. That leaves the cache counters on a real PMU, real monitoring
 groups, a host with several sockets or L3, and the tap of a running VM. The
 same fixes in intp 0.11.0 were checked on the 2x Xeon Silver 4514Y host.
 
-## D35 - Four more wrong readings, found while D34 was ported (2026-12-23)
+## D35 - Five more wrong readings, found while D34 was ported and validated (2026-12-23)
 
 Items 1 to 3 are also in intp and are fixed there in a change of its own.
 
@@ -1603,11 +1603,19 @@ Items 1 to 3 are also in intp and are fixed there in a change of its own.
    | processes of 0.3 ms, one after another | 23 / 24 % | 99 / 100 % |
    | processes of 2 ms, one after another | 76 / 77 % | 100 / 100 % |
 
+5. **The `mbw` ceiling that v3, v3.2 and v3.3 detect.** They took every
+   DIMM slot that `dmidecode` lists as a memory channel, and left the
+   product in MB/s where the rest of the code expects bytes/s. On the
+   2x Xeon Silver 4514Y host the ceiling was 1.4 MB/s and not 140.8 GB/s,
+   so without `--mem-bw-max-bps` any traffic reads 100 in v3 and thousands
+   of percent in v3.2 and v3.3. They now detect it as v2 and v2.1 do (D26)
+   and `--list-capabilities` shows how.
+
 *Not applicable.* v3.3 filters by cgroup ID and has no such map. The `mbw`
 of v3.x has no value for the sample after a failed reading either, so
 nothing is doubled there. v0 to v1.1 and v3.1 were not audited.
 
-*Effect on the archives: none found.*
+*Effect on the archives: no published value changes.*
 
 - **Item 1.** In the 1,620 captures of v2.1 (JSA) and the 817 of v2
   (SBAC-PAD), no metric lacks a value in the middle of a run, except
@@ -1626,6 +1634,15 @@ nothing is doubled there. v0 to v1.1 and v3.1 were not audited.
   whose workers come back when the OOM killer took them. For the 15
   stress-ng loads, the `cpu` of v3.2 is within 2 points of the CPU time
   that stress-ng itself reports, apart from app06 and app10 (D27, item 5).
+- **Item 5.** The harness has passed the ceiling to v3 and v3.2 since
+  2026-05-17. The auxiliary reruns of both of 2026-05-24 (`extra/` in
+  v0.1.0: the idle host and the overhead references, 42 captures) were
+  made without it, and their `mbw` is not a measurement: 100 in 1,817 of
+  the 1,890 samples of v3, up to 14,574 on the idle host in v3.2. No
+  published figure, table or text uses it. The other 73 samples of v3 are
+  multiples of 16, one step of the byte counter (45,056 bytes) over
+  281,600 bytes/s. `docs/V3-OVERHEAD-FINDINGS.md` put such values down to
+  memory channels that read zero; corrected there.
 
 *D27, item 5 corrected.* It took app13 to app15 for DuckDB and their low
 `cpu` in v3.2 (1.5, 1.6 and 2.2, against 3.4, 4.0 and 3.1 in v2) for lost
