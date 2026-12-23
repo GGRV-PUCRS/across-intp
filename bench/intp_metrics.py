@@ -335,6 +335,8 @@ def parse_backend_status(path):
             status[m] = "PROXY" if "proxy" in backend else "OK"
         else:
             status[m] = "UNAVAILABLE"
+    for m in unmeasured_metrics(os.path.dirname(path)) & status.keys():
+        status[m] = "UNAVAILABLE"
     return status
 
 
@@ -542,6 +544,75 @@ def excluded_rule(rundir):
     return table.get(run_key(meta), "")
 
 
+# ------------------------------------------ unmeasured metrics (provenance)
+#
+# provenance/unmeasured-metrics.tsv lists metrics that a set of runs printed as
+# a number without having measured them. They count as unavailable; the rest of
+# the run is kept, unlike in excluded-runs.tsv.
+
+_UNMEASURED_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                "..", "provenance", "unmeasured-metrics.tsv")
+_UNMEASURED = None
+
+
+def load_unmeasured_metrics(path=None):
+    """Parse unmeasured-metrics.tsv: a list of rows as dicts, with the times as
+    datetimes and the metrics as a frozenset."""
+    global _UNMEASURED
+    if path is None and _UNMEASURED is not None:
+        return _UNMEASURED
+    rows = []
+    try:
+        with open(path or _UNMEASURED_PATH) as fh:
+            header = None
+            for line in fh:
+                s = line.rstrip("\n")
+                if not s or s.startswith("#"):
+                    continue
+                cols = s.split("\t")
+                if header is None:
+                    header = cols
+                    continue
+                r = dict(zip(header, cols))
+                r["metrics"] = frozenset(r["metrics"].split(","))
+                r["start_from"] = datetime.fromisoformat(r["start_from"])
+                r["start_to"] = datetime.fromisoformat(r["start_to"])
+                rows.append(r)
+    except OSError:
+        rows = []
+    if path is None:
+        _UNMEASURED = rows
+    return rows
+
+
+def unmeasured_row(meta, rows):
+    """The row of unmeasured-metrics.tsv that matches this run.json, or None."""
+    try:
+        start = datetime.fromisoformat(meta["start_iso"])
+    except (KeyError, TypeError, ValueError):
+        return None
+    for r in rows:
+        if (meta.get("env"), meta.get("variant")) == (r["env"], r["variant"]) \
+                and r["start_from"] <= start < r["start_to"]:
+            return r
+    return None
+
+
+def unmeasured_metrics(rundir):
+    """The metrics of this run that count as unavailable (a frozenset, mostly
+    empty). INTP_UNMEASURED_RAW=1 keeps every archived reading."""
+    rows = [] if os.environ.get("INTP_UNMEASURED_RAW") == "1" else load_unmeasured_metrics()
+    if rows:
+        try:
+            with open(os.path.join(rundir, "run.json")) as fh:
+                row = unmeasured_row(json.load(fh), rows)
+        except (OSError, ValueError):
+            row = None
+        if row:
+            return row["metrics"]
+    return frozenset()
+
+
 def _run_notes(rundir):
     """The harness's ';'-separated notes for a run (run.json), or ''."""
     try:
@@ -557,7 +628,8 @@ def rep_summary(rundir):
     and gt_llcmr, plus avail_<metric> flags. Reused by every adjudicator.
     A run the harness flagged workload_not_running (its workload never started
     or died before the measurement), or one listed in
-    provenance/excluded-runs.tsv, summarizes to {}, like a run with no files."""
+    provenance/excluded-runs.tsv, summarizes to {}, like a run with no files. A
+    metric listed in provenance/unmeasured-metrics.tsv is None."""
     out = {}
     if "workload_not_running" in _run_notes(rundir) or excluded_rule(rundir):
         return out
@@ -575,6 +647,9 @@ def rep_summary(rundir):
             xs = [r.get(m) for r in cap if r.get(m) is not None]
             out[m] = statistics.median(xs) if xs else None
             out["avail_" + m] = 1 if xs else 0
+        for m in unmeasured_metrics(rundir):
+            out[m] = None
+            out["avail_" + m] = 0
         scale = mbw_scale(rundir)
         if scale != 1.0 and out.get("mbw") is not None:
             out["mbw"] *= scale

@@ -76,6 +76,11 @@ BANKED_P_EXCLUDED = {
              "cpu": 2.46e-09},
 }
 BANKED_P = BANKED_P_ALL_RUNS if os.environ.get("INTP_ALL_RUNS") == "1" else BANKED_P_EXCLUDED
+#: v2.1 did not measure llcocc in Incus (provenance/unmeasured-metrics.tsv), so
+#: its panel has no Incus box and one title, with or without the excluded runs.
+#: INTP_UNMEASURED_RAW=1 brings the zeros and the titles above back.
+if os.environ.get("INTP_UNMEASURED_RAW") != "1":
+    BANKED_P["v2.1"]["llcocc"] = 1.46e-06
 
 
 def check_against_banked(variant: str, stats_df) -> list[str]:

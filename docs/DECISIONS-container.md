@@ -1433,13 +1433,23 @@ keeps, with v3.3 `mbw` rescaled as in C39:
 | | v2.1, Incus | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
 | | v3.3, Incus | 4.1 | 51.4 | 0 | 3.8 | 2.4 | 0.8 | 20.6 |
 
-These zeros are not measurements, and the analysis takes them for values.
-`cross-deployment.tsv` compares them with bare metal as if the environment had
-caused them: 10 rows of the archived table and 14 of the regenerated one, which
-also has app16 and app17. All are marked `***` except `mbw` of app10, which is 0
-on bare metal too. Three figures of the article show the same cells: the Incus
-column of the C variant in Figures 9 and S4, and the Incus boxes of both metrics
-in Figure S2.
+These zeros are not measurements, and until 2026-12-23 the analysis took them
+for values. `cross-deployment.tsv` compared them with bare metal as if the
+environment had caused them: 10 rows of the archived table and 14 of the
+regenerated one, which also has app16 and app17. All were marked `***` except
+`mbw` of app10, which is 0 on bare metal too. Three figures of the article
+showed the same cells: the Incus column of the C variant in Figures 9 and S4,
+and the Incus boxes of both metrics in Figure S2.
+
+`provenance/unmeasured-metrics.tsv` now lists both metrics of these runs, and
+every analysis takes them as unavailable, like a metric that the capture prints
+as `--`. `bench/check-excluded-runs.py` checks the rule (`llcocc` comes from
+resctrl and is 0 in every sample) on the data. In campaigns 01 and 02 it matches
+these runs and no others; in 04 and 05 it matches the 96 host runs of app19 to
+app22 of the paragraph above. The regenerated `cross-deployment.tsv` goes from
+994 to 980 rows. Two labels of v2.1 app11 in Docker change, because each
+Benjamini-Hochberg family has one environment less: `mbw` from `*` to n.s. and
+`llcocc` from `***` to `**`. `INTP_UNMEASURED_RAW=1` keeps the zeros.
 
 The other v2.1 metrics of these runs hold. They read the files or the counters
 of the cgroup, which include its children, walk the subtree, or cover the whole

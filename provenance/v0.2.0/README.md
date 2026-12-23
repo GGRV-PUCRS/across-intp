@@ -47,9 +47,9 @@ them as not affected until then):
 - `mbw` and `llcocc` read 0 in the 84 runs of
   `01-tier-a-cross-deployment/container-lxc/v2.1/`, and in their copies in
   `02-w5-colocation/container-lxc/v2.1/`, because Incus keeps the processes in a
-  child of the target cgroup (C38 F2). No figure hatches them and the analysis
-  reads the zeros as values. `cross-deployment.tsv` compares them with bare
-  metal.
+  child of the target cgroup (C38 F2). The analysis takes both metrics as
+  unavailable in these runs (`provenance/unmeasured-metrics.tsv`); the archived
+  `cross-deployment.tsv` compares the zeros with bare metal.
 
 Not affected: every v3.3 cell; outside Incus, the stress-ng spine
 (`01-tier-a-cross-deployment/`, `03-cadence-sweep/`) and the colocation campaign
