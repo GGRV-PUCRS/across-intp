@@ -596,6 +596,24 @@ static int test_amd_cache(void)
     return 0;
 }
 
+/* The kernel opens a raw event that an ARM CPU does not have, and it stays 0:
+ * llcmr read 0. In sysfs are those that the CPU has. */
+static int check_arm_raw(metric_t *mr)
+{
+    intp_target_t t = { .n_pids = 0 };
+    intp_target_set(&t);
+    ASSERT(sandbox_dir(PMUS) == 0);
+    pmu("armv8_pmuv3_0", "0-3\n", "l1d_cache", "event=0x0004\n");
+    ASSERT(start(mr, "perf_raw") == NULL && n_open() == 0);
+    sandbox_write(PMUS "/armv8_pmuv3_0/events/ll_cache_rd", "event=0x0036\n");
+    ASSERT(start(mr, "perf_raw") == NULL && n_open() == 0);
+    sandbox_write(PMUS "/armv8_pmuv3_0/events/ll_cache_miss_rd", "event=0x0037\n");
+    ASSERT(start(mr, "perf_raw") != NULL);
+    ASSERT(with_config(0x36) == n_open() / 2 && with_config(0x37) == n_open() / 2);
+    metric_cleanup(mr);
+    return 0;
+}
+
 /* On ARM the generic events are those of the L1. */
 static int test_arm_cache(void)
 {
@@ -607,15 +625,12 @@ static int test_arm_cache(void)
         intp_target_set(&t);
         ASSERT(cache_status("perf_hwcache") == status);
         ASSERT(has_membw_est("perf_hwcache") == !no_ll_events);
-        ASSERT(start(metric_llcmr(), "perf_raw") != NULL);
-        ASSERT(with_config(0x36) == n_open() / 2 && with_config(0x37) == n_open() / 2);
-        metric_cleanup(metric_llcmr());
         t.cgroup_path = "/tmp/cg";
         intp_target_set(&t);
         ASSERT(cache_status("cgroup") == status);
         ASSERT(has_membw_est("membw_cgroup") == !no_ll_events);
     }
-    return 0;
+    return check_arm_raw(metric_llcmr());
 }
 
 /* Those of a KVM guest on Intel are of the last level. */

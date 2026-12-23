@@ -540,6 +540,24 @@ static int test_amd_cache(void)
     return 0;
 }
 
+/* The kernel opens a raw event that an ARM CPU does not have, and it stays 0:
+ * llcmr read 0. In sysfs are those that the CPU has. */
+static int check_arm_raw(metric_t *mr)
+{
+    intp_target_t t = { .n_pids = 0 };
+    intp_target_set(&t);
+    ASSERT(sandbox_dir(PMUS) == 0);
+    pmu("armv8_pmuv3_0", "0-3\n", "l1d_cache", "event=0x0004\n");
+    ASSERT(start(mr, "perf_raw") == NULL && n_open() == 0);
+    sandbox_write(PMUS "/armv8_pmuv3_0/events/ll_cache_rd", "event=0x0036\n");
+    ASSERT(start(mr, "perf_raw") == NULL && n_open() == 0);
+    sandbox_write(PMUS "/armv8_pmuv3_0/events/ll_cache_miss_rd", "event=0x0037\n");
+    ASSERT(start(mr, "perf_raw") != NULL);
+    ASSERT(with_config(0x36) == n_open() / 2 && with_config(0x37) == n_open() / 2);
+    metric_cleanup(mr);
+    return 0;
+}
+
 static int test_arm_cache(void)
 {
     metric_sample_t s;
@@ -552,9 +570,7 @@ static int test_arm_cache(void)
     metric_read(mr, &s);
     ASSERT(s.status == METRIC_STATUS_OK);
     metric_cleanup(mr);
-    ASSERT(start(mr, "perf_raw") != NULL);
-    ASSERT(with_config(0x36) == n_open() / 2 && with_config(0x37) == n_open() / 2);
-    return 0;
+    return check_arm_raw(mr);
 }
 
 /* The uncore counters are one sum: with one missing it would fall. */

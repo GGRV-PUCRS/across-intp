@@ -13,6 +13,7 @@
 #include "perfev.h"
 
 #include <errno.h>
+#include <glob.h>
 #include <math.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -208,10 +209,27 @@ static const raw_codes_t *raw_codes(void)
     return NULL;
 }
 
+/* Whether the CPU has the events. On ARM the kernel opens the ones that it does
+ * not have as well, and they stay 0, but in sysfs it lists only the others. */
+static int raw_codes_exist(void)
+{
+    static const char *const files[] = {
+        "/sys/bus/event_source/devices/*/events/ll_cache_rd",
+        "/sys/bus/event_source/devices/*/events/ll_cache_miss_rd",
+    };
+    int missing = 0;
+    for (int i = 0; detect_cached()->vendor == VENDOR_ARM && i < 2; i++) {
+        glob_t g = { 0 };
+        missing |= glob(files[i], 0, NULL, &g);
+        globfree(&g);
+    }
+    return !missing;
+}
+
 static int raw_probe(void)
 {
     const system_capabilities_t *c = detect_cached();
-    if (!raw_codes() || !c->perf_usable) return -1;
+    if (!raw_codes() || !c->perf_usable || !raw_codes_exist()) return -1;
     if (c->env == ENV_VM && !c->pmu_passthrough) return -1;
     return 0;
 }
