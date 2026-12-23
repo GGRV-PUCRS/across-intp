@@ -64,6 +64,8 @@ long  detect_memory_bandwidth_max_bps(void);
 /* How the ceiling above was derived, e.g. "4 memory channels (dmidecode:
  * 4 DIMMs) x 4400 MT/s (dmidecode) x 8 B". Static storage; never NULL. */
 const char *detect_memory_bandwidth_source(void);
+/* Whether that one has a speed or a number of channels that nothing says. */
+int   detect_memory_bandwidth_is_guess(void);
 /* Pieces of the ceiling, exposed for the unit tests. */
 int   detect_mbw_imc_boxes(const char *devices_dir);      /* uncore_imc_<N> */
 int   detect_mbw_edac_channels(const char *mc_dir);       /* 0 if unusable  */

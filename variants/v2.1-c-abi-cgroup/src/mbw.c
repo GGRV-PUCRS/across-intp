@@ -29,7 +29,11 @@ static long resolve_mem_bw_bps(void)
 {
     const intp_target_t *t = intp_target_get();
     if (t && t->mem_bw_max_bps_override > 0) return t->mem_bw_max_bps_override;
-    return detect_memory_bandwidth_max_bps();
+    long bps = detect_memory_bandwidth_max_bps();
+    if (detect_memory_bandwidth_is_guess())
+        fprintf(stderr, "warning: mbw: 100 %% is a guess, %s; --mem-bw-max-bps "
+                        "sets it\n", detect_memory_bandwidth_source());
+    return bps;
 }
 
 /* ---- backend 1: resctrl MBM -------------------------------------------- */

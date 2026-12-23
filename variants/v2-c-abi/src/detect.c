@@ -549,12 +549,28 @@ long detect_llc_size_bytes(void)
  * Channel sources, best first:
  *   1. EDAC (no root): distinct (memory controller, channel) pairs whose
  *      DIMM has a size;
- *   2. dmidecode type 17 (root): populated DIMMs, capped at uncore_imc
- *      boxes x sockets when two DIMMs share a channel;
+ *   2. dmidecode type 17 (root): populated DIMMs, capped at the channels of
+ *      all sockets when two DIMMs share one: uncore_imc boxes or, on AMD Zen
+ *      to Zen 3, by the name of the processor. Elsewhere the count can be
+ *      twice the channels, and detect_memory_bandwidth_is_guess() says so;
  *   3. uncore_imc boxes x sockets: every channel assumed populated;
  *   4. 2 channels, the conservative fallback.
  * The speed comes from dmidecode (root) or is the DDR4 default. */
 static char g_mbw_source[256] = "not detected";
+static int  g_mbw_guess;
+
+/* The memory channels of a socket with AMD Zen to Zen 3, or 0 if unknown. */
+static int amd_channels(const char *cpuinfo)
+{
+    static const struct { const char *name; int channels; } cpus[] = {
+        { "EPYC 7", 8 }, { "Threadripper PRO", 8 }, { "Threadripper", 4 },
+        { "Ryzen", 2 },  { "Athlon", 2 },
+    };
+    for (size_t i = 0; i < sizeof(cpus) / sizeof(cpus[0]); i++)
+        if (detect_amd_zen1_3(cpuinfo) && strstr(cpuinfo, cpus[i].name))
+            return cpus[i].channels;
+    return 0;
+}
 
 int detect_mbw_imc_boxes(const char *devices_dir)
 {
@@ -695,16 +711,17 @@ long detect_memory_bandwidth_max_bps(void)
         }
     }
 
+    int most = boxes > 0 ? boxes : amd_channels(cpuinfo_text());
     int channels;
     char how[128];
     if (edac > 0) {
         channels = edac;
         snprintf(how, sizeof(how), "EDAC");
-    } else if (dimms > 0 && boxes > 0 && dimms > boxes * sockets) {
-        channels = boxes * sockets;
+    } else if (dimms > 0 && most > 0 && dimms > most * sockets) {
+        channels = most * sockets;
         snprintf(how, sizeof(how),
-                 "dmidecode: %d DIMMs, capped at %d uncore_imc x %d sockets",
-                 dimms, boxes, sockets);
+                 "dmidecode: %d DIMMs, capped at %d %s x %d sockets",
+                 dimms, most, boxes > 0 ? "uncore_imc" : "of the CPU", sockets);
     } else if (dimms > 0) {
         channels = dimms;
         snprintf(how, sizeof(how), "dmidecode: %d DIMMs", dimms);
@@ -723,6 +740,7 @@ long detect_memory_bandwidth_max_bps(void)
         speed_mt = 2400; /* conservative DDR4 default */
         speed_fallback = 1;
     }
+    g_mbw_guess = speed_fallback || (edac <= 0 && (dimms <= 0 || most == 0));
     snprintf(g_mbw_source, sizeof(g_mbw_source),
              "%d memory channels (%s) x %ld MT/s (%s) x 8 B", channels, how,
              speed_mt, speed_fallback ? "DDR4 default" : "dmidecode");
@@ -732,6 +750,11 @@ long detect_memory_bandwidth_max_bps(void)
 const char *detect_memory_bandwidth_source(void)
 {
     return g_mbw_source;
+}
+
+int detect_memory_bandwidth_is_guess(void)
+{
+    return g_mbw_guess;
 }
 
 /* Interface of the IPv4 default route with the lowest metric in a

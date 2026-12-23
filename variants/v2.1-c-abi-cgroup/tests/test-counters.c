@@ -238,6 +238,21 @@ static metric_t *start(metric_t *m, const char *id)
     return strcmp(m->active->backend_id, id) == 0 ? m : NULL;
 }
 
+/* Whether starting `m` with `backend` puts a warning about it on stderr, the
+ * only place where a reader of the TSV can see it. */
+static int warns(metric_t *m, const char *backend)
+{
+    char  line[256] = "", want[64];
+    int   saved = dup(2);
+    FILE *f = freopen("/tmp/stderr", "w+", stderr);
+    int   ok = start(m, backend) != NULL;
+    if (f) { rewind(f); (void)!fgets(line, sizeof(line), f); }
+    dup2(saved, 2);
+    metric_cleanup(m);
+    snprintf(want, sizeof(want), "warning: %s: ", m->metric_name);
+    return ok && strstr(line, want) != NULL;
+}
+
 static int test_target_threads(void)
 {
     pid_t *all;
@@ -416,13 +431,18 @@ static int also_in_devices(const char *name)
     return sandbox_dir("/sys/devices") == 0 ? symlink(from, to) : -1;
 }
 
+static int amd_named(int family, int model, const char *name)
+{
+    char text[160];
+    snprintf(text, sizeof(text),
+             "vendor_id\t: AuthenticAMD\ncpu family\t: %d\nmodel\t\t: %d\n"
+             "model name\t: AMD %s\n", family, model, name);
+    return sandbox_file("/proc/cpuinfo", text);
+}
+
 static int amd(int family, int model)
 {
-    char text[128];
-    snprintf(text, sizeof(text),
-             "vendor_id\t: AuthenticAMD\ncpu family\t: %d\nmodel\t\t: %d\n",
-             family, model);
-    return sandbox_file("/proc/cpuinfo", text);
+    return amd_named(family, model, "EPYC 7702 64-Core Processor");
 }
 
 static int arm(void)
@@ -531,6 +551,75 @@ static int test_count_that_falls(void)
     return 0;
 }
 
+/* Two sockets and no EDAC. */
+static int two_sockets(void)
+{
+    if (sandbox_dir("/sys/devices") != 0) return -1;
+    sandbox_mkdir("/sys/devices/system/cpu/cpu0/topology");
+    sandbox_mkdir("/sys/devices/system/cpu/cpu1/topology");
+    sandbox_write("/sys/devices/system/cpu/cpu0/topology/physical_package_id", "0\n");
+    sandbox_write("/sys/devices/system/cpu/cpu1/topology/physical_package_id", "1\n");
+    return detect_num_sockets() == 2 ? 0 : -1;
+}
+
+/* Without EDAC the channels are those of the DIMMs that dmidecode lists. */
+static int fake_dmidecode(int dimms)
+{
+    char line[128];
+    sandbox_mkdir("/tmp/bin");
+    snprintf(line, sizeof(line), "#!/bin/sh\nfor i in $(seq 1 %d); do "
+             "echo 'Size: 32 GB'; done\necho 'Configured Memory Speed: 3200 MT/s'\n",
+             dimms);
+    if (sandbox_write("/tmp/bin/dmidecode", line) != 0) return -1;
+    setenv("PATH", "/tmp/bin:/usr/bin:/bin", 1);
+    return chmod("/tmp/bin/dmidecode", 0755);
+}
+
+/* An EPYC with Zen to Zen 3 has eight channels, each with up to two DIMMs. */
+static int test_amd_ceiling(void)
+{
+    const long channel = 3200L * 1000 * 1000 * 8;
+    ASSERT(amd(0x17, 0x31) == 0);
+    ASSERT(two_sockets() == 0 && sandbox_dir(PMUS) == 0);
+    pmu("amd_df", "0,8\n", NULL, NULL);
+    ASSERT(fake_dmidecode(16) == 0);
+    ASSERT(detect_memory_bandwidth_max_bps() == 16 * channel);
+    ASSERT(fake_dmidecode(32) == 0);
+    ASSERT(detect_memory_bandwidth_max_bps() == 16 * channel);
+    ASSERT(!warns(metric_mbw(), "perf_amd_df"));
+    ASSERT(fake_dmidecode(0) == 0);
+    ASSERT(warns(metric_mbw(), "perf_amd_df"));
+    return 0;
+}
+
+/* A desktop has two, and most of the boards four slots. */
+static int test_ryzen_ceiling(void)
+{
+    ASSERT(amd_named(0x17, 0x71, "Ryzen 7 3700X 8-Core Processor") == 0);
+    ASSERT(sandbox_dir("/sys/devices") == 0 && sandbox_dir(PMUS) == 0);
+    pmu("amd_df", "0\n", NULL, NULL);
+    ASSERT(fake_dmidecode(4) == 0);
+    ASSERT(detect_memory_bandwidth_max_bps() == 2 * 3200L * 1000 * 1000 * 8);
+    ASSERT(!warns(metric_mbw(), "perf_amd_df"));
+    return 0;
+}
+
+/* Nothing says how many channels an ARM host has. */
+static int test_arm_ceiling(void)
+{
+    ASSERT(arm() == 0);
+    ASSERT(two_sockets() == 0 && sandbox_dir(PMUS) == 0);
+    pmu("arm_cmn_0", "0\n", "hnf_mc_reqs", "type=0x5,eventid=0xd\n");
+    sandbox_write(PMUS "/arm_cmn_0/format/type", "config:0-15\n");
+    sandbox_write(PMUS "/arm_cmn_0/format/eventid", "config:16-26\n");
+    ASSERT(fake_dmidecode(16) == 0);
+    ASSERT(warns(metric_mbw(), "perf_arm_cmn"));
+    intp_target_t t = { .mem_bw_max_bps_override = 128000000 };
+    intp_target_set(&t);
+    ASSERT(!warns(metric_mbw(), "perf_arm_cmn"));
+    return 0;
+}
+
 static int check_arm_memory(const char *event, const char *terms)
 {
     ASSERT(arm() == 0);
@@ -584,20 +673,6 @@ static int has_membw_est(const char *backend)
     return bw != NULL;
 }
 
-/* Whether starting llcmr with `backend` says on stderr, the only place where a
- * reader of the TSV can see it, that the events are not of the last level. */
-static int warns(const char *backend)
-{
-    char  line[256] = "";
-    int   saved = dup(2);
-    FILE *f = freopen("/tmp/stderr", "w+", stderr);
-    metric_t *mr = start(metric_llcmr(), backend);
-    if (f) { rewind(f); (void)!fgets(line, sizeof(line), f); }
-    dup2(saved, 2);
-    if (mr) metric_cleanup(mr);
-    return strstr(line, "warning: llcmr: ") != NULL;
-}
-
 /* A core of AMD counts nothing beyond its L2. Linux has no last-level events
  * for Zen, and those of the L2 for older ones. */
 static int test_amd_cache(void)
@@ -614,10 +689,10 @@ static int test_amd_cache(void)
         intp_target_set(&t);
         ASSERT(cache_status("cgroup") == METRIC_STATUS_DEGRADED);
         ASSERT(!has_membw_est("membw_cgroup"));
-        ASSERT(warns("cgroup"));
+        ASSERT(warns(metric_llcmr(), "cgroup"));
         t.cgroup_path = NULL;
         intp_target_set(&t);
-        ASSERT(warns("perf_hwcache"));
+        ASSERT(warns(metric_llcmr(), "perf_hwcache"));
     }
     return 0;
 }
@@ -667,7 +742,7 @@ static int test_intel_guest_cache(void)
     intp_target_set(&t);
     no_ll_events = 1;
     ASSERT(cache_status("perf_hwcache") == METRIC_STATUS_OK);
-    ASSERT(has_membw_est("perf_hwcache") && !warns("perf_hwcache"));
+    ASSERT(has_membw_est("perf_hwcache") && !warns(metric_llcmr(), "perf_hwcache"));
     return 0;
 }
 
@@ -719,6 +794,9 @@ int main(void)
         { "memory of AMD Zen 3", test_amd_milan },
         { "memory of AMD Zen 4", test_amd_genoa },
         { "memory counter that falls", test_count_that_falls },
+        { "memory ceiling of AMD", test_amd_ceiling },
+        { "memory ceiling of a Ryzen", test_ryzen_ceiling },
+        { "memory ceiling of ARM", test_arm_ceiling },
         { "memory of ARM", test_arm_memory },
         { "memory of ARM, another mesh", test_arm_other_mesh },
         { "cache events of AMD", test_amd_cache },
