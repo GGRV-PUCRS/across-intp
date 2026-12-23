@@ -668,6 +668,22 @@ def rep_summary(rundir):
     return out
 
 
+# stress-ng: metrc: [pid] stressor  ops  real  usr  sys  ops/s (real)  ops/s (cpu)
+_STRESS_NG_METRIC = re.compile(r"\]\s+[a-z][\w-]*\s+\d+\s+[\d.]+\s+[\d.]+\s+[\d.]+\s+([\d.]+)\s+[\d.]+")
+
+
+def ops_per_second(rundir):
+    """Operations per second that stress-ng reports in workload.log (bogo
+    operations, real time), summed over the stressors of the load; None without
+    a metrics line."""
+    try:
+        with open(os.path.join(rundir, "workload.log"), errors="replace") as fh:
+            xs = [float(x) for x in _STRESS_NG_METRIC.findall(fh.read())]
+    except OSError:
+        return None
+    return sum(xs) if xs else None
+
+
 def env_validity(envs, variants, cpu_wl, vals):
     """Per-variant env-validity guard: an env whose CPU-workload GT cpu_busy_pct
     is < INVALID_CPU_PCT for ALL variants never loaded the host. `vals(env, var,

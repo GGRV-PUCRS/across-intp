@@ -236,6 +236,7 @@ and the graphical abstract, which are not in the revised manuscript.
 | Table S2, evidence for the reliability levels | [docs/reports/W4-faithfulness-r2.md](docs/reports/W4-faithfulness-r2.md), [docs/reports/portable-faithfulness.md](docs/reports/portable-faithfulness.md) |
 | Table S4, correlation between the conference releases | `bench/analyze-conference-agreement.py` on `aggregate-means.tsv` of the v0.1.0 artifact (DECISIONS.md D36) |
 | Section 6.4.1, and Section S2, items (xvi) and (xvii): one load under both variants | `bench/analyze-variant-pairs.py` on `01-tier-a-cross-deployment/` (DECISIONS.md D35 and D36) |
+| Sections 6.2.3, 6.2.4, 6.3.2, 6.4.2 and S2 to S5: numbers of the text that come straight from the archive | `bench/analyze-article-text.py` on the whole archive |
 
 Table 1 (comparison with prior systems) is drawn from the literature and has no
 data source here. [PAPER-SYNC.md](PAPER-SYNC.md) records how each figure and

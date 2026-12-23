@@ -1,8 +1,9 @@
-"""The two scripts behind the comparisons of the JSA article (DECISIONS.md D36),
-on small made-up archives whose answers are known."""
+"""The scripts behind the comparisons and the text of the JSA article
+(DECISIONS.md D36 and D40), on small made-up archives whose answers are known."""
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -12,10 +13,10 @@ METRICS = "netp nets blk mbw llcmr llcocc cpu".split()
 COLUMNS = METRICS + "schedlat psi_mem membw_est psi_io schedthr steal psp idle_preempt".split()
 
 
-def _run(script: str, *args: str) -> dict[str, list[str]]:
+def _run(script: str, *args: str, **env: str) -> dict[str, list[str]]:
     """First cell -> other cells, for every table row; loads get their environment too."""
     out = subprocess.run([sys.executable, str(REPO / "bench" / script), *args],
-                         check=True, capture_output=True, text=True).stdout
+                         check=True, capture_output=True, text=True, env=os.environ | env).stdout
     rows: dict[str, list[str]] = {}
     for line in out.splitlines():
         if line.startswith("| ") and "---" not in line:
@@ -122,3 +123,62 @@ def test_unknown_load_is_refused(tmp_path):
     r = subprocess.run([sys.executable, str(REPO / "bench/analyze-variant-pairs.py"), str(_campaign(tmp_path)),
                         "--counted", "app99"], capture_output=True, text=True)
     assert r.returncode != 0 and "app99" in r.stderr
+
+
+# --------------------------------------------------------- text of the article
+
+def _text_run(base: Path, env: str, variant: str, load: str, rep: int = 1, stage: str = "solo", start_iso: str = "",
+              ops: float = 1, busy: float = 25, ghz: float = 3, misses: float = 1e6, **metrics: float) -> None:
+    """One run of 20 equal samples; the host's 48 CPUs are `busy` percent busy."""
+    d = base / env / variant / stage / load / f"rep{rep}"
+    d.mkdir(parents=True)
+    (d / "run.json").write_text(json.dumps(dict(
+        env=env, variant=variant, stage=stage, workload=load, rep=rep, start_iso=start_iso)))
+    (d / "workload.log").write_text(f"stress-ng: metrc: [7] cpu  9  1.0  1.0  1.0  {ops:.2f}  1.0\n")
+    cells = [f"{metrics.get(c, 0):g}" for c in COLUMNS]
+    (d / "portable.tsv").write_text("\n".join(["\t".join(COLUMNS)] + ["\t".join([str(i), *cells]) for i in range(21)]) + "\n")
+    gt = f"{busy}\t0\t0\t0\t0\t1\t{busy / 100 * 48 * ghz * 1e9:.0f}\t1\t{misses:.0f}\t--\t--"
+    (d / "groundtruth.tsv").write_text("\n".join(["ts\tcpu_busy_pct"] + [f"{i}\t{gt}" for i in range(21)]) + "\n")
+
+
+def _archive(tmp_path: Path) -> Path:
+    root = tmp_path / "data"
+    tier_a, pairs = root / "final/01-tier-a-cross-deployment", root / "final/02-w5-colocation"
+    _text_run(tier_a, "bare", "v3.3", "app05_streaming", psp=30)
+    _text_run(tier_a, "container-lxc", "v3.3", "app05_streaming", psp=1030, idle_preempt=990)
+    # a run of provenance/excluded-runs.tsv, whose profiler watched systemd
+    _text_run(tier_a, "container-lxc", "v3.3", "app05_streaming", rep=7, start_iso="2026-06-11T17:39:21+02:00", psp=0)
+    for variant, bw, miss, psp in (("v2.1", 6400, 100e6, 33000), ("v3.3", 10240, 150e6, 17000)):
+        _text_run(tier_a, "bare", variant, "app11_sort_net", membw_est=bw, misses=miss, psp=psp)
+    _text_run(root / "superseded/p2-15metric-xdeploy-1of3-prerun-banked", "bare", "v2.1", "app11_sort_net", misses=110e6, psp=30000)
+    for variant, bw in (("v2.1", 64), ("v3.3", 48)):
+        _text_run(tier_a, "bare", variant, "app13_query_scan", membw_est=bw, misses=50e6)
+    _text_run(root / "superseded/p2-15metric-xdeploy", "bare", "v2.1", "app16_cpu_oversub", schedthr=100)
+    _text_run(pairs, "bare", "v2.1", "app10_search", ops=100)
+    _text_run(pairs, "bare", "v2.1", "app10_search__vs__app05_membw", stage="pairwise", ops=63, busy=50, ghz=2.4)
+    for ms, psp in ((100, 140), (1000, 32)):
+        _text_run(root / f"final/03-cadence-sweep/cadence-{ms:04d}ms", "bare", "v2.1", "app05_streaming", psp=psp, cpu=25)
+    for rep, psp in ((1, 10000), (2, 300)):
+        _text_run(root / "final/05-tier-c-dsb", "bare", "v3.3", "app22_dsb_socialnet", rep=rep, psp=psp)
+    return root
+
+
+def test_article_text(tmp_path):
+    rows = _run("analyze-article-text.py", str(_archive(tmp_path)))
+    psp, idle = rows["app05_streaming"]
+    assert psp == ["v3.3", "psp", "30.0", "--", "--", "+1,000 (34.33x)", "--", "--"]
+    assert idle[5] == "+990"
+    network, rounds, disk, quota, slow, fast, dsb = rows["bare metal"]
+    assert network == ["1.60", "1.50"]
+    assert rounds == ["30,000 / 110", "33,000 / 100", "17,000 / 150"]
+    assert disk == ["0.020", "0.015", "-25 %"]
+    assert quota == ["100", "--", "0"]
+    assert slow == ["v2.1", "100", "140", "140", "20"]          # 12 CPUs, ten samples a second
+    assert fast == ["v2.1", "1000", "32", "32", "20"]
+    assert dsb == ["v3.3", "300, 10,000"]
+    assert rows["app10_search"] == [["v2.1", "0.63", "2.40 / 3.00", "0.79"]]
+
+
+def test_article_text_leaves_out_the_excluded_runs(tmp_path):
+    rows = _run("analyze-article-text.py", str(_archive(tmp_path)), INTP_ALL_RUNS="1")
+    assert rows["app05_streaming"][0][5].startswith("+485 ")      # with the run that watched systemd
