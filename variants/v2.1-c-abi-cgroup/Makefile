@@ -78,8 +78,9 @@ tests/test-counters: tests/test-counters.c tests/sandbox.h $(TEST_DEPS_FULL)
 tests/test-perfev-alias: tests/test-perfev-alias.c src/perfev.o src/procutil.o
 	$(CC) $(CFLAGS) -o $@ $^ $(LDFLAGS) $(LDLIBS)
 
-run-tests: tests
+run-tests: tests $(TARGET)
 	@for t in $(TEST_BINS); do echo "==> $$t"; ./$$t || exit 1; done
+	@echo "==> tests/cli.sh"; tests/cli.sh ./$(TARGET)
 
 # C38 integration tests (T1-T3): live multi-threaded / churning / nested-slice
 # targets. T1 and T2 run unprivileged (systemd --user scope); T3 needs root,

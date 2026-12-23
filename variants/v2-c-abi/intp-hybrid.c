@@ -29,12 +29,25 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/resource.h>
 #include <time.h>
 #include <unistd.h>
 
 static volatile sig_atomic_t g_running = 1;
 
 static void on_signal(int sig) { (void)sig; g_running = 0; }
+
+/* The counters take several descriptors per CPU, or per thread of a process
+ * target. The usual soft limit of 1024 is too low for a host with a few
+ * hundred CPUs or a server with as many threads (D34). */
+static void raise_fd_limit(void)
+{
+    struct rlimit rl;
+    if (getrlimit(RLIMIT_NOFILE, &rl) == 0 && rl.rlim_cur < rl.rlim_max) {
+        rl.rlim_cur = rl.rlim_max;
+        (void)setrlimit(RLIMIT_NOFILE, &rl);
+    }
+}
 
 static const char *status_str(metric_status_t s)
 {
@@ -403,6 +416,7 @@ int main(int argc, char *argv[])
     }
 
     /* Init each selected backend. */
+    raise_fd_limit();
     int any_ok = 0;
     for (int i = 0; i < n_metrics; i++) {
         metric_t *m = all[i];
