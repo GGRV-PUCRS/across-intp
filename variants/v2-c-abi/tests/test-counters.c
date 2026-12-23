@@ -393,6 +393,15 @@ static int arm(void)
     return sandbox_file("/proc/cpuinfo", "CPU implementer\t: 0x41\n");
 }
 
+/* It is the memory of the whole host, so not of a process. */
+static int refused_for_a_process(metric_t *bw, const char *id)
+{
+    intp_target_t t = { .pids = { getpid() }, .n_pids = 1,
+                        .mem_bw_max_bps_override = 128000000 };
+    intp_target_set(&t);
+    return start(bw, id) == NULL && n_open() == 0;
+}
+
 /* The eight memory channels of each socket. This used to count the first one.
  * The events are dram_channel_data_controller_<i> of Linux, in
  * tools/perf/pmu-events/arch/x86/amdzen{1,2,3}/data-fabric.json, with
@@ -435,6 +444,7 @@ static int check_amd_memory(int family, int model)
     refuse = cpu8_out_of_files;
     ASSERT(start(bw, "perf_amd_df") == NULL && n_open() == 0);
     refuse = NULL;
+    ASSERT(refused_for_a_process(bw, "perf_amd_df"));
     return 0;
 }
 
@@ -491,6 +501,8 @@ static int check_arm_memory(const char *event, const char *terms)
     ASSERT(n_open() == 1 && with_config(0xd0005) == 1);
     count(0, -1, 1000000, 1000000);
     ASSERT(fabs(sample(bw) - 50.0) < 0.01);
+    metric_cleanup(bw);
+    ASSERT(refused_for_a_process(bw, "perf_arm_cmn"));
     return 0;
 }
 
@@ -565,6 +577,7 @@ static int test_uncore_read(void)
     refuse = cpu8_out_of_files;
     ASSERT(start(bw, "perf_uncore_imc") == NULL && n_open() == 0);
     refuse = NULL;
+    ASSERT(refused_for_a_process(bw, "perf_uncore_imc"));
     return 0;
 }
 

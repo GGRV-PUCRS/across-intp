@@ -182,11 +182,21 @@ static void pu_cleanup(void)
     pu.valid = 0;
 }
 
+/* The uncore memory-controller PMUs (Intel IMC, AMD Data Fabric, ARM CMN)
+ * count the memory of the whole host, so they do not serve a process or a
+ * cgroup: resctrl does (D12, which fixed this in v2.1 only). */
+static int uncore_target_is_system_wide(void)
+{
+    const intp_target_t *t = intp_target_get();
+    return !t->cgroup_path && t->n_pids == 0;
+}
+
 /* ---- backend 2: Intel uncore IMC --------------------------------------- */
 
 static int imc_probe(void)
 {
     const system_capabilities_t *c = detect_cached();
+    if (!uncore_target_is_system_wide()) return -1;
     if (c->vendor != VENDOR_INTEL)     return -1;
     if (!c->perf_uncore_imc)           return -1;
     if (c->perf_paranoid > -1 && geteuid() != 0) return -1;
@@ -229,6 +239,7 @@ static int imc_init(void)
 static int amd_df_probe(void)
 {
     const system_capabilities_t *c = detect_cached();
+    if (!uncore_target_is_system_wide()) return -1;
     if (c->vendor != VENDOR_AMD) return -1;
     if (!c->perf_amd_df)          return -1;
     if (c->perf_paranoid > -1 && geteuid() != 0) return -1;
@@ -243,6 +254,7 @@ static int amd_df_init(void) { return pu_init_with(perfev_open_amd_df,
 static int arm_cmn_probe(void)
 {
     const system_capabilities_t *c = detect_cached();
+    if (!uncore_target_is_system_wide()) return -1;
     if (c->vendor != VENDOR_ARM) return -1;
     if (!c->perf_arm_cmn)         return -1;
     if (c->perf_paranoid > -1 && geteuid() != 0) return -1;
