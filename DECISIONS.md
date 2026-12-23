@@ -1013,9 +1013,13 @@ item 4 states.
    against 33) and app10 (28.9 against 50). The per-second Pearson r of
    v3.2 against `/proc/stat` busy time (0.23) does not rise when the v3.2
    series is averaged over 4 s (0.20), so the cycle does not explain the
-   weak correlation the paper reports. app13 to app15 (DuckDB, one
-   process with many threads) read 1.4 to 2.2 against 3.1 to 4.0, the
-   thread filter above. The v1.1 rows of the SBAC-PAD artifact (v1.1 is
+   weak correlation the paper reports. The thread filter above shows in
+   `app12b_udp_veth` (iperf3, one thread per stream): v3.2 reads 0 where
+   v2 reads 33.9 and the host was 35.6 % busy. With v2's value in that
+   cell, the r of `cpu` between v2 and v3.2 over the 17 applications is
+   0.97 instead of 0.90. (Corrected by D35: this item said that app13 to
+   app15 were DuckDB and showed the filter. They are stress-ng disk loads,
+   and v3.2 reads them right.) The v1.1 rows of the SBAC-PAD artifact (v1.1 is
    not one of the paper's three measured versions) show the TGID keying:
    stress-ng runs one process per worker, so the synthetic rows read
    within 0.5 points of v2, but HiBench's executors are JVMs with many
@@ -1551,3 +1555,87 @@ kernels 6.8 and 7.0. The variants were not run on hardware with these
 changes. That leaves the cache counters on a real PMU, real monitoring
 groups, a host with several sockets or L3, and the tap of a running VM. The
 same fixes in intp 0.11.0 were checked on the 2x Xeon Silver 4514Y host.
+
+## D35 - Four more wrong readings, found while D34 was ported (2026-12-23)
+
+Items 1 to 3 are also in intp and are fixed there in a change of its own.
+
+1. **The time that a value covers (v2, v2.1).** After a failed reading a
+   metric kept its old counter, but the next value was divided by one
+   interval and not by the two that it covered. A kernel that answers
+   `Unavailable` once for `mbm_total_bytes` made `mbw` read 60 in the next
+   sample of a group that used 30 %. `cpu` lost the CPU time of a sample
+   when `/proc/stat` could not be read. Each metric now keeps the time of
+   its last good reading and divides by the time since then. When the
+   profiler itself was held up, it took the samples that it had missed one
+   right after the other, each over some microseconds. It now leaves them
+   out.
+2. **`blk` from sysfs (v2, v2.1).** In `/sys/class/block/<disk>/stat` the
+   time with I/O is the tenth field. The code took the ninth, the requests
+   in flight, so a disk that `diskstats` showed 37 % busy read 0. This
+   backend serves only when `/proc/diskstats` cannot be read, or by
+   `--force-backend blk:sysfs`.
+3. **`blk` while the disk cannot be read (v2, v2.1).** `diskstats` took a
+   file that it could not read for a busy time of 0. That sample read 0 and
+   the next one 99, for the time since the boot. Neither backend gives a
+   value now, and one that cannot be read at the start is not used.
+4. **The processes of the target (v3, v3.2).** The kernel programs look a
+   process up in a map of 8192 entries. The one that runs at each fork also
+   added the ID of every new thread, and only IDs of first threads were
+   taken out. A load that keeps starting threads filled the map, in 3 s in
+   a KVM guest with 17 threads alive at most, and the processes that it
+   started after that did not count. The entry of a process was also taken
+   out too early, when its first thread ended. The process then stopped
+   counting if other threads went on or if one of them had called `exec()`,
+   and the CPU time since the last tick was lost, which is most of what a
+   short process has. The map now holds processes only, until the kernel
+   frees them. When more than 8192 are alive, the program says so once.
+
+   Share of the CPU time in `cpu.stat` that v3 / v3.2 counted, in a KVM
+   guest with kernel 7.0:
+
+   | Target | Before | Now |
+   | --- | ---: | ---: |
+   | one process that computes | 99 / 100 % | 99 / 100 % |
+   | the same, after 62,000 threads have come and gone | 34 / 35 % | 100 / 97 % |
+   | a process whose first thread ended before the one that computes | 0 / 0 % | 99 / 100 % |
+   | a process in which another thread called `exec()` | 0 / 0 % | 100 / 100 % |
+   | processes of 0.3 ms, one after another | 23 / 24 % | 99 / 100 % |
+   | processes of 2 ms, one after another | 76 / 77 % | 100 / 100 % |
+
+*Not applicable.* v3.3 filters by cgroup ID and has no such map. The `mbw`
+of v3.x has no value for the sample after a failed reading either, so
+nothing is doubled there. v0 to v1.1 and v3.1 were not audited.
+
+*Effect on the archives: none found.*
+
+- **Item 1.** In the 1,620 captures of v2.1 (JSA) and the 817 of v2
+  (SBAC-PAD), no metric lacks a value in the middle of a run, except
+  `schedlat` and `psp` of `app21_cs_imanalytics` in the KVM guest: 28
+  samples have none. The value after it is 0, but for three of `psp` (1 to
+  3 per second), and the median of each of those runs is 0. No sample came
+  late in the captures that record the time; those of the KVM guest do not.
+- **Item 2.** No capture used `blk=sysfs`.
+- **Item 3.** A reading that failed would show as a 0 followed by 99. No
+  capture of v2 has that. In v2.1, five captures of app13 in the KVM guest
+  do, but its disk goes from 0 to 99 and back all the time.
+- **Item 4.** v3.2 had a target in the stress-ng and iperf3 runs of the
+  SBAC-PAD campaign, not in HiBench (D34). Those loads start their threads
+  and processes at the beginning, before the profiler: in KVM guests, with
+  smaller sizes, no stress-ng load started another one later, except app07,
+  whose workers come back when the OOM killer took them. For the 15
+  stress-ng loads, the `cpu` of v3.2 is within 2 points of the CPU time
+  that stress-ng itself reports, apart from app06 and app10 (D27, item 5).
+
+*D27, item 5 corrected.* It took app13 to app15 for DuckDB and their low
+`cpu` in v3.2 (1.5, 1.6 and 2.2, against 3.4, 4.0 and 3.1 in v2) for lost
+threads. The logs show `--hdd` and `--iomix` of stress-ng, which reports
+1.5, 1.6 and 2.6 % for the runs of v3.2 and 3.4, 3.9 and 2.9 % for those of
+v2: the loads themselves used less CPU time in the runs of v3.2. The load
+that lost threads is `app12b_udp_veth`.
+
+*Validation.* Each fix has a test that fails on the old code. Those of v2
+and v2.1 run without root (`make run-tests`). The one of v3 and v3.2 runs
+as root (`tests/integration/test-process-tree.sh`, in `make test`): in KVM
+guests with kernels 6.8 and 7.0 the old programs fail each of its cases and
+the new ones pass.

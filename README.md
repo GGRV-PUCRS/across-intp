@@ -50,6 +50,7 @@ figure changes.
 | v2/v2.1 ceiling counted the free-running IMC PMUs as channels | variants left to detect their own ceiling: v2 `mbw` of the SBAC-PAD campaign, v2.1 `mbw` of the JSA campaign (`resctrl_mbm`) | ceiling 1.5x too high: multiply by 1.5 | D26 |
 | `netp` denominator from an unrecorded interface, and the `nets` proxy counting bridge traffic more than once | JSA real-application class counts (`max(netp, nets) >= 10`) | worst case: web-search in containers activates 4 classes instead of 3; no other count changes | D27, items 3, 4 and 6 |
 | eBPF `cpu` credited at switch-out, the lump capped at 100 % | v3.2 `cpu` of the SBAC-PAD solo runs, where workers did not share CPUs; no JSA row | rep means of app06 and app10 read 27.6 and 28.9 where v2 reads 33 and 50; others within 1.1 points; per-second values come in bursts | D27, item 5 |
+| eBPF `cpu` filtered by the ID of the thread, not of the process | v3.2 `cpu` of `app12b_udp_veth` (SBAC-PAD), where iperf3 runs one thread per stream; no JSA row | reads 0 where v2 reads 33.9; with v2's value there, the r of `cpu` between v2 and v3.2 is 0.97 instead of 0.90 | D27, item 5, corrected by D35 |
 | SystemTap on-CPU start keyed by process, not thread | v1.1 `cpu` of the SBAC-PAD HiBench runs (multithreaded JVMs; v1.1 is not one of the paper's measured versions); no JSA row | reads 14.8 on average where v2 reads 30.4; the stress-ng rows are unaffected | D27, item 5 |
 | System-wide LL-cache events opened on CPU 0 only | v2 `llcmr` of the SBAC-PAD HiBench runs, the only published metric rows of v2 without a target; no JSA row | reads 14.1 on average where v0.2 and v3.2 read 24.6; the r with v3.2 is 0.43, and 0.87 between v0.2 and v3.2 | D27, item 1, corrected by D34 |
 | v2 counted the cache events of the main thread of each process | v2 `llcmr` of `app11b_tcp_veth` and of the pair `tcp_v_tcp_veth` (SBAC-PAD), where iperf3 runs one thread per stream; no JSA row | reads 0 where v3.2 reads 36 and 40; the r of `llcmr` between v2 and v3.2 is 0.995 instead of 0.96 without that application | D34, item 2 |
@@ -92,7 +93,8 @@ sockets, a CPU that is offline or a target that does not exist. D34 also
 records that the published `llcocc` of app10, 5 to 6 % in the JSA and 2 %
 in the SBAC-PAD campaign, is a lower bound: the L3 charges a line to the
 group that brought it in, and the harness starts the profiler after the
-load.
+load. Four more defects of the same five variants, found on the way, change
+no published row (D35).
 
 ### SBAC-PAD 2026 paper
 
