@@ -67,22 +67,23 @@ banner naming `none` for that column.
 
 ## Supported platforms
 
-| Platform                    | netp | nets | blk  | mbw         | llcmr  | llcocc   | cpu  |
-|-----------------------------|------|------|------|-------------|--------|----------|------|
-| Intel Xeon (RDT)            | full | dgrd | full | resctrl     | full   | resctrl  | full |
-| Intel Consumer (no RDT)     | full | dgrd | full | imc \*      | full   | proxy    | full |
-| AMD EPYC Rome+ (resctrl)    | full | dgrd | full | resctrl     | full   | resctrl  | full |
-| AMD EPYC pre-Rome           | full | dgrd | full | amd_df \*   | full   | proxy    | full |
-| ARM Neoverse + MPAM (6.19+) | full | dgrd | full | resctrl     | full   | resctrl  | full |
-| ARM Neoverse (no MPAM)      | full | dgrd | full | arm_cmn \*  | full   | proxy    | full |
-| VM with PMU passthrough     | full | dgrd | full | varies      | full   | varies   | full |
-| VM without PMU passthrough  | full | dgrd | full | none        | none   | none     | full |
-| Container, host resctrl mnt | full | dgrd | full | resctrl     | varies | resctrl  | full |
-| Container, no resctrl mnt   | full | dgrd | full | none        | varies | proxy    | full |
+| Platform                    | netp | nets | blk  | mbw                            | llcmr  | llcocc   | cpu  |
+|-----------------------------|------|------|------|--------------------------------|--------|----------|------|
+| Intel Xeon (RDT)            | full | dgrd | full | imc \* / resctrl               | full   | resctrl  | full |
+| Intel Consumer (no RDT)     | full | dgrd | full | imc \* / none                  | full   | proxy    | full |
+| AMD EPYC Rome+ (resctrl)    | full | dgrd | full | amd_df \* (to Zen 3) / resctrl | none   | resctrl  | full |
+| AMD EPYC pre-Rome           | full | dgrd | full | amd_df \* / none               | none   | none     | full |
+| ARM Neoverse + MPAM (6.19+) | full | dgrd | full | arm_cmn \* / resctrl           | full   | resctrl  | full |
+| ARM Neoverse (no MPAM)      | full | dgrd | full | arm_cmn \* / none              | full   | proxy    | full |
+| VM with PMU passthrough     | full | dgrd | full | varies                         | full   | varies   | full |
+| VM without PMU passthrough  | full | dgrd | full | none                           | none   | none     | full |
+| Container, host resctrl mnt | full | dgrd | full | resctrl                        | varies | resctrl  | full |
+| Container, no resctrl mnt   | full | dgrd | full | none                           | varies | proxy    | full |
 
 `full` = primary backend; `dgrd` = degraded (always for nets, see
 DESIGN.md); `proxy` = llcocc derived from llcmr (directional only);
-`*` = needs CAP_SYS_ADMIN or `perf_event_paranoid <= -1`.
+`*` = needs CAP_SYS_ADMIN or `perf_event_paranoid <= -1`. `a / b` = of the
+whole host / of a process or cgroup.
 
 ## Forcing or disabling a backend (for experiments)
 

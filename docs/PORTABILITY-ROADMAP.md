@@ -150,7 +150,7 @@ Primary development and test target. All variants fully supported.
 | Component | Status | Notes |
 |-----------|--------|-------|
 | V2 build | ✓ | Standard C11; no x86 dependencies |
-| V2 perf_raw events | ✓ | ARM-specific codes (0x32, 0x37) in llcmr.c |
+| V2 perf_raw events | ✓ | ARM-specific codes (0x36, 0x37) in llcmr.c |
 | V2 detect | ✓ | Parses `CPU implementer` / `Features` |
 | V3.1 bpftrace | ✓ | aarch64 bpftrace in Ubuntu 24.04 |
 | V3 clang -target bpf | ✓ | BPF bytecode is arch-independent |
@@ -325,7 +325,7 @@ resctrl-backed metrics need root/CAP_DAC_OVERRIDE.
 |-------|----------|------------|
 | `nets` RX latency undercount (V3) | V3 all platforms | kretprobe PARM1 limitation; documented in DESIGN.md §10.1 |
 | `llcmr` returns 0 in VM | V2/V3.1/V3 without PMU | Enable PMU passthrough or use `.metal` instances |
-| `mbw` unavailable on Naples/Graviton3 | No QoS hardware | Accept 5/7 metrics or use `perf_uncore_imc`/`amd_df` |
+| `mbw` of a process unavailable on Naples/Graviton3 | No QoS hardware | Accept 5/7 metrics, or `mbw` of the whole host from `amd_df`/`arm_cmn` |
 | LLC topology per-CCD (AMD) | All variants | IntP sums across `mon_L3_*` domains — handled correctly |
-| ARM `perf_hwcache` returns 0 | Older Cortex designs | Use `--no-perf-events` (V3) or accept llcmr=0 |
+| ARM CPU without last-level cache events | Older Cortex designs | No `llcmr`; in V2.1 that of the L1, degraded |
 | `CONFIG_DEBUG_INFO_BTF` absent | V3.1, V3 | Recompile kernel or use V2 instead |

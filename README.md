@@ -105,7 +105,8 @@ corrects or does not have. D38 lists them by variant. They need something
 that the campaigns did not have, such as a target that is created again or
 missing, KVM guests on the host that is measured, another program on the
 same hardware counters, a volume or a loop device, a control group or a
-second profiler, so no published row changes.
+second profiler, so no published row changes. D39 fixes four of them after
+v0.2.8, two of these only for the `mbw` of the memory controllers.
 
 ### SBAC-PAD 2026 paper
 
@@ -511,8 +512,9 @@ Ubuntu in [`ppa:norohim/intp`](https://launchpad.net/~norohim/+archive/ubuntu/in
 its `SYNC.md` names the commit of this repository it is synced with. intp
 0.11.0 is synced with v0.2.6, whose variants v0.2.7 does not change, and
 carries the opt-in `--cpu-norm cgroup` of v0.2.2 (C40). v0.2.8 brings the
-measurement fixes of intp 0.11.0 here (D34). Those of intp 0.12.0 are not
-here yet (D38).
+measurement fixes of intp 0.11.0 here (D34). Of those of intp 0.12.0 only
+the ones for AMD, ARM and the counters of the memory controllers are here
+(D38, D39).
 
 ## Variant Comparison
 

@@ -1867,11 +1867,12 @@ README.md and `PAPER-SYNC.md` say the same.
 *Since then:* D42 fixes item 20 and has two more such readings, also fixed.
 
 The review of intp 0.12.0, which is not released yet, found more values
-that are wrong without a warning. The variants have them too, and none is
-fixed here yet. This entry says which variant reads what, so that a user of
-v0.2.8 can tell when a value is not a measurement. Each item was checked in
-the code of v0.2.8, and the first table has those that were also provoked
-on a host. v0 to v1.1 and v3.1 were not looked at.
+that are wrong without a warning. The variants have them too. D39 fixes
+items 11 and 12, and 9 and 10 for the `mbw` of the memory controllers; the
+others are not fixed here yet. This entry says which variant reads what, so
+that a user of v0.2.8 can tell when a value is not a measurement. Each item
+was checked in the code of v0.2.8, and the first table has those that were
+also provoked on a host. v0 to v1.1 and v3.1 were not looked at.
 
 *The target*
 
@@ -1914,17 +1915,18 @@ on a host. v0 to v1.1 and v3.1 were not looked at.
    of all programs do not fit in the counters of a CPU, the kernel counts
    them in turns and tells each program for how long. The code does not
    use that time, so `membw_est` reads low. v3, v3.2 and v3.3 lose samples
-   in the same way.
+   in the same way. *Fixed for `mbw` by D39.*
 10. **The time between two readings (v2, v2.1).** The counters behind
     `membw_est` and `mbw` are read one after the other, but one time is
     taken for all of them. It matters with samples of some milliseconds.
+    *Fixed for `mbw` by D39.*
 11. **A memory controller that cannot be opened (v2, v2.1).** `mbw` leaves
-    it out and reads low.
+    it out and reads low. *Fixed by D39.*
 12. **AMD and ARM (v2, v2.1).** By reading only, since no such host was
     available: `mbw` counts one memory channel of each AMD socket, and on
     ARM an event that does not exist. The raw codes of `llcmr` for AMD
     belong to another unit; they serve only when the kernel has no
-    last-level cache event.
+    last-level cache event. *Fixed by D39.*
 13. **A CPU that was off line, or a suspend (all five).** The counters are
     opened once. That CPU, or every CPU after a suspend, no longer counts.
 
@@ -2092,7 +2094,86 @@ within 9 %.
   v3.2 have no counts: `perf` watched a process that did not run. They say
   nothing about item 9.)
 
-The fixes come here after intp 0.12.0 is released.
+The other fixes come here after intp 0.12.0 is released.
+
+## D39 - `mbw`, `llcmr` and `membw_est` on AMD and ARM (2026-12-23)
+
+Item 12 of D38 in full, and what items 9 to 11 say of `mbw`, are fixed in v2
+and v2.1, as in intp 0.12.0. v3 to v3.3 take `mbw` from resctrl only, and v0,
+v0.1, v0.2 and v1.1 count the memory controllers of Intel only. The review of
+this change found more wrong readings of these metrics, which are fixed too.
+One of them is on Intel as well: the `mbw` of a process target in v2.
+
+**What was wrong.** `mbw` of the whole host prefers the counters of the
+memory controllers over resctrl. On AMD it opened the event 0x07 with umask
+0x38 of `amd_df`. That is the first of eight,
+`dram_channel_data_controller_0` to `_7`, one for each memory channel of the
+socket, and the metric `nps1_die_to_dram` of Linux adds up all of them. With
+its eight channels in use, an EPYC read an eighth. The events are those of Zen
+to Zen 3 (`tools/perf/pmu-events/arch/x86/amdzen{1,2,3}/data-fabric.json`).
+Zen 4 has a PMU of the same name, but other events, and counts its memory in
+`amd_umc_*` (`amdzen4/memory-controller.json`). The variants used the old
+event there too, also with resctrl at hand. On ARM they opened the event 0x04
+of `arm_cmn_*`, which is none, and read 0.
+
+**What they do now.**
+
+- On Zen to Zen 3, by family and model, `mbw` adds up the eight channels. The
+  PMU has four counters, so the kernel makes the events take turns. Each one
+  goes by the time that it was counted, and with one that had no turn in the
+  sample there is no value.
+- From Zen 4 on `perf_amd_df` is not offered, and resctrl takes over.
+- On ARM `mbw` counts `hnf_mc_reqs`, looked up in sysfs. A CMN-S3 mesh does
+  not have this event, and resctrl takes over there.
+- When one memory controller cannot be opened, Intel included, the backend is
+  not used. That one was left out.
+- `perf_raw` of `llcmr` is gone on AMD, whose codes were those of the PMU of
+  the L3, opened on the one of the core. On ARM it divided the misses of the
+  reads by the reads and the writes, and now by the reads.
+- A core of AMD counts nothing beyond its L2, and Linux gives the events of
+  the L2 for those of the last level. `llcmr` is `degraded` there, or has no
+  value in v2 on Zen, and `membw_est` has none. The same goes for an ARM CPU
+  without last-level events, where the generic ones are those of the L1. Its
+  raw events count nothing and are not used: `llcmr` read 0. v2 and v2.1 warn
+  at the start, since the TSV has no place for `degraded`. v3.3 has no `llcmr`
+  and no `membw_est` where the generic events are not of the last level.
+- Without EDAC, 100 % of `mbw` has no more channels on Zen to Zen 3 than the
+  processor. Two DIMMs in a channel counted as two channels, and `mbw` read
+  half. A warning says when the number of channels or their speed is a guess.
+- `mbw` and `llcocc` from resctrl have no value in a sample in which one L3
+  domain has no count, which AMD can answer ("Unavailable"). The others were
+  added up: `mbw` read 0, and 99 when the count was back. A target without any
+  traffic at the start, whose group has no counts there yet, keeps resctrl; it
+  had no `mbw` in the whole run.
+- When a count falls, as those of `amd_df` do after a suspend, `mbw` has no
+  value once. It read 99.
+- `mbw` of a process target comes from resctrl in v2 too. It was that of the
+  whole host, which D12 corrected in v2.1 only.
+
+**Not fixed here.** v3 to v3.3 add up the L3 domains that have a count, take
+two DIMMs in a channel for two channels, as `shared/intp-detect.sh` does, and
+v3.1 always reads `llcmr` from the generic events.
+
+**What was checked.** No such host was available. The tests stand in for the
+kernel, with the numbers of its event tables, and each fails with the code of
+v0.2.8. The binaries also ran on made-up hosts with half of the memory
+bandwidth in use:
+
+| Host | v0.2.8 | now |
+| --- | ---: | ---: |
+| Zen 2 and Zen 3, eight channels | 6 | 50 |
+| Zen 4 and Zen 5, with resctrl | 6, of an event that is not in their tables | 50, from resctrl |
+| ARM with a CMN-S3 mesh, with resctrl | 0 | 50, from resctrl |
+
+All campaigns ran on Intel hosts. On Intel the counters are the same as
+before; only the time that they are divided by is now their own. On the 2x
+Xeon Silver 4514Y host, under a steady load, both versions of both variants
+read 25.3 to 25.4. With six more events on each memory controller, which has
+four counters, v0.2.8 reads 12.5 and the new code 24.9. For a process with one
+busy thread, next to a load on the other CPUs, the files of a monitoring group
+of its own give 0.36, and so do v2.1 and the new v2. v2 of v0.2.8 reads 23.6
+there. So the `mbw` of the 277 captures of v2 in the SBAC-PAD data that have
+processes as the target is that of the whole host.
 
 ## D40 - Where four differences of the campaign come from (2026-12-24)
 

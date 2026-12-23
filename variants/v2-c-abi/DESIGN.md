@@ -67,13 +67,18 @@ backend skips loop / ram / zram / dm-* virtual devices and partitions.
 
 | order | id              | interface                                  | vendor | min kernel | requires       |
 |-------|-----------------|--------------------------------------------|--------|------------|----------------|
-| 1     | resctrl_mbm     | `mbm_total_bytes` summed across L3 domains | any    | 4.10/5.1/6.19 | resctrl mounted, root |
-| 2     | perf_uncore_imc | `uncore_imc_*` CAS_COUNT.RD+WR             | Intel  | any        | paranoid<=-1 / root   |
-| 3     | perf_amd_df     | `amd_df` event 0x07 umask 0x38             | AMD Zen2+ | 5.0     | paranoid<=-1 / root   |
-| 4     | perf_arm_cmn    | `arm_cmn` HN-F memory traffic              | ARM    | 5.13       | paranoid<=-1 / root   |
+| 1     | perf_uncore_imc | `uncore_imc_*` CAS_COUNT.RD+WR             | Intel  | any        | paranoid<=-1 / root   |
+| 2     | perf_amd_df     | `amd_df` events 0x07 + 0x40 x channel (0 to 7), umask 0x38 | AMD Zen to Zen 3 | 5.0 | paranoid<=-1 / root |
+| 3     | perf_arm_cmn    | `arm_cmn_*` event `hnf_mc_reqs`            | ARM    | 5.13       | paranoid<=-1 / root   |
+| 4     | resctrl_mbm     | `mbm_total_bytes` summed across L3 domains | any    | 4.10/5.1/6.19 | resctrl mounted, root |
 
-Normalised by `--mem-bw-max-bps` or `detect_memory_bandwidth_max_bps()`
-(dmidecode if root, else DDR4-3200 dual-channel default).
+The first three count the traffic of the whole host, so `mbw` of a process or
+a cgroup comes from resctrl only (D12).
+
+Normalised by `--mem-bw-max-bps` or `detect_memory_bandwidth_max_bps()`: the
+channels from EDAC, else the DIMMs of dmidecode (root), else the `uncore_imc`
+PMUs, else two; the speed from dmidecode, else DDR4-2400. A warning says when
+that is a guess.
 
 `perf_uncore_imc` encodes CAS_COUNT from the kernel's sysfs aliases of each
 `uncore_imc_*` PMU (free-running pseudo PMUs skipped):
@@ -102,9 +107,9 @@ hardware -- the kernel applies correction factors but the warning stands).
 | order | id            | interface                                       | requires       |
 |-------|---------------|-------------------------------------------------|----------------|
 | 1     | perf_hwcache  | `PERF_TYPE_HW_CACHE` LL access/miss             | CAP_PERFMON    |
-| 2     | perf_raw      | vendor-specific raw event codes (Intel/AMD/ARM) | CAP_PERFMON    |
+| 2     | perf_raw      | vendor-specific raw event codes (Intel/ARM)     | CAP_PERFMON    |
 
-Per-PID when target has PIDs; system-wide on cpu 0 otherwise. Per-PID uses
+Per-PID when target has PIDs; on every online CPU otherwise. Per-PID uses
 `inherit=1` so child threads count.
 
 ### llcocc -- LLC occupancy
@@ -160,7 +165,7 @@ hard resource (32-256 per system on Intel). See section 5.
 | netp    | own netns: `/proc/<pid>/net/dev`; else system-wide | `/sys/class/net/...`           |
 | nets    | not possible without kprobes                       | always system-wide             |
 | blk     | `/proc/<pid>/io` for throughput attribution only   | `/proc/diskstats` for util     |
-| mbw     | resctrl mon_group with every thread of the target  | system-wide via mon_group      |
+| mbw     | resctrl mon_group with every thread of the target  | memory controllers, else resctrl |
 | llcocc  | resctrl mon_group with every thread of the target  | proxy from llcmr               |
 | llcmr   | `perf_event_open(tid)` per thread + `inherit=1`    | one event per online CPU       |
 
@@ -227,7 +232,7 @@ support not enabled in default cloud images.
 | netp    | counter delta                | same                                             | sysfs (byte-equivalent)                |
 | nets    | per-packet service time      | same                                             | softirq fraction (approximation)       |
 | blk     | bio probe latency            | bio probe latency                                | io_ticks (iostat-equivalent)           |
-| mbw     | RMID via kprobe              | resctrl                                          | resctrl > IMC > AMD DF > ARM CMN       |
+| mbw     | RMID via kprobe              | resctrl                                          | IMC > AMD DF > ARM CMN > resctrl       |
 | llcmr   | perf events via SystemTap    | perf events via SystemTap                        | perf_event_open direct                 |
 | llcocc  | RMID via kprobe              | resctrl                                          | resctrl > proxy                        |
 | cpu     | task stats                   | task stats                                       | /proc/<pid>/stat                       |

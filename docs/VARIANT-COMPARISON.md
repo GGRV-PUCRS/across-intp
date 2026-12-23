@@ -352,7 +352,7 @@ and privilege requirements.
 | netp   | sysfs          | procfs                |                           |
 | nets   | procfs_softirq | procfs_throughput     |                           |
 | blk    | diskstats      | sysfs                 |                           |
-| mbw    | resctrl_mbm    | perf_uncore_imc       | perf_amd_df, perf_arm_cmn |
+| mbw    | perf_uncore_imc | perf_amd_df          | perf_arm_cmn, resctrl_mbm |
 | llcmr  | perf_hwcache   | perf_raw              |                           |
 | llcocc | resctrl        | proxy_from_miss_ratio |                           |
 | cpu    | procfs_pid     | procfs_system         |                           |
@@ -371,9 +371,10 @@ always tell a real reading from a fallback or an approximation.
 
 **Deployment requirements.** The binary depends only on glibc and
 libpthread. `/sys/fs/resctrl` is optional: when mounted (or mountable
-by root) the hardware metrics `mbw` and `llcocc` use kernel resctrl
-byte counters, otherwise they fall back to perf uncore counters or to
-the llcmr-based directional proxy. Uncore PMU access requires
+by root) `llcocc`, and `mbw` of a process or a cgroup, use its byte
+counters. `mbw` of the whole host prefers the perf uncore counters and
+falls back to resctrl; without resctrl `llcocc` is the llcmr-based
+directional proxy. Uncore PMU access requires
 `perf_event_paranoid<=-1` or `CAP_PERFMON`/`CAP_SYS_ADMIN`. The build
 is a plain `make` against C99 flags with `-Wall -Wextra -Wpedantic
 -Wshadow -Wstrict-prototypes -Wmissing-prototypes`; a Debian package
