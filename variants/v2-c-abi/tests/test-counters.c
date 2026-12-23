@@ -126,6 +126,13 @@ static int n_open(void)
     return n;
 }
 
+static int on_cpu(int cpu)
+{
+    int n = 0;
+    for (int i = 0; i < MAX_FD; i++) n += ev[i].open && ev[i].cpu == cpu;
+    return n;
+}
+
 /* Each open event of `pid` (0 = any) and `cpu` (-1 = any) counts. */
 static void count(pid_t pid, int cpu, uint64_t loads, uint64_t misses)
 {
@@ -169,8 +176,20 @@ static int thread_ended(pid_t pid, int cpu)
 
 static int out_of_files(pid_t pid, int cpu)
 {
-    (void)cpu;
-    return pid > 0 && n_open() >= 20 ? EMFILE : 0;
+    (void)pid; (void)cpu;
+    return n_open() >= 20 ? EMFILE : 0;
+}
+
+static int cpu3_offline(pid_t pid, int cpu)
+{
+    (void)pid;
+    return cpu == 3 ? ENODEV : 0;
+}
+
+static int cpu3_out_of_files(pid_t pid, int cpu)
+{
+    (void)pid;
+    return cpu == 3 ? EMFILE : 0;
 }
 
 /* One sample of an interval of 1 s; NAN when it is unavailable. */
@@ -258,11 +277,78 @@ static int test_process(void)
     return 0;
 }
 
+/* Online are the CPUs 0, 1 and 3. */
+static int check_cpus(const char *llcmr_backend, const char *membw_backend)
+{
+    metric_t *mr = metric_llcmr(), *bw = metric_membw_est();
+    ASSERT(start(mr, llcmr_backend) != NULL);
+    ASSERT(n_open() == 6 && !on_cpu(2));
+    count(0, 3, 1000, 250);
+    ASSERT(fabs(sample(mr) - 25.0) < 0.01);
+
+    /* A counter that cannot be read is left out, not taken as 0. */
+    read_fails_on_cpu = 3;
+    count(0, 0, 1000, 500);
+    ASSERT(fabs(sample(mr) - 50.0) < 0.01);
+    read_fails_on_cpu = -1;
+    metric_cleanup(mr);
+    ASSERT(start(bw, membw_backend) != NULL);
+    ASSERT(n_open() == 3 && !on_cpu(2));
+    count(0, 3, 0, 1000000);
+    ASSERT(fabs(sample(bw) - 64.0) < 0.01);         /* MB/s */
+    metric_cleanup(bw);
+
+    refuse = cpu3_offline;                  /* since the list was read */
+    ASSERT(start(mr, llcmr_backend) != NULL && n_open() == 4);
+    metric_cleanup(mr);
+    ASSERT(start(bw, membw_backend) != NULL && n_open() == 2);
+    metric_cleanup(bw);
+
+    refuse = cpu3_out_of_files;
+    ASSERT(start(mr, llcmr_backend) == NULL && n_open() == 0);
+    ASSERT(start(bw, membw_backend) == NULL && n_open() == 0);
+    refuse = NULL;
+    return 0;
+}
+
+static int test_every_online_cpu(void)
+{
+    ASSERT(sandbox_file("/sys/devices/system/cpu/online", "0-1,3\n") == 0);
+    intp_target_t t = { .n_pids = 0 };
+    intp_target_set(&t);
+    ASSERT(check_cpus("perf_hwcache", "perf_hwcache") == 0);
+    return 0;
+}
+
+/* The uncore counters are one sum: with one missing it would fall. */
+static int test_uncore_read(void)
+{
+    ASSERT(sandbox_dir("/sys/devices") == 0);
+    sandbox_mkdir("/sys/devices/uncore_imc_0/events");
+    sandbox_mkdir("/sys/devices/uncore_imc_0/format");
+    sandbox_write("/sys/devices/uncore_imc_0/type", "20\n");
+    sandbox_write("/sys/devices/uncore_imc_0/cpumask", "0,8\n");
+    ASSERT(sandbox_file("/proc/cpuinfo", "vendor_id\t: GenuineIntel\n") == 0);
+    intp_target_t t = { .mem_bw_max_bps_override = 64000000 };
+    intp_target_set(&t);
+    metric_t *bw = start(metric_mbw(), "perf_uncore_imc");
+    ASSERT(bw != NULL && n_open() == 4);
+    count(0, 8, 250000, 250000);
+    ASSERT(fabs(sample(bw) - 50.0) < 0.01);
+    read_fails_on_cpu = 0;
+    ASSERT(isnan(sample(bw)));
+    read_fails_on_cpu = -1;
+    ASSERT(fabs(sample(bw)) < 0.01);
+    return 0;
+}
+
 int main(void)
 {
     static const struct { const char *name; int (*fn)(void); } cases[] = {
         { "threads of a process", test_target_threads },
         { "process target", test_process },
+        { "every online CPU", test_every_online_cpu },
+        { "uncore counters", test_uncore_read },
     };
     int n = (int)(sizeof(cases) / sizeof(cases[0])), skipped = 0;
     for (int i = 0; i < n; i++) {

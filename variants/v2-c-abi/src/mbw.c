@@ -146,7 +146,8 @@ static int pu_read(metric_sample_t *out, double interval_sec)
     uint64_t total = 0;
     for (int i = 0; i < pu.n_fds; i++) {
         uint64_t v = 0;
-        perfev_read(pu.fds[i], &v);
+        if (perfev_read(pu.fds[i], &v) != 0) return -1;  /* a partial sum
+                                                          * would wrap */
         total += v;
     }
     uint64_t delta = total - pu.prev_total;

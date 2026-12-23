@@ -281,27 +281,33 @@ static int cgroup_init(void)
     const intp_target_t *t = intp_target_get();
     int cgfd = open(t->cgroup_path, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
     if (cgfd < 0) return -1;
-    long ncpu = sysconf(_SC_NPROCESSORS_ONLN);
-    if (ncpu < 1) ncpu = 1;
-    if (alloc_state((int)ncpu) != 0) { close(cgfd); return -1; }
+    /* This used to open CPUs 0 to n-1, which misses the last ones when a CPU
+     * in the middle is offline, and to skip any that failed (D34). */
+    int *cpus, opened = 0;
+    int n = perfev_online_cpus(&cpus);
+    if (n <= 0 || alloc_state(n) != 0) goto fail;
     st.backend_id = "cgroup";
-    int opened = 0;
-    for (int cpu = 0; cpu < (int)ncpu; cpu++) {
-        if (perfev_open_llc_cache_cgroup(cgfd, cpu,
-                                         &st.fd_loads[cpu],
-                                         &st.fd_misses[cpu]) != 0) {
-            st.fd_loads[cpu]  = -1;   /* offline CPU / transient: skip */
-            st.fd_misses[cpu] = -1;
-            continue;
+    for (int i = 0; i < n; i++) {
+        if (perfev_open_llc_cache_cgroup(cgfd, cpus[i], &st.fd_loads[i],
+                                         &st.fd_misses[i]) != 0) {
+            if (slot_skippable(cpus)) continue;
+            goto fail;
         }
-        perfev_read(st.fd_loads[cpu],  &st.prev_loads[cpu]);
-        perfev_read(st.fd_misses[cpu], &st.prev_misses[cpu]);
+        perfev_read(st.fd_loads[i],  &st.prev_loads[i]);
+        perfev_read(st.fd_misses[i], &st.prev_misses[i]);
         opened++;
     }
+    if (opened == 0) goto fail;
+    free(cpus);
     close(cgfd);
-    if (opened == 0) { free_state(); return -1; }
     st.valid = 1;
     return 0;
+
+fail:
+    free(cpus);
+    close(cgfd);
+    free_state();
+    return -1;
 }
 
 static void cgroup_cleanup(void) { free_state(); }

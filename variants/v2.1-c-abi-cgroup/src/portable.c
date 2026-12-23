@@ -697,25 +697,32 @@ static int mb_cg_init(void)
     const intp_target_t *t = intp_target_get();
     int cgfd = open(t->cgroup_path, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
     if (cgfd < 0) return -1;
-    long ncpu = online_cpus();
-    if (mb_alloc((int)ncpu) != 0) { close(cgfd); return -1; }
+    int *cpus, opened = 0;
+    int n = perfev_online_cpus(&cpus);
+    if (n <= 0 || mb_alloc(n) != 0) goto fail;
     mb.bid = "membw_cgroup";
-    int opened = 0;
-    for (int cpu = 0; cpu < (int)ncpu; cpu++) {
+    for (int i = 0; i < n; i++) {
         int loads = -1, miss = -1;
-        if (perfev_open_llc_cache_cgroup(cgfd, cpu, &loads, &miss) != 0) {
-            mb.fd_miss[cpu] = -1;
-            continue;
+        if (perfev_open_llc_cache_cgroup(cgfd, cpus[i], &loads, &miss) != 0) {
+            if (errno == ENODEV) continue;      /* as in mb_hw_init() */
+            goto fail;
         }
         perfev_close(loads);            /* membw_est needs misses only */
-        mb.fd_miss[cpu] = miss;
-        perfev_read(miss, &mb.prev_miss[cpu]);
+        mb.fd_miss[i] = miss;
+        perfev_read(miss, &mb.prev_miss[i]);
         opened++;
     }
+    if (opened == 0) goto fail;
+    free(cpus);
     close(cgfd);
-    if (opened == 0) { mb_free(); return -1; }
     mb.valid = 1;
     return 0;
+
+fail:
+    free(cpus);
+    close(cgfd);
+    mb_free();
+    return -1;
 }
 
 /* hwcache: a miss counter per thread of the target, or per online CPU. */
