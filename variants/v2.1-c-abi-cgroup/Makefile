@@ -32,7 +32,7 @@ OBJS = $(SRCS:.c=.o)
 TEST_SRCS = tests/test-detect.c tests/test-procutil.c \
             tests/test-backend-registry.c tests/test-target.c \
             tests/test-perfev-alias.c tests/test-sim.c \
-            tests/test-counters.c
+            tests/test-counters.c tests/test-netp.c
 TEST_BINS = $(TEST_SRCS:.c=)
 
 .PHONY: all clean tests run-tests integration-tests deb help
@@ -67,7 +67,7 @@ tests/test-target: tests/test-target.c $(TEST_DEPS_FULL)
 	$(CC) $(CFLAGS) -o $@ $^ $(LDFLAGS) $(LDLIBS)
 
 # The backends on simulated /proc and /sys files, in namespaces of their own.
-tests/test-sim: tests/test-sim.c tests/sandbox.h $(TEST_DEPS_FULL)
+tests/test-sim tests/test-netp: %: %.c tests/sandbox.h $(TEST_DEPS_FULL)
 	$(CC) $(CFLAGS) -o $@ $(filter-out %.h,$^) $(LDFLAGS) $(LDLIBS)
 
 # Which perf events the backends open; the test stands in for the kernel.
