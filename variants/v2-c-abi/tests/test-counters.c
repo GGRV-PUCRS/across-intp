@@ -445,6 +445,14 @@ static int check_amd_memory(int family, int model)
     ASSERT(start(bw, "perf_amd_df") == NULL && n_open() == 0);
     refuse = NULL;
     ASSERT(refused_for_a_process(bw, "perf_amd_df"));
+
+    /* More dies than there is room for: not the first ones only. */
+    intp_target_set(&t);
+    sandbox_write(PMUS "/amd_df/cpumask", "0-63\n");
+    ASSERT(start(bw, "perf_amd_df") != NULL && n_open() == 512);
+    metric_cleanup(bw);
+    sandbox_write(PMUS "/amd_df/cpumask", "0-64\n");
+    ASSERT(start(bw, "perf_amd_df") == NULL && n_open() == 0);
     return 0;
 }
 

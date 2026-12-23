@@ -332,9 +332,10 @@ static int uncore_give(struct uncore_fds *l, int **fds_out)
 static void uncore_open(struct uncore_fds *l, const char *name,
                         const struct perfev_alias *ev, int n)
 {
-    int cpus[64];
-    int n_cpus = pmu_cpus(name, cpus, 64);
+    int cpus[65];
+    int n_cpus = pmu_cpus(name, cpus, 65);
     int t      = pmu_type(name);
+    if (n_cpus > 64) l->err = E2BIG;        /* the list may go on */
     for (int i = 0; l->err == 0 && i < n * n_cpus; i++)
         uncore_add(l, t < 0 ? -1
                             : perfev_open_uncore_cfg((uint32_t)t, ev[i % n].config,
