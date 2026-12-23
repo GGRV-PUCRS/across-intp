@@ -1644,6 +1644,48 @@ nothing is doubled there. v0 to v1.1 and v3.1 were not audited.
   281,600 bytes/s. `docs/V3-OVERHEAD-FINDINGS.md` put such values down to
   memory channels that read zero; corrected there.
 
+*Known, not fixed: the eBPF cache counters sample.* In v3, v3.2 and v3.3,
+`llcmr` and `membw_est` come from one interrupt per 1,000 events. Once an
+event has used its share of `kernel.perf_event_max_sample_rate`, the kernel
+stops it until the next timer tick. The kernel also lowers that limit by
+itself: 20,000 on the 2x Xeon Silver 4514Y host, where the default is
+100,000. References reach it before misses do, so `llcmr` reads too high:
+
+| Load, 8 threads | `perf stat` | v2.1 | v3, v3.2, v3.3 |
+| --- | ---: | ---: | ---: |
+| 88 M references/s per thread | 22.1 | 22.1 | 91 to 93 |
+| bursts of 20,000 reads, 2 to 40 ms apart | 24 to 26 | 24 | 29 to 50 |
+| one read at a time, 15 M references/s per thread | 20.0 | 20.0 | 20.3 to 21.1 |
+| one read at a time, 9 M references/s per thread | 83.1 | 83.1 | 82.3 to 83.3 |
+
+It is older than the port: `main` reads the same. The JSA campaign has it in
+two loads of v3.3 on the host. The loss is smallest in the environments
+measured first (bare metal, Docker) and largest in the one measured last
+(k3s), as if the limit fell during the campaign:
+
+| JSA, single runs, v3.3 against v2.1 | bare metal | Docker | Podman | Incus | k3s |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| app17, highest rate of a sample, M misses/s | 367 / 650 | 294 / 650 | 183 / 649 | 189 / 652 | 116 / 654 |
+| app17, misses that v3.3 did not count | 41 % | 45 % | 60 % | 64 % | 68 % |
+| app17, median `membw_est`, MB/s | 1158 / 1281 | 1236 / 1240 | 1044 / 1403 | 997 / 1328 | 911 / 1386 |
+| app11, references, M/s | 363 / 428 | 355 / 413 | 323 / 420 | 293 / 447 | 207 / 413 |
+| app11, median `llcmr` | 18 / 15 | 21 / 11 | 22 / 11 | 8 / 5 | 10.5 / 5 |
+
+Next to app05 (bare metal), app11 reads `llcmr` 54 against 39. In the first
+three environments most of its difference has another cause: the programs
+that v3.3 runs for each packet add cache misses of their own to the cgroup.
+The other loads, the KVM guest (one interrupt per 100,000 events) and the
+real applications agree. No conclusion of the article changes: with the
+values of v2.1 for these two loads, the rank correlation over the 70 host
+cells goes from 0.85 to 0.86 for `llcmr` and from 0.81 to 0.82 for
+`membw_est`. On the 2x Xeon Silver 4514Y host, app11 with the command of the
+campaign reads 12.4 in v2.1; with v3.3 running, `perf stat` counts 19.9 and
+v3.3 itself reads 30.7.
+
+v2 and v2.1 count every event. v3.3 could do the same, since it opens its
+events for the cgroup; v3 and v3.2 would have to read the counters at each
+switch of task.
+
 *D27, item 5 corrected.* It took app13 to app15 for DuckDB and their low
 `cpu` in v3.2 (1.5, 1.6 and 2.2, against 3.4, 4.0 and 3.1 in v2) for lost
 threads. The logs show `--hdd` and `--iomix` of stress-ng, which reports
