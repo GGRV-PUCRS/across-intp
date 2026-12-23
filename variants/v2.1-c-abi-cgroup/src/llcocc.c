@@ -34,8 +34,10 @@ static long resolve_llc_bytes(void)
 {
     const intp_target_t *t = intp_target_get();
     if (t && t->llc_size_bytes_override > 0) return t->llc_size_bytes_override;
-    long b = detect_cached()->llc_size_bytes;
-    return b > 0 ? b * detect_cached()->num_sockets : 0;
+    /* The occupancy is a sum over every L3 domain, so the capacity is the sum
+     * over every L3. This used to be the L3 of CPU 0 times the sockets, but a
+     * socket of an AMD EPYC has several (D34). */
+    return detect_cached()->llc_size_bytes;
 }
 
 /* ---- backend 1: resctrl llc_occupancy ---------------------------------- */

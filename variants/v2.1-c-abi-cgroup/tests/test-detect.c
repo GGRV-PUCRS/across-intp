@@ -56,6 +56,83 @@ static void dimm(const char *mcdimm, const char *size, const char *loc)
     put(rel, loc);
 }
 
+/* ---- sockets and last-level caches (ported from intp, D34) -------------- */
+
+/* One CPU of a /sys/devices/system/cpu tree: its socket, and an L3 shared by
+ * the CPUs of `l3_cpus`. */
+static void cpu(int n, const char *pkg, const char *l3_size, const char *l3_cpus)
+{
+    char rel[64], file[128];
+    snprintf(rel, sizeof(rel), "cpu/cpu%d", n);
+    mk(rel);
+    snprintf(file, sizeof(file), "%s/topology", rel);
+    mk(file);
+    snprintf(file, sizeof(file), "%s/topology/physical_package_id", rel);
+    put(file, pkg);
+    snprintf(file, sizeof(file), "%s/cache", rel);
+    mk(file);
+    snprintf(file, sizeof(file), "%s/cache/index2", rel);
+    mk(file);
+    snprintf(file, sizeof(file), "%s/cache/index2/level", rel);
+    put(file, "2\n");
+    snprintf(file, sizeof(file), "%s/cache/index2/size", rel);
+    put(file, "2048K\n");
+    snprintf(file, sizeof(file), "%s/cache/index2/shared_cpu_list", rel);
+    snprintf(rel, sizeof(rel), "%d\n", n);
+    put(file, rel);
+    if (!l3_size) return;
+    snprintf(file, sizeof(file), "cpu/cpu%d/cache/index3", n);
+    mk(file);
+    snprintf(file, sizeof(file), "cpu/cpu%d/cache/index3/level", n);
+    put(file, "3\n");
+    snprintf(file, sizeof(file), "cpu/cpu%d/cache/index3/size", n);
+    put(file, l3_size);
+    snprintf(file, sizeof(file), "cpu/cpu%d/cache/index3/shared_cpu_list", n);
+    put(file, l3_cpus);
+}
+
+static int test_topology(void)
+{
+    char path[512];
+    snprintf(g_tmp, sizeof(g_tmp), "/tmp/intp-detect-XXXXXX");
+    ASSERT(mkdtemp(g_tmp) != NULL);
+    snprintf(path, sizeof(path), "%s/cpu", g_tmp);
+    mk("cpu");
+    mk("cpu/cpufreq");
+    mk("cpu/cpuidle");
+    ASSERT(detect_count_sockets(path) == 0);
+    ASSERT(detect_count_llc_bytes(path) == 0);
+    ASSERT(detect_count_sockets("/nonexistent") == 0);
+    ASSERT(detect_count_llc_bytes("/nonexistent") == 0);
+
+    /* Two sockets of 16 CPUs, those of the first one first: both must count,
+     * and each L3 once. */
+    for (int i = 0; i < 32; i++)
+        cpu(i, i < 16 ? "0\n" : "1\n", "30720K\n", i < 16 ? "0-15\n" : "16-31\n");
+    ASSERT(detect_count_sockets(path) == 2);
+    ASSERT(detect_count_llc_bytes(path) == 2 * 30720L * 1024);
+
+    /* One socket with an L3 for every four CPUs, as on AMD EPYC. */
+    for (int i = 0; i < 32; i++) {
+        char list[32];
+        snprintf(list, sizeof(list), "%d-%d\n", i / 4 * 4, i / 4 * 4 + 3);
+        cpu(i, "0\n", "32768K\n", list);
+    }
+    ASSERT(detect_count_sockets(path) == 1);
+    ASSERT(detect_count_llc_bytes(path) == 8 * 32768L * 1024);
+
+    /* Two cores without an L3: their L2 is not a last-level cache of the
+     * host. */
+    cpu(32, "0\n", NULL, NULL);
+    cpu(33, "0\n", NULL, NULL);
+    ASSERT(detect_count_llc_bytes(path) == 8 * 32768L * 1024);
+
+    char cmd[128];
+    snprintf(cmd, sizeof(cmd), "rm -r '%s'", g_tmp);
+    ASSERT(system(cmd) == 0);
+    return 0;
+}
+
 /* Two sockets, 4 of 32 slots populated, as dmidecode 3.6 prints it:
  * "Volatile Size" and the module's rated "Speed" must not count. */
 static const char k_dmi_2s_4dimms[] =
@@ -184,6 +261,7 @@ int main(void)
     ASSERT(strstr(detect_memory_bandwidth_source(), "memory channels") != NULL);
 
     if (test_mbw_parsers() != 0) return 1;
+    if (test_topology() != 0) return 1;
 
     printf("test-detect: OK (vendor=%d cores=%d kernel=%d.%d)\n",
            (int)v, caps.num_cores, ma, mi);
