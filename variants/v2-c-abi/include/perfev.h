@@ -28,7 +28,8 @@ int perfev_read_count(int fd, struct perfev_count *c);
 
 /* Events per second between two readings, by the time that the event was
  * counted: so it does not matter that it had to take turns, nor when the other
- * counters were read. -1 when it was not counted in between. */
+ * counters were read. -1 when it was not counted in between, or the count
+ * fell. */
 double perfev_rate(const struct perfev_count *from, const struct perfev_count *to);
 
 /* Convenience: open LL cache "loads" and "misses" for one perf_event_open

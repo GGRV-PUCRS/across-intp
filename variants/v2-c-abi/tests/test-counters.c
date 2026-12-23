@@ -454,6 +454,28 @@ static int test_amd_genoa(void)
     return 0;
 }
 
+/* The driver adds what the register of amd_df advanced, and a suspend sets the
+ * register to 0: then the count falls. */
+static int test_count_that_falls(void)
+{
+    ASSERT(amd(0x17, 0x31) == 0);
+    ASSERT(sandbox_dir(PMUS) == 0);
+    pmu("amd_df", "0,8\n", NULL, NULL);
+    intp_target_t t = { .mem_bw_max_bps_override = 128000000 };
+    intp_target_set(&t);
+    metric_t *bw = start(metric_mbw(), "perf_amd_df");
+    ASSERT(bw != NULL);
+    count(0, -1, 62500, 62500);
+    ASSERT(fabs(sample(bw) - 50.0) < 0.01);
+    count(0, 8, (uint64_t)-500000, (uint64_t)-500000);
+    ASSERT(isnan(sample(bw)));
+    count(0, -1, 62500, 62500);
+    ASSERT(fabs(sample(bw) - 50.0) < 0.01);
+    metric_cleanup(bw);
+    ASSERT(n_open() == 0);
+    return 0;
+}
+
 static int check_arm_memory(const char *event, const char *terms)
 {
     ASSERT(arm() == 0);
@@ -556,6 +578,7 @@ int main(void)
         { "memory of AMD Zen 2", test_amd_rome },
         { "memory of AMD Zen 3", test_amd_milan },
         { "memory of AMD Zen 4", test_amd_genoa },
+        { "memory counter that falls", test_count_that_falls },
         { "memory of ARM", test_arm_memory },
         { "memory of ARM, another mesh", test_arm_other_mesh },
         { "cache events of AMD", test_amd_cache },

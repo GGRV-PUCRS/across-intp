@@ -122,7 +122,7 @@ int perfev_read_count(int fd, struct perfev_count *c)
 
 double perfev_rate(const struct perfev_count *from, const struct perfev_count *to)
 {
-    if (to->running <= from->running) return -1.0;
+    if (to->running <= from->running || to->value < from->value) return -1.0;
     return (double)(to->value - from->value) /
            ((double)(to->running - from->running) * 1e-9);
 }

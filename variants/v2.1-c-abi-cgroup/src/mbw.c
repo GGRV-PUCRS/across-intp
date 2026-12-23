@@ -149,11 +149,15 @@ static int pu_read(metric_sample_t *out, double interval_sec)
 {
     if (!pu.valid || interval_sec <= 0) return -1;
     double bytes_per_sec = 0.0;
+    int    fell = 0;
     /* Without one of them the sum is too low: then there is no value, and the
      * next one covers this time too. The sum used to be that of the events,
      * also when they had to take turns (D39). */
     for (int i = 0; i < pu.n_fds; i++) {
         if (perfev_read_count(pu.fds[i], &pu.now[i]) != 0) return -1;
+        fell |= pu.now[i].value < pu.prev[i].value;
+    }
+    for (int i = 0; !fell && i < pu.n_fds; i++) {
         double rate = perfev_rate(&pu.prev[i], &pu.now[i]);
         if (rate < 0.0) return -1;
         bytes_per_sec += rate * pu.beat_bytes;
@@ -161,6 +165,9 @@ static int pu_read(metric_sample_t *out, double interval_sec)
     struct perfev_count *done = pu.prev;
     pu.prev = pu.now;
     pu.now  = done;
+    /* A count falls when a suspend sets the register of the PMU to 0. The
+     * difference used to wrap around, and mbw read 99. */
+    if (fell) return METRIC_REBASED;
     double v = bytes_per_sec / (double)pu.max_bps * 100.0;
     if (v < 0.0)  v = 0.0;
     if (v > 99.0) v = 99.0;
