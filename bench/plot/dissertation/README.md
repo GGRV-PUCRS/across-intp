@@ -28,9 +28,43 @@ data of every figure.
 python3 bench/plot/dissertation/plot-causes.py OUTDIR
 ```
 
-`plot-first-study.py` cannot be run on public data alone. It compares the first
-study with earlier runs on the same host, from May 8 to 18, 2026, which no
-release holds. The script is here to show how the figures were computed.
+`plot-first-study.py` compares the first study with the exploratory runs, which
+came before it and are described below. `PUBLISHED` is the directory where you
+extracted `across-intp-sbac-results-v0.1.0.tar.gz` (release v0.1.0):
+
+```bash
+python3 bench/plot/dissertation/plot-first-study.py PUBLISHED OUTDIR
+```
+
+### The exploratory runs
+
+`exploratory/` holds what the figures read from these runs: 47 text files,
+copied without changes. The runs are from the host of the first study and follow
+its design, but the variants were not final yet. The rest of their data is not
+public.
+
+| Files | What they hold | Variants | Dates (2026) |
+|---|---|---|---|
+| `bench-full/aggregate-means.tsv` | means of each run, synthetic workloads | v1.1, v2, v3, v3.1 | May 8 to 11 |
+| `bench-full/fragility-summary.tsv` | samples lost in each of these runs | v1.1, v2, v3, v3.1 | May 8 to 11 |
+| `bench-full/bare/` | the 600-second trace, one line per second | v3, v3.1 | May 9 |
+| `hibench-merged/` | means of each HiBench run, one table per antagonist profile | v1.1, v2, v3, v3.1 | May 9 to 12 |
+| `intp-aux-rerun-*/` | output of `vmstat` during three loads, with and without the profiler | v3, v3.2 | May 17 and 18 |
+
+They support the results of the first study and do not replace them. Some of
+their readings are known to be wrong:
+
+- `mbw` of v3 reads 99 % in 16 of the 17 synthetic workloads, whatever they do.
+  The bandwidth that counts as 100 % was a million times too low
+  (`DECISIONS.md`, D35, item 5). HiBench is not affected.
+- `mbw` of v2 came from `resctrl` and stays at or below 0.011 % in the synthetic
+  workloads. In the first study it comes from the memory controllers.
+- `cpu` of v3.1 is about 16 % below that of v2 in the synthetic workloads,
+  because updates were lost (`DECISIONS.md`, D27, item 10).
+- v1.1 loses 15 % of its samples on average, and all of them in the worst run.
+  On HiBench its `llcocc` reads almost zero, because it looks for the processes
+  of the target by name.
+- `app15_query_inerge` is `app15_query_merge`, as in the published archives.
 
 ### The two tables
 
@@ -39,8 +73,8 @@ profiles. A profile is the mean of 12 repetitions of one synthetic workload,
 alone, on bare metal; there are 17 workloads. In the first row, v0.2 is compared
 with v2, both on kernel 5.15. In the second, v2 on kernel 5.15 is compared with
 v2 on kernel 6.8. The runs of v0.2, and of v2 on kernel 6.8, are those of
-release v0.1.0; the runs of v2 on kernel 5.15, of May 13 and 14, 2026, are in no
-release. The `netp` of these last runs is multiplied by 10 and limited to 100
+release v0.1.0; the runs of v2 on kernel 5.15, of May 13 and 14, 2026, are not
+public. The `netp` of these last runs is multiplied by 10 and limited to 100
 before both comparisons: v2 divided it by the speed of a 10 Gbit/s interface on
 kernel 5.15, and of a 1 Gbit/s interface on kernel 6.8.
 

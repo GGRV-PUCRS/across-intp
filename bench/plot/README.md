@@ -113,8 +113,9 @@ each figure to its claim, data source, and script is
 ### Figures of the dissertation
 
 [`dissertation/`](dissertation/README.md) holds the scripts of the figures that
-were computed only for the Master's dissertation, and `labels.py`, which puts
-its names for the variants into a copy of the scripts above. It finds each
+were computed only for the Master's dissertation, the data of these figures that
+are in no archive, and `labels.py`, which puts its names for the variants into a
+copy of the scripts above. It finds each
 label by its exact text: when a label changes here, change it there too.
 `ci/tests/test_dissertation_figures.py` checks that they match.
 

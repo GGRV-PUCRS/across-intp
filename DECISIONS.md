@@ -1097,7 +1097,8 @@ item 4 states.
     not measured.
     *Effect on the archive:* no data release holds v3.1 runs. In the
     exploratory runs of May 2026 behind the dissertation (kernel 6.8,
-    the SBAC-PAD host), v3.1 `cpu` read a median 0.84 of v2 on the
+    the SBAC-PAD host; means in `bench/plot/dissertation/exploratory/`),
+    v3.1 `cpu` read a median 0.84 of v2 on the
     synthetic workloads (0.75 to 0.98) and 0.78 on HiBench, where v3,
     with the same attach point and the sum taken in user space, read
     0.97 to 1.0 outside the cases of item 5. `blk`, `netp` and `nets`

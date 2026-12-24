@@ -1,19 +1,12 @@
 #!/usr/bin/env python3
 """Figures on what the first study measured and its article leaves out.
 
-    python3 plot-first-study.py PUBLISHED EXPLORATORY RERUNS OUTDIR
+    python3 plot-first-study.py PUBLISHED OUTDIR
 
-PUBLISHED    the extracted across-intp-sbac-results-v0.1.0.tar.gz (release
-             v0.1.0), with sbac_results-publish/ and extra/
-EXPLORATORY  the exploratory generation of May 8 to 12, 2026, merged: the
-             folder with bench-full/ and hibench-merged/
-RERUNS       the auxiliary reruns of May 17 and 18, 2026: the folder with
-             intp-aux-rerun-v3-20260518-000631/ and
-             intp-aux-rerun-v3.2-20260517-231817/
-
-No release holds the last two, so the script shows how the figures were
-computed, but public data are not enough to draw them again. README.md, in this
-directory, says what each figure shows.
+PUBLISHED is the directory where across-intp-sbac-results-v0.1.0.tar.gz
+(release v0.1.0) was extracted, with sbac_results-publish/ and extra/. The
+earlier runs, those of the exploratory generation, are in exploratory/, in this
+directory. README.md says what they are and what each figure shows.
 """
 import csv
 import glob
@@ -25,9 +18,10 @@ matplotlib.use("pdf")
 import matplotlib.pyplot as plt  # noqa: E402
 import numpy as np  # noqa: E402
 
-if len(sys.argv) != 5:
+if len(sys.argv) != 3:
     sys.exit(__doc__)
-PUBLISHED, EXPLORATORY, RERUNS, OUT = sys.argv[1:]
+PUBLISHED, OUT = sys.argv[1:]
+EXPLORATORY = os.path.join(os.path.dirname(os.path.abspath(__file__)), "exploratory")
 ARTICLE, EXTRA = os.path.join(PUBLISHED, "sbac_results-publish"), os.path.join(PUBLISHED, "extra")
 
 METRICS = ["netp", "nets", "blk", "mbw", "llcmr", "llcocc", "cpu"]
@@ -64,8 +58,8 @@ def means(path, stage=None):
     return {k: np.array(v) for k, v in d.items()}
 
 
-# The HiBench runs of the exploratory generation remain only as one row of
-# means per repetition, in one table per antagonist profile.
+# The HiBench runs of the exploratory generation are in one table per
+# antagonist profile.
 first = means(f"{ARTICLE}/aggregate-means.tsv")
 earlier = means(f"{EXPLORATORY}/bench-full/aggregate-means.tsv")
 for p in PROFILES:
@@ -122,9 +116,9 @@ def context_switches():
 
     references = ["ref_cpu", "ref_disk", "ref_stream"]
     runs = [("eBPF-ring (v3), May 24", f"{EXTRA}/intp-aux-rerun-v3-20260524-164742", RED),
-            ("eBPF-ring (v3), May 18", f"{RERUNS}/intp-aux-rerun-v3-20260518-000631", SALMON),
+            ("eBPF-ring (v3), May 18", f"{EXPLORATORY}/intp-aux-rerun-v3-20260518-000631", SALMON),
             ("eBPF-PID (v3.2), May 24", f"{EXTRA}/intp-aux-rerun-v3.2-20260524-173601", BLUE),
-            ("eBPF-PID (v3.2), May 17", f"{RERUNS}/intp-aux-rerun-v3.2-20260517-231817", SKY)]
+            ("eBPF-PID (v3.2), May 17", f"{EXPLORATORY}/intp-aux-rerun-v3.2-20260517-231817", SKY)]
     fig, ax = plt.subplots(figsize=(5.2, 2.6))
     x = np.arange(len(references))
     for i, (label, tree, color) in enumerate(runs):

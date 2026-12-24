@@ -1,4 +1,4 @@
-"""bench/plot/dissertation: the two tables draw, and the labels of the
+"""bench/plot/dissertation: the figures draw, and the labels of the
 dissertation still fit the plotting scripts that they change."""
 from __future__ import annotations
 
@@ -9,6 +9,7 @@ from pathlib import Path
 
 PLOT = Path(__file__).resolve().parents[2] / "bench/plot"
 HERE = PLOT / "dissertation"
+EXPLORATORY = HERE / "exploratory"
 
 
 def run(script: str, *args: object) -> subprocess.CompletedProcess[str]:
@@ -22,11 +23,41 @@ def test_the_tables_draw(tmp_path):
     assert drawn == {"tool-vs-system.pdf": b"%PDF-", "victim-speed.pdf": b"%PDF-"}
 
 
-def test_the_first_study_script_says_what_it_needs():
-    """Its data are in no release, so CI can only load it."""
-    out = run("plot-first-study.py")
-    assert out.returncode == 1
-    assert "PUBLISHED EXPLORATORY RERUNS OUTDIR" in out.stderr
+def stand_in(root: Path) -> Path:
+    """The archive of release v0.1.0 is not in the repository. The exploratory
+    runs take its place here, with its layout and its names for the variants."""
+    article, names = root / "sbac_results-publish", {"v3": "v0.2", "v3.1": "v3.2"}
+    article.mkdir(parents=True)
+
+    def rows(table: Path, stage: str | None = None) -> list[str]:
+        lines = [line.split("\t") for line in table.read_text().splitlines()]
+        variant, column = lines[0].index("variant"), lines[0].index("stage")
+        for line in lines[1:]:
+            line[variant] = names.get(line[variant], line[variant])
+            line[column] = stage or line[column]
+        return ["\t".join(line) + "\n" for line in lines]
+
+    means = rows(EXPLORATORY / "bench-full/aggregate-means.tsv")
+    for profile in (EXPLORATORY / "hibench-merged").iterdir():
+        stage = "hibench-" + profile.name.removesuffix("-large-merged")
+        means += rows(profile / "aggregate-means.tsv", stage)[1:]
+    (article / "aggregate-means.tsv").write_text("".join(means))
+    (article / "fragility-summary.tsv").write_text("".join(rows(EXPLORATORY / "bench-full/fragility-summary.tsv")))
+    for old, new in (("bare/v3", "bare/v0.2"), ("bare/v3.1", "bare/v1.1")):
+        shutil.copytree(EXPLORATORY / "bench-full" / old, article / new)
+    for old, new in (("v3-20260518-000631", "v3-20260524-164742"), ("v3.2-20260517-231817", "v3.2-20260524-173601")):
+        shutil.copytree(EXPLORATORY / f"intp-aux-rerun-{old}", root / f"extra/intp-aux-rerun-{new}")
+    return root
+
+
+def test_the_first_study_figures_draw(tmp_path):
+    out = run("plot-first-study.py", stand_in(tmp_path / "published"), tmp_path / "out")
+    assert out.returncode == 0, out.stderr
+    drawn = {p.name: p.read_bytes()[:5] for p in (tmp_path / "out").iterdir()}
+    assert drawn == dict.fromkeys(
+        (f"{name}.pdf" for name in ("sample-loss-all-variants", "ctxsw-amplification", "variant-correlation",
+                                    "hibench-llcocc", "profiles-nonmeasured", "traces-nonmeasured",
+                                    "hibench-nonmeasured")), b"%PDF-")
 
 
 def test_the_labels_fit(tmp_path):
