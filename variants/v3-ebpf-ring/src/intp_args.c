@@ -27,7 +27,7 @@ void intp_args_usage(const char *prog, FILE *out)
         "\n"
         "eBPF configuration:\n"
         "  --ringbuf-size MiB      ring buffer size (default 16)\n"
-        "  --no-perf-events        disable llcmr perf_event programs\n"
+        "  --no-perf-events        disable the cache counters (skip llcmr)\n"
         "  --no-resctrl            disable resctrl (skip mbw, llcocc)\n"
         "  --list-capabilities     print detected capabilities and exit\n"
         "\n"

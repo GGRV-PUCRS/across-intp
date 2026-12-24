@@ -18,7 +18,7 @@ fi
 
 # Count this program's own BPF programs, not all those of the host (D12), by
 # their names in intp.bpf.c, cut to the 15 characters that the kernel keeps.
-INTP_PROG_RE='tp_net_dev_|tp_netif_receiv|tp_block_rq|tp_cpu_runtime|tp_sched_proces|tp_softirq_|perf_llc_|kr?p_dev_queue_|kr?p_napi_poll'
+INTP_PROG_RE='tp_net_dev_|tp_netif_receiv|tp_block_rq|tp_cpu_runtime|tp_sched_proces|tp_softirq_|kr?p_dev_queue_|kr?p_napi_poll'
 
 count_intp_progs() {
     bpftool prog show 2>/dev/null | grep -cE "name ($INTP_PROG_RE)" |

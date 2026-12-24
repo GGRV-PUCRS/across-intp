@@ -28,7 +28,6 @@ enum intp_event_type {
     INTP_EVENT_NAPI_RX_LAT    = 4,   /* NAPI poll service time (ns)    */
     INTP_EVENT_BLOCK_COMPLETE = 5,
     INTP_EVENT_SCHED_SWITCH   = 6,
-    INTP_EVENT_PERF_SAMPLE    = 7,   /* LLC refs/misses increment      */
 };
 
 /*
@@ -56,11 +55,16 @@ struct intp_netstack_event {
     __u64 latency_ns;
 };
 
+/* The disks below a loop device or a multipath one have requests of their own
+ * for the same I/O (D45). */
+#define INTP_ABOVE_LOOP  1
+#define INTP_ABOVE_DM    2
+
 /* Block I/O completion: one request_queue round-trip. */
 struct intp_block_event {
     struct intp_event_header hdr;
     __u32 bytes;
-    __u32 _pad;
+    __u32 above;        /* 0, or one of the two above                 */
     __u64 svctm_ns;     /* issue -> complete service time */
     __u32 dev_major;
     __u32 dev_minor;
@@ -74,21 +78,13 @@ struct intp_sched_event {
     __u64 on_cpu_ns;
 };
 
-/* Each sample from an attached perf_event counter. */
-struct intp_perf_event {
-    struct intp_event_header hdr;
-    __u64 value;            /* sample period (events per record)      */
-    __u32 perf_type;        /* 0 = LLC refs, 1 = LLC misses           */
-    __u32 _pad;
-};
-
 /*
  * Config map: userspace pushes one record into the single-entry array
  * before attaching programs. The BPF side reads it on every event.
  *
  *   system_wide = 1 -> monitor everything, ignore target_pids.
- *   system_wide = 0 -> only emit events whose current PID is in
- *                      target_pids[0 .. num_target_pids).
+ *   system_wide = 0 -> only emit the blk and cpu events of processes in
+ *                      target_pids[0 .. num_target_pids) or descendant_tgids.
  */
 struct intp_config {
     __u32 target_pids[INTP_MAX_PIDS];

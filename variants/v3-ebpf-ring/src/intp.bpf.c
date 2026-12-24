@@ -6,9 +6,9 @@
  * BPF_CORE_READ at load time against the running kernel's BTF so the
  * same compiled .o runs across kernel versions (5.8+).
  *
- * This initial drop wires up the scaffolding (ringbuf, config map, PID
- * filter helper) and the netp path. Subsequent commits layer in blk,
- * cpu, nets, and llcmr.
+ * It sends the events of netp, nets, blk and cpu. The cache events of llcmr
+ * need no program: until D45 one ran at one event in so many, see
+ * common/hardware.h.
  */
 
 #include "vmlinux.h"
@@ -65,7 +65,8 @@ struct rq_issue {
     __u64 ts;
     __u32 pid;       /* submitter tgid */
     __u32 tid;       /* submitter thread */
-    __u16 match;     /* 1 = submitter passes the PID filter */
+    __u8  match;     /* 1 = submitter passes the PID filter */
+    __u8  above;     /* INTP_ABOVE_* */
     __u16 state;
     __u32 _pad;
 };
@@ -102,6 +103,9 @@ struct {
 
 /* Processes that the map had no room for. */
 __u64 untracked = 0;
+
+/* Events that the ring buffer had no room for. */
+__u64 dropped = 0;
 
 /* -------------------------------------------------------------- Helpers */
 
@@ -145,6 +149,14 @@ static __always_inline int should_monitor_current(void)
     return pid_in_filter(cfg, pid);
 }
 
+/* A record of the ring buffer to fill in, or NULL when it is full. */
+static __always_inline void *new_event(const __u64 size)
+{
+    void *e = bpf_ringbuf_reserve(&events, size, 0);
+    if (!e) __sync_fetch_and_add(&dropped, 1);
+    return e;
+}
+
 static __always_inline void
 fill_header(struct intp_event_header *hdr, __u32 type)
 {
@@ -158,6 +170,11 @@ fill_header(struct intp_event_header *hdr, __u32 type)
 
 /* =====================================================================
  * netp -- network physical utilization
+ *
+ * Of the whole host, with a target too, as in v3.2: much of the work of a
+ * connection is done in softirqs, while some other task runs, so that task
+ * does not tell whose packet it is. Until D45 only what passed while the
+ * target ran was counted, and that could be nothing.
  * ===================================================================== */
 
 /* Skip loopback. In single-host workloads (e.g., Spark `local[*]`) the
@@ -178,10 +195,9 @@ static __always_inline int tp_dev_is_lo(void *ctx, unsigned int data_loc)
 SEC("tracepoint/net/net_dev_xmit")
 int tp_net_dev_xmit(struct trace_event_raw_net_dev_xmit *ctx)
 {
-    if (!should_monitor_current()) return 0;
     if (tp_dev_is_lo(ctx, ctx->__data_loc_name)) return 0;
 
-    struct intp_net_event *e = bpf_ringbuf_reserve(&events, sizeof(*e), 0);
+    struct intp_net_event *e = new_event(sizeof(*e));
     if (!e) return 0;
 
     fill_header(&e->hdr, INTP_EVENT_NET_XMIT);
@@ -195,15 +211,9 @@ int tp_net_dev_xmit(struct trace_event_raw_net_dev_xmit *ctx)
 SEC("tracepoint/net/netif_receive_skb")
 int tp_netif_receive_skb(struct trace_event_raw_net_dev_template *ctx)
 {
-    /* netif_receive_skb runs in softirq context; current task is whoever
-     * was interrupted, so PID filtering here is only approximate. For
-     * per-PID accuracy we'd need to correlate by socket owner, which
-     * isn't cheap. Emit everything and let userspace decide when in
-     * system-wide mode; filter in per-PID mode. */
-    if (!should_monitor_current()) return 0;
     if (tp_dev_is_lo(ctx, ctx->__data_loc_name)) return 0;
 
-    struct intp_net_event *e = bpf_ringbuf_reserve(&events, sizeof(*e), 0);
+    struct intp_net_event *e = new_event(sizeof(*e));
     if (!e) return 0;
 
     fill_header(&e->hdr, INTP_EVENT_NET_RECV);
@@ -226,7 +236,40 @@ int tp_netif_receive_skb(struct trace_event_raw_net_dev_template *ctx)
  * submitted by a kernel worker and stays unattributed per PID. The event
  * header carries the submitter's pid/tid. System-wide runs emit every
  * completed request, as before. DECISIONS.md D25.
+ *
+ * A loop device and a multipath one have requests of their own, and the disks
+ * below them have others for the same I/O: those above are left out of the
+ * whole host. The target has those of a loop device, since a kernel worker
+ * submits the ones below, and those of a multipath device with a mark, since it
+ * submits some of the ones below itself (D45).
  * ===================================================================== */
+
+/* struct request of the kernels without request_queue.disk (before 5.15). */
+struct request___old {
+    struct gendisk *rq_disk;
+} __attribute__((preserve_access_index));
+
+#define LOOP_MAJOR 7
+
+static __always_inline struct gendisk *disk_of(struct request *rq)
+{
+    if (bpf_core_field_exists(rq->q->disk))
+        return BPF_CORE_READ(rq, q, disk);
+    return BPF_CORE_READ((struct request___old *)rq, rq_disk);
+}
+
+/* A loop device or a multipath one (dm-0): the disks below it show requests
+ * for the same I/O. Volumes and arrays have none of their own. */
+static __always_inline __u8 above_bits(struct request *rq)
+{
+    struct gendisk *disk = disk_of(rq);
+    char name[4] = {};
+
+    if (!disk) return 0;
+    if (BPF_CORE_READ(disk, major) == LOOP_MAJOR) return INTP_ABOVE_LOOP;
+    bpf_core_read(name, sizeof(name) - 1, &disk->disk_name);
+    return name[0] == 'd' && name[1] == 'm' && name[2] == '-' ? INTP_ABOVE_DM : 0;
+}
 
 static __always_inline int system_wide(void)
 {
@@ -282,6 +325,7 @@ int BPF_PROG(tp_block_rq_issue, struct request *rq)
     } else {
         stamp_submitter(&v);   /* system-wide, or bypassed insert */
     }
+    v.above = above_bits(rq);
     bpf_map_update_elem(&rq_start, &key, &v, BPF_ANY);
     return 0;
 }
@@ -321,10 +365,10 @@ int BPF_PROG(tp_block_rq_complete, struct request *rq, blk_status_t error,
     /* Only an issued request has a start time; one inserted and ended
      * without issue, or requeued before its first issue, adds none. */
     __u64 svctm = st.state == RQ_ISSUED ? now - st.ts : 0;
-    if (!system_wide() && !(st.state == RQ_ISSUED && st.match))
+    if (system_wide() ? st.above : !(st.state == RQ_ISSUED && st.match))
         return 0;
 
-    struct intp_block_event *e = bpf_ringbuf_reserve(&events, sizeof(*e), 0);
+    struct intp_block_event *e = new_event(sizeof(*e));
     if (!e) return 0;
 
     fill_header(&e->hdr, INTP_EVENT_BLOCK_COMPLETE);
@@ -334,11 +378,11 @@ int BPF_PROG(tp_block_rq_complete, struct request *rq, blk_status_t error,
         e->hdr.tid = st.tid;
     }
     e->bytes       = nr_bytes;
-    e->_pad        = 0;
+    e->above       = st.above;
     e->svctm_ns    = svctm;
-    dev_t dev      = BPF_CORE_READ(rq, q, disk, part0, bd_dev);
-    e->dev_major   = dev >> 20;
-    e->dev_minor   = dev & 0xfffff;
+    struct gendisk *disk = disk_of(rq);
+    e->dev_major   = BPF_CORE_READ(disk, major);
+    e->dev_minor   = BPF_CORE_READ(disk, first_minor);
 
     bpf_ringbuf_submit(e, 0);
     return 0;
@@ -373,7 +417,7 @@ int BPF_PROG(tp_cpu_runtime, struct task_struct *task, __u64 runtime)
     if (!pid_in_filter(cfg, tgid))
         return 0;
 
-    struct intp_sched_event *e = bpf_ringbuf_reserve(&events, sizeof(*e), 0);
+    struct intp_sched_event *e = new_event(sizeof(*e));
     if (!e)
         return 0;
     e->hdr.type   = INTP_EVENT_SCHED_SWITCH;
@@ -389,7 +433,7 @@ int BPF_PROG(tp_cpu_runtime, struct task_struct *task, __u64 runtime)
 }
 
 /* =====================================================================
- * nets -- network stack service time
+ * nets -- network stack service time, of the whole host like netp
  *
  * TX: __dev_queue_xmit entry -> exit. The entry record stashes the start
  *     timestamp keyed by the skb pointer (PT_REGS_PARM1); the exit pulls
@@ -427,8 +471,6 @@ int krp_dev_queue_xmit_exit(struct pt_regs *ctx)
 SEC("tracepoint/net/net_dev_start_xmit")
 int tp_net_dev_start_xmit(struct trace_event_raw_net_dev_start_xmit *ctx)
 {
-    if (!should_monitor_current()) return 0;
-
     /* skbaddr is exposed on this tracepoint; look up the matching
      * entry ts and emit the TX-path latency sample. */
     __u64 skb = (__u64)BPF_CORE_READ(ctx, skbaddr);
@@ -441,7 +483,7 @@ int tp_net_dev_start_xmit(struct trace_event_raw_net_dev_start_xmit *ctx)
     __u64 delta = now - *start_ts;
     bpf_map_delete_elem(&skb_tx_start, &skb);
 
-    struct intp_netstack_event *e = bpf_ringbuf_reserve(&events, sizeof(*e), 0);
+    struct intp_netstack_event *e = new_event(sizeof(*e));
     if (!e) return 0;
 
     fill_header(&e->hdr, INTP_EVENT_NAPI_TX_LAT);
@@ -577,66 +619,12 @@ int tp_softirq_exit(struct trace_event_raw_softirq *ctx)
         bpf_map_delete_elem(&softirq_rx_start, &cpu);
     }
 
-    struct intp_netstack_event *e = bpf_ringbuf_reserve(&events, sizeof(*e), 0);
+    struct intp_netstack_event *e = new_event(sizeof(*e));
     if (!e) return 0;
     fill_header(&e->hdr,
                 vec == 2 ? INTP_EVENT_NAPI_TX_LAT : INTP_EVENT_NAPI_RX_LAT);
     e->hdr.ts_ns  = now;
     e->latency_ns = delta;
-    bpf_ringbuf_submit(e, 0);
-    return 0;
-}
-
-/* =====================================================================
- * llcmr -- LLC miss ratio via perf_event BPF programs
- *
- * Userspace opens two perf_event counters (HW_CACHE_L3 references and
- * misses) with a sample period and attaches these programs to each. The
- * BPF side simply pushes a sampling-rate-scaled record per overflow.
- * ===================================================================== */
-
-/* NOTE on reading sample_period from the context:
- *
- * struct bpf_perf_event_data is a *context* type, not a real kernel
- * struct -- the verifier rewrites direct field accesses (`ctx->sample_period`)
- * into proper accessors that pull from the real kernel-side
- * struct bpf_perf_event_data_kern + perf_sample_data->period.
- * BPF_CORE_READ() bypasses that rewrite and does a raw probe_read at
- * the offset described by vmlinux.h, which on this kernel reads off
- * the wrong struct entirely -- it returns 0 unconditionally and the
- * userspace llc_refs/llc_misses accumulators never grow. Use direct
- * field access here. (Confirmed empirically on Sapphire Rapids /
- * kernel 6.8 by tracing every perf event arriving in userspace and
- * observing value=0 across 15k samples.) */
-
-SEC("perf_event")
-int perf_llc_refs(struct bpf_perf_event_data *ctx)
-{
-    if (!should_monitor_current()) return 0;
-
-    struct intp_perf_event *e = bpf_ringbuf_reserve(&events, sizeof(*e), 0);
-    if (!e) return 0;
-
-    fill_header(&e->hdr, INTP_EVENT_PERF_SAMPLE);
-    e->value     = ctx->sample_period;
-    e->perf_type = 0;       /* refs */
-    e->_pad      = 0;
-    bpf_ringbuf_submit(e, 0);
-    return 0;
-}
-
-SEC("perf_event")
-int perf_llc_misses(struct bpf_perf_event_data *ctx)
-{
-    if (!should_monitor_current()) return 0;
-
-    struct intp_perf_event *e = bpf_ringbuf_reserve(&events, sizeof(*e), 0);
-    if (!e) return 0;
-
-    fill_header(&e->hdr, INTP_EVENT_PERF_SAMPLE);
-    e->value     = ctx->sample_period;
-    e->perf_type = 1;       /* misses */
-    e->_pad      = 0;
     bpf_ringbuf_submit(e, 0);
     return 0;
 }
@@ -653,7 +641,7 @@ int perf_llc_misses(struct bpf_perf_event_data *ctx)
  *
  * The matching pre-existing-tree problem (children that forked before
  * we attached) is handled by userspace seeding descendant_tgids at
- * load time -- see target_track() in target.c.
+ * load time -- see target_follow() in common/target.c.
  * ===================================================================== */
 
 SEC("tp_btf/sched_process_fork")
