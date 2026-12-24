@@ -580,7 +580,9 @@ fingerprint above and its on-disk schema are left untouched. Design + status:
 
 - **schedlat** -- run-queue wait of the target's threads, % of interval × CPUs
   (eBPF `sched_wakeup`→`sched_switch` in v3.3; per-thread `/proc/<tid>/schedstat`
-  in v2.1, PSI `cpu.pressure` as fallback); *directional*
+  in v2.1, PSI `cpu.pressure` as fallback); *directional*. Threads that end
+  between samples are missing in `/proc`: v2.1 has no value for `schedlat` and
+  `psp` when they used more than 5 % of the target's CPU time (D42)
 - **psi_mem** -- PSI `memory.pressure` (memory-capacity contention); *descriptive*
 - **membw_est** -- DRAM-bandwidth estimate (LLC misses × 64 B / interval, MB/s; the
   bandwidth complement `psi_mem` is blind to, and the metric that survives in-guest); *descriptive*

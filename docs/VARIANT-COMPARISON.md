@@ -791,7 +791,8 @@ mechanism is the network pair: per-cgroup bytes via a `BPF_PROG_TYPE_CGROUP_SKB`
 ingress+egress program (socket-exact, covering `--net=host`/shared-netns cases
 c-abi-cgroup's netns trick degrades on), and per-cgroup `nets` via an explicit
 byte-share cost model `nets(cgroup) = nets_systemwide * bytes(cgroup) /
-bytes_total`.
+bytes_total`, where `bytes_total` covers every network device of the host,
+loopback included (D42).
 
 **Measurement fidelity.** cpu/blk/llcmr reach **parity** with c-abi-cgroup's
 per-cgroup continuity (eBPF adds sub-interval resolution and, for blk, a real
@@ -830,7 +831,8 @@ aggregating and must pass.
 1. *mbw/llcocc are not an eBPF story* (RDT hardware): ebpf-core-cgroup equals c-abi-cgroup there.
 2. *nets per-cgroup is an approximation* (the byte-share cost model), not a
    hardware counter; a pathological small-packet vs large-packet mix across
-   cgroups would skew the split.
+   cgroups would skew the split, and a packet that passes several devices
+   counts at each, so a container behind a bridge reads too low (D27).
 3. *cpu/blk/llcmr per-cgroup is parity* with c-abi-cgroup, not novelty -- the eBPF
    framing should not oversell them. The narrow, correct claim is that
    per-cgroup network/softirq attribution is the eBPF-only capability at

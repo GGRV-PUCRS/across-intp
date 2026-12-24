@@ -1041,16 +1041,17 @@ item 4 states.
    takes the same BPF change and still prefers `cpu.stat` and
    `/proc/stat` under `--engine=auto`.
 
-6. **Per-cgroup nets proxy (v3.3; not changed).** `nets` is
+6. **Per-cgroup nets proxy (v3.3; loopback fixed by D42).** `nets` was
    `nets_sys x bytes(cgroup) / bytes(every non-loopback device)` (C2).
    Traffic that crosses a veth pair or a bridge counts more than once in
    the denominator: on the host, a single traffic source behind a veth
    pair read 0.51 of its share and one behind the docker bridge 0.33.
    Between two containers of one bridge a packet counts four times: app19
-   reads 25 where the whole host reads 99. Loopback traffic counts for the
-   cgroup and not for the devices, so a load that has no other reads 0
+   reads 25 where the whole host reads 99. Loopback traffic counted for the
+   cgroup and not for the devices, so a load that has no other read 0
    (app11 and app18 in 95 % of the seconds in the VM), or the value of the
-   whole host once other traffic crosses a device. Item 4 has the effect on
+   whole host once other traffic crossed a device. D42 fixes the loopback
+   part; packets still count at each device. Item 4 has the effect on
    the JSA counts: none.
 7. **Harness cpusets (bench; fixed).** With `INTP_CPUSET_C` set,
    `_compute_cpusets` returned the status of its last `[ -z ]` test, and
@@ -1862,6 +1863,8 @@ README.md and `PAPER-SYNC.md` say the same.
 
 ## D38 - Wrong readings of v0.2.8 that intp 0.12.0 corrects, not fixed here yet (2026-12-23)
 
+*Since then:* D42 fixes item 20 and has two more such readings, also fixed.
+
 The review of intp 0.12.0, which is not released yet, found more values
 that are wrong without a warning. The variants have them too, and none is
 fixed here yet. This entry says which variant reads what, so that a user of
@@ -2253,3 +2256,83 @@ and the testbed section of README.md say. The raw sources in
 The two host names in the records are those of the two systems. No number
 changes. Kernel, system and version of stress-ng still differ between v0.2 and
 the other variants.
+
+## D42 - Threads that have ended and loopback traffic: two more wrong readings of v0.2.8, fixed (2026-12-23)
+
+The review of intp 0.12.0 found two more values that are wrong without a
+warning. Both were known here as limits, the first since C38 and the second
+since D27 item 6. The rest of D38 waits for the release of intp 0.12.0. These
+two are fixed already, because the first changes what test T2 of C38 demands.
+
+**Threads that have ended (v2.1, and v2 with `--pids`).** `/proc` has the
+counters of the threads that are alive. What a thread did after the last sample
+goes away when it ends, and one that lives between two samples is never seen.
+`schedlat` and `psp` (v2 has only the first) then read too low, down to 0. The
+kernel keeps the CPU time of ended threads in that of their cgroup (`cpu.stat`)
+and of their process (its CPU clock). So both metrics now compare that time
+with the CPU time of the threads that they saw. When more than 5 % is missing,
+the sample has no value (`--`), and the first such sample writes a warning. It
+has none either when a process of a list has ended. The next sample starts from
+a new baseline.
+
+The same functions now leave out what a thread did before it joined the
+target (D38 item 20), and take a thread that got the ID of an ended one for a
+new one. Where the kernel does not fill `schedstat`, `schedlat` falls back to
+PSI instead of reading 0, and `psp` has no value.
+
+Four busy threads on one CPU of a laptop with 16 CPUs (kernel 7.0), ten samples
+of 1 s. Three of them wait at any time, so `schedlat` is 19:
+
+| Each thread lives for | `schedlat`, v0.2.8 | `psp`, v0.2.8 | both, now |
+| --- | ---: | ---: | --- |
+| the whole test | 19 | 334 to 336 | the same values |
+| 5 s | 6 to 19 | 107 to 337 | 19 and 334 to 338 in 8 samples, none in 2 |
+| 1.5 s | 5 to 19 | 97 to 338 | 19 and 335 to 339 in 3 samples, none in 7 |
+| 500 ms | 4 to 6 | 79 to 107 | no value |
+| 50 ms | 0 to 1 | 4 to 19 | no value |
+| 5 ms | 0 | 3 to 4 | no value |
+
+v3.3 counts in the kernel and reads 19 in all six cases, so it is the one to use
+for a load with short threads. The second reading of each thread costs little:
+with 501 threads and one sample per second, v2.1 takes 1.3 % of a CPU instead of
+1.2 %.
+
+**Loopback traffic (v3.3).** `nets` of a cgroup is the network time of the host
+times the share of the cgroup in the traffic. The traffic of the cgroup had
+that of loopback, and the traffic of the host did not. A target that only uses
+loopback therefore read 0 when no other packet passed, as in the VM of the
+campaign, and the value of the whole host when one did. The host now counts
+loopback too. Two connections over loopback that send as fast as they can, on
+the same laptop, both versions at the same time:
+
+| Target | `nets_sys` | `nets`, v0.2.8 | `nets`, now |
+| --- | ---: | ---: | ---: |
+| both ends | 80 to 82 | 80 to 82 | 81 to 82 |
+| the sending end | 80 to 82 | 80 to 82 | 40 to 41 |
+| the receiving end | 80 to 82 | 80 to 82 | 40 to 41 |
+| a cgroup without traffic | 80 to 82 | 0 | 0 |
+
+A packet still counts once at each device that it passes, so `nets` of a
+container behind a bridge is up to four times too low (D27 item 6).
+
+*Tests.* `test-sim` has both kinds of target with threads that end, start, join
+and take the ID of another one. T2 now has three lives of threads and demands
+the right value or none. `test-nets-share` checks the share alone, and
+`test-nets-share.sh` (root, part of `make test`) the traffic above. v0.2.8 fails
+T2 and `test-nets-share.sh`. The present code passes these four, on the laptop
+and on the 2x Xeon Silver 4514Y host (kernel 7.3.8), as well as T1 and the other
+tests of v2, v2.1 and v3.3. T1 and T2 ran with v3.3 as the reference. Two tests
+count only on a server that does nothing else. There, T3 passes, and
+`make test-amplification` finds 0.997 times as many context switches with v3.3
+as without it (limit 1.10).
+
+*Effect on the archives: no published value changes.*
+
+- **Threads.** They would make v2.1 read less than v3.3. For the synthetic loads
+  of the JSA campaign, `schedlat` of v2.1 is 0.98 to 1.11 times that of v3.3
+  wherever it is not 0. `psp` of app01, app10 and app16 is 0.95 to 1.02 times.
+  For the real applications, the archived values of v2.1 are those of the first
+  thread only (C38), and no class count uses them. The SBAC-PAD runs do not have
+  these metrics.
+- **Loopback.** D27 items 4 and 6 have the runs concerned and why no class
+  count changes. The archived `nets` of v3.3 stays as it is.
