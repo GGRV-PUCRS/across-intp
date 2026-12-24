@@ -962,13 +962,18 @@ item 4 states.
 4. **Effect of item 3 and of the nets proxy on the JSA class counts.**
    `netp` enters the JSA in absolute terms only in the real-application
    class counts (`bench/analyze-tierb.py`, network class when
-   `max(netp, nets) >= 10`). Recounting `04-tier-b-realapps` with `netp`
-   ten times higher (a 1 GbE denominator instead of 10 Gbit/s), with
-   per-cgroup `nets` three times higher (the docker-bridge triple count of
-   item 6), or with both, changes one cell: app20 web-search in the
-   container environment, both variants, gains the network class (3 to 4
-   classes). Bare metal, the VM and the other applications do not change,
-   and every application still activates at least two classes.
+   `max(netp, nets) >= 10`). Corrected on 2026-12-23, with the numbers
+   that `bench/analyze-article-text.py` prints: this item said that only
+   app20 in containers changes, and that it does in both variants.
+   On the host the speed was that of the 10 Gbit/s bridge: v2.1 reads
+   93.2 % for app19 where the host counted 93.9 % of 10 Gbit/s. In the VM
+   it changed between runs of one load: v3.3 reads about 50 % for app19 in
+   eight runs and 100 % in four, and v2.1 4.5 % for app22 in ten and 45 %
+   in two. Of 1 Gbit/s, app20 web-search reads 11 % in v2.1 and 8 to 9 %
+   in v3.3, on bare metal and in Docker, so it may gain the network class
+   (3 to 4 classes). No other count changes, and every application still
+   activates at least two classes. Item 6 changes none: `nets` of a cgroup
+   cannot exceed that of the whole host, which is 6 % for app20.
 
 5. **cpu credited at switch-out (v3, v3.1, v3.2, v3.3) or keyed by
    process (v1, v1.1); fixed.** The BPF programs started a task's clock
@@ -1041,7 +1046,12 @@ item 4 states.
    Traffic that crosses a veth pair or a bridge counts more than once in
    the denominator: on the host, a single traffic source behind a veth
    pair read 0.51 of its share and one behind the docker bridge 0.33.
-   Item 4 bounds the effect on the JSA counts.
+   Between two containers of one bridge a packet counts four times: app19
+   reads 25 where the whole host reads 99. Loopback traffic counts for the
+   cgroup and not for the devices, so a load that has no other reads 0
+   (app11 and app18 in 95 % of the seconds in the VM), or the value of the
+   whole host once other traffic crosses a device. Item 4 has the effect on
+   the JSA counts: none.
 7. **Harness cpusets (bench; fixed).** With `INTP_CPUSET_C` set,
    `_compute_cpusets` returned the status of its last `[ -z ]` test, and
    `set -e` ended the run before it printed anything. No archived campaign

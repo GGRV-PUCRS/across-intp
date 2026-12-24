@@ -166,6 +166,31 @@ def dsb(base):
                 row(HOST[env], var, ", ".join(f"{x:,.0f}" for x in xs))
 
 
+def traffic(rundir):
+    """Bytes per second on the interfaces of the host, without loopback."""
+    with open(os.path.join(rundir, "groundtruth.tsv")) as fh:
+        rows = [line.split("\t") for line in fh][1:]
+    return med((float(b[4]) + float(b[5])) * 2**20 / (float(b[0]) - float(a[0])) for a, b in zip(rows, rows[1:]))
+
+
+def network(*bases):
+    table("Network metrics of the real applications (Section S5; Section S2, items (xiv) and (xv)). The `netp` of v2.1 is the "
+          "traffic of the same interfaces as the host's; `nets` is that of the whole host in v2.1, and the cgroup's part in v3.3",
+          "load", "environment", "variant", "traffic of the host, % of 10 Gbit/s", "`netp`, mean of the samples",
+          "lowest and highest run", "`nets`")
+    envs = ("bare", "container", "vm-guest")
+    for base in bases:
+        for load in M.discover_workloads(base, envs, VARIANTS):
+            for env in envs:
+                for var in VARIANTS:
+                    dirs = runs(base, env, var, load)
+                    if dirs:
+                        netp = [capture_mean(d, "netp") for d in dirs]
+                        host = None if env == "vm-guest" else f"{med(map(traffic, dirs)) / 1.25e9 * 100:.2f}"
+                        row(load, HOST.get(env, "VM"), var, host, f"{med(netp):.2f}", f"{min(netp):.1f} to {max(netp):.1f}",
+                            f"{med(values(dirs, 'nets')):.0f}")
+
+
 def main():
     if len(sys.argv) != 2 or not os.path.isdir(f"{sys.argv[1]}/final"):
         sys.exit(__doc__)
@@ -179,6 +204,7 @@ def main():
     victims(f"{root}/final/02-w5-colocation")
     interval(f"{root}/final/03-cadence-sweep")
     dsb(f"{root}/final/05-tier-c-dsb")
+    network(f"{root}/final/04-tier-b-realapps", f"{root}/final/05-tier-c-dsb")
 
 
 if __name__ == "__main__":
