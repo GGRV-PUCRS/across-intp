@@ -6,13 +6,22 @@
  * Uses stable tracepoints: block:block_rq_issue, block:block_rq_complete.
  *
  * Output format, as the orchestrator sees it:
- *   {"metric":"blk","ts":<ns>,"ops":<N>,"total_bytes":<N>,"svctm_sum_ns":<N>}
+ *   {"metric":"blk","total_ns":<ns>,"ops":<N>,"total_bytes":<N>,
+ *    "svctm_sum_ns":<N>}
  *   The sums arrive first, one print() line each ("@name: N", summed
  *   over CPUs by bpftrace), then the JSON line; the orchestrator merges
  *   them into that record. bpftrace before 0.21 cannot read an
  *   aggregation's value in printf.
  *
- * Orchestrator computes: util = svctm_ms * ops_per_sec / 100 (clamped).
+ * Orchestrator computes: util = svctm_sum_ns / total_ns * 100 (clamped).
+ *
+ * $1: the interval, in milliseconds. "total_ns" is the time that the record
+ * covers, by which the orchestrator divides (D45).
+ * $2: the major number of the device mapper, or 7 when there is none.
+ *
+ * The requests of a loop device (major number 7) and of a multipath device show
+ * up again at the disks below. They are left out, or their I/O would count
+ * twice (D45). Volumes and other devices of the mapper have no requests.
  *
  * Accumulators are per-CPU aggregations (sum(), count()) read at each
  * interval. The former `@x = @x + v` was a read-modify-write of one
@@ -23,15 +32,18 @@
 
 BEGIN
 {
+    @since = nsecs;
     printf("{\"metric\":\"blk\",\"ready\":true}\n");
 }
 
 tracepoint:block:block_rq_issue
+/ (args->dev >> 20) != 7 && (args->dev >> 20) != $2 /
 {
     @rq_start[args->dev, args->sector] = nsecs;
 }
 
 tracepoint:block:block_rq_complete
+/ (args->dev >> 20) != 7 && (args->dev >> 20) != $2 /
 {
     $start = @rq_start[args->dev, args->sector];
     if ($start != 0) {
@@ -42,15 +54,17 @@ tracepoint:block:block_rq_complete
     @total_bytes = sum((uint64)args->nr_sector * 512);
 }
 
-interval:s:1
+interval:ms:$1
 {
+    $now = nsecs;
     print(@ops); print(@total_bytes); print(@svctm_sum_ns);
-    printf("{\"metric\":\"blk\",\"ts\":%lld}\n", nsecs);
+    printf("{\"metric\":\"blk\",\"total_ns\":%llu}\n", $now - @since);
     clear(@ops); clear(@total_bytes); clear(@svctm_sum_ns);
+    @since = $now;
 }
 
 END
 {
     clear(@ops); clear(@total_bytes); clear(@svctm_sum_ns);
-    clear(@rq_start);
+    clear(@rq_start); clear(@since);
 }

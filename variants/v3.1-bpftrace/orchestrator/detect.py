@@ -6,7 +6,6 @@ variable names emitted by shared/intp-detect.sh.
 
 from __future__ import annotations
 
-import os
 import shlex
 import subprocess
 from pathlib import Path
@@ -55,6 +54,15 @@ def nic_speed_bps(caps: dict[str, str]) -> int:
     return mbps * 1_000_000 // 8
 
 
+def nic_speed_is_known(caps: dict[str, str]) -> bool:
+    """Whether the kernel knows it: intp-detect.sh says 1 Gbps when not."""
+    iface = caps.get("INTP_NIC_IFACE", "")
+    try:
+        return int((Path("/sys/class/net") / iface / "speed").read_text()) > 0
+    except (OSError, ValueError):
+        return False
+
+
 def llc_size_bytes(caps: dict[str, str]) -> int:
     kb = int(caps.get("INTP_LLC_SIZE_KB", "0") or "0")
     return kb * 1024
@@ -68,13 +76,6 @@ def mem_bw_bps(caps: dict[str, str]) -> int:
     """
     mbps = int(caps.get("INTP_MEM_BW_MBPS", "0") or "0")
     return mbps * 1_000_000
-
-
-def cpu_count(caps: dict[str, str]) -> int:
-    try:
-        return int(caps.get("INTP_CPU_COUNT", "") or os.cpu_count() or 1)
-    except ValueError:
-        return os.cpu_count() or 1
 
 
 def resctrl_available(caps: dict[str, str]) -> bool:

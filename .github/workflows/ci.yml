@@ -143,8 +143,8 @@ jobs:
       - name: v3.1 bpftrace scripts compile (dry run)
         run: sudo make -C variants/v3.1-bpftrace validate
 
-      - name: v3.1 output format
-        run: make -C variants/v3.1-bpftrace test-format
+      - name: v3.1 output format and orchestrator
+        run: make -C variants/v3.1-bpftrace test-format test-orchestrator
 
   harness:
     name: Harness and data tooling

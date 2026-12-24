@@ -27,14 +27,18 @@ fi
 
 bt_version="$("$BPFTRACE_BIN" --version 2>/dev/null | head -1)"
 
+# The parameters of the scripts: the interval in milliseconds, and for blk.bt
+# the major number of the device mapper.
+params=(1000 252)
+
 # bpftrace <= 0.14: `-d ast` dry-runs parsing without root.
 # bpftrace >= 0.15: `-d` (no arg) dry-runs but requires root.
 dryrun() {
     local script="$1"
-    if "$BPFTRACE_BIN" -d ast "$script" >/dev/null 2>&1; then
+    if "$BPFTRACE_BIN" -d ast "$script" "${params[@]}" >/dev/null 2>&1; then
         return 0
     fi
-    if "$BPFTRACE_BIN" -d "$script" >/dev/null 2>&1; then
+    if "$BPFTRACE_BIN" -d "$script" "${params[@]}" >/dev/null 2>&1; then
         return 0
     fi
     return 1
@@ -54,8 +58,8 @@ for script in "$@"; do
         echo OK
     else
         echo FAIL
-        "$BPFTRACE_BIN" -d ast "$script" 2>&1 | sed 's/^/  /' || true
-        "$BPFTRACE_BIN" -d "$script" 2>&1 | sed 's/^/  /' || true
+        "$BPFTRACE_BIN" -d ast "$script" "${params[@]}" 2>&1 | sed 's/^/  /' || true
+        "$BPFTRACE_BIN" -d "$script" "${params[@]}" 2>&1 | sed 's/^/  /' || true
         failed=1
     fi
 done

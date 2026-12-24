@@ -6,7 +6,7 @@
  * ---------------------
  * Cumulative wall-clock time spent in NET_TX (vec=2) and NET_RX (vec=3)
  * softirqs, captured via the stable irq:softirq_entry / irq:softirq_exit
- * tracepoints. The orchestrator divides by interval_ns (no per-cpu scaling)
+ * tracepoints. The orchestrator divides by total_ns (no per-cpu scaling)
  * to obtain a percentage matching V0's "total time in net stack" semantics.
  *
  * WHY NOT V0's __dev_queue_xmit + napi_schedule_irqoff KPROBE PAIRS?
@@ -33,7 +33,7 @@
  *     via in-kernel tracepoints with finer granularity.
  *
  * Output format, as the orchestrator sees it:
- *   {"metric":"nets","ts":<ns>,"tx_lat_ns":<N>,"tx_count":<N>,
+ *   {"metric":"nets","total_ns":<ns>,"tx_lat_ns":<N>,"tx_count":<N>,
  *    "rx_lat_ns":<N>,"rx_count":<N>}
  *   The sums arrive first, one print() line each ("@name: N", summed
  *   over CPUs by bpftrace), then the JSON line; the orchestrator merges
@@ -44,6 +44,14 @@
  *   HI=0, TIMER=1, NET_TX=2, NET_RX=3, BLOCK=4, IRQ_POLL=5, TASKLET=6,
  *   SCHED=7, HRTIMER=8, RCU=9
  *
+ * $1: the interval, in milliseconds. "total_ns" is the time that the record
+ * covers, by which the orchestrator divides (D45).
+ *
+ * The start of a softirq is kept by CPU, which a softirq does not leave. It was
+ * kept by thread, and the idle task is thread 0 on every CPU: with softirqs on
+ * several idle CPUs at once, each one lost the start of the others, and nets
+ * read too low (D45).
+ *
  * Accumulators are per-CPU aggregations (sum(), count()) read at each
  * interval. The former `@x = @x + v` was a read-modify-write of one
  * shared map value, so updates from CPUs firing at the same time were
@@ -53,54 +61,57 @@
 
 BEGIN
 {
+    @since = nsecs;
     printf("{\"metric\":\"nets\",\"ready\":true}\n");
 }
 
 tracepoint:irq:softirq_entry
 / args->vec == 2 /
 {
-    @tx_start[tid] = nsecs;
+    @tx_start[cpu] = nsecs;
 }
 
 tracepoint:irq:softirq_exit
 / args->vec == 2 /
 {
-    $start = @tx_start[tid];
+    $start = @tx_start[cpu];
     if ($start != 0) {
         @tx_lat_ns = sum(nsecs - $start);
         @tx_count = count();
-        delete(@tx_start[tid]);
+        delete(@tx_start[cpu]);
     }
 }
 
 tracepoint:irq:softirq_entry
 / args->vec == 3 /
 {
-    @rx_start[tid] = nsecs;
+    @rx_start[cpu] = nsecs;
 }
 
 tracepoint:irq:softirq_exit
 / args->vec == 3 /
 {
-    $start = @rx_start[tid];
+    $start = @rx_start[cpu];
     if ($start != 0) {
         @rx_lat_ns = sum(nsecs - $start);
         @rx_count = count();
-        delete(@rx_start[tid]);
+        delete(@rx_start[cpu]);
     }
 }
 
-interval:s:1
+interval:ms:$1
 {
+    $now = nsecs;
     print(@tx_lat_ns); print(@tx_count); print(@rx_lat_ns); print(@rx_count);
-    printf("{\"metric\":\"nets\",\"ts\":%lld}\n", nsecs);
+    printf("{\"metric\":\"nets\",\"total_ns\":%llu}\n", $now - @since);
     clear(@tx_lat_ns); clear(@tx_count);
     clear(@rx_lat_ns); clear(@rx_count);
+    @since = $now;
 }
 
 END
 {
     clear(@tx_lat_ns); clear(@tx_count);
     clear(@rx_lat_ns); clear(@rx_count);
-    clear(@tx_start); clear(@rx_start);
+    clear(@tx_start); clear(@rx_start); clear(@since);
 }
