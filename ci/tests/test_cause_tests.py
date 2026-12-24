@@ -1,5 +1,5 @@
 """bench/cause-tests: the archived readings give the numbers that the texts
-quote (DECISIONS.md D40 and D43), and the helper reads what the tools write."""
+quote (DECISIONS.md D40, D43 and D44), and the helper reads what the tools write."""
 from __future__ import annotations
 
 import importlib.util
@@ -82,6 +82,24 @@ def test_kernel_5_15_counts_whole_ticks(tables):
     assert max(old["paced"][1]) < 25
     assert all(busy < requests + 1 for load in new.values() for busy, requests in zip(*load))
     assert max(new["mixed"][0]) < 65
+
+
+def test_socket_load_holds_more_cache_on_the_older_system(tables):
+    """The older kernel and the older stress-ng each raise it, whatever the other is."""
+    t = _table(tables, "Socket load alone")
+    kernels, programs = ("5.15.0-217-generic", "6.8.0-163-generic"), ("0.13.12", "0.17.06")
+    held = {(k, p): _per_run(t[f"{p} / {k} / --"][0]) for k in kernels for p in programs}
+    assert {len(x) for x in held.values()} == {8}
+    assert [round(statistics.median(held[k, p])) for k in kernels for p in programs] == [83, 70, 67, 57]
+    # in each pair, every run of the older one is above every run of the newer one
+    for p in programs:
+        assert min(held[kernels[0], p]) > max(held[kernels[1], p])
+    for k in kernels:
+        assert min(held[k, programs[0]]) > max(held[k, programs[1]])
+    # Linux 5.19 returns network buffers to the CPU that allocated them. It is not that
+    for p in programs:
+        off = _per_run(t[f"{p} / {kernels[1]} / net.core.skb_defer_max=0"][0])
+        assert abs(statistics.median(off) - statistics.median(held[kernels[1], p])) < 2
 
 
 def test_reference_preempts_at_every_sample(tables):

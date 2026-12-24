@@ -2371,3 +2371,39 @@ dissertation (`bench/plot/dissertation/`). v2.1 reads `blk` of a cgroup from
 `io.stat`, which has no busy time. On a kernel that counts whole ticks, `blk` of
 v2, and of v2.1 for the whole host, can be far too high with short requests. The
 port of intp 0.12.0 will limit it to the time that the requests took.
+
+## D44 - `llcocc` of the socket load: the kernel and stress-ng both change it (2026-12-24)
+
+In the exploratory runs of the first study, v2 reads `llcocc` at 96 % on app11
+with kernel 5.15. On kernel 6.8, in the published runs too, it reads 38 %. The
+SystemTap variants show the same difference, 86 % under v0.2 on 5.15 and 39 %
+under v1.1 on 6.8, so the load itself holds less of the cache on the newer
+system. Between the two systems the kernel changed, and so did stress-ng (0.13.12
+and 0.17.06). The dissertation gave this difference without a cause.
+
+*Test.* `bench/cause-tests/socket-load.sh`, on a 2x Xeon Silver 4514Y host: the
+load alone in a virtual machine on one socket, read from the host through resctrl.
+It has 10 workers instead of 16, because the cache has 30 MB instead of 45 MB.
+Median and range of eight runs, in % of the cache:
+
+| Kernel | stress-ng 0.13.12 | stress-ng 0.17.06 |
+| --- | ---: | ---: |
+| 5.15.0-217 | 83 (81 to 85) | 70 (67 to 74) |
+| 6.8.0-163 | 67 (63 to 71) | 57 (51 to 62) |
+
+*Cause.* Both. Each change alone lowers the occupancy by 10 to 17 points. Version
+0.13.12 opens a connection for every round of messages, and 0.17.06 sends 5000
+rounds through each one (`--sock-msgs`). What in the kernel does it was not found.
+It is not that Linux 5.19 and later return network buffers to the CPU that
+allocated them: with this turned off on 6.8 (`net.core.skb_defer_max=0`, four runs
+per version), the medians change by less than 2 points.
+
+*Limits.* The test explains the direction of the difference and not its size, 58
+points on the first host. There the cache is larger, and the load ran next to a
+profiler, which matters too: on kernel 6.8, v3.2 reads 60 % for the same load. The
+share of stress-ng is less certain than that of the kernel. In a first round with
+another guest, two runs per case, it made no difference on 5.15 (75 and 78 %),
+while the kernel did with both versions.
+
+*Effect on the archives: no published value changes.* `llcocc` of app11 can be
+compared only between systems with the same kernel and the same stress-ng.

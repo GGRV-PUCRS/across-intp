@@ -7,7 +7,8 @@ Usage:
 DIR has the tables that the tests write, one or more of them. Without it, the
 script reads bench/cause-tests/readings/, the runs behind DECISIONS.md D40 and
 the supplement of the JSA article (Section S2, item xvii, and Section S3), and
-those behind D43 and Section 5.7 of the dissertation (disk-busy-time).
+those behind D43, D44 and Section 5.7 of the dissertation (disk-busy-time and
+socket-load).
 
 The cache misses have several rounds, on bare metal and in Docker, and each round
 has one run of every case. Two cases are compared within the round, because the
@@ -124,6 +125,13 @@ def disk(rows):
         print(f"| {load} | {kernel} | {each(rs, 'busy_pct', 1)} | {each(rs, 'request_time_pct', 1)} | {each(rs, 'requests_per_s')} |")
 
 
+def sockets(rows):
+    header("Socket load alone in a virtual machine, one value per run", "stress-ng", "kernel", "setting",
+           "share of the last-level cache, %", "operations/s")
+    for (program, kernel, setting), rs in sorted(groups(rows, "stress_ng", "kernel", "sysctl").items()):
+        print(f"| {program} | {kernel} | {setting} | {each(rs, 'llc_occupancy_pct', 1)} | {each(rs, 'ops_per_s')} |")
+
+
 def compare(rounds, key, one, other):
     """Environment -> the log of the ratio of two groups of runs, in each round that has them all."""
     logs = {}
@@ -186,7 +194,7 @@ def main():
     ap.add_argument("dir", nargs="?", default=os.path.join(HERE, "cause-tests", "readings"))
     args = ap.parse_args()
     shows = {"incus-preemptions": incus, "network-preemptions": network, "reference-preemptions": reference,
-             "disk-busy-time": disk}
+             "disk-busy-time": disk, "socket-load": sockets}
     tables = {name: rows for name in shows if (rows := table(args.dir, name))}
     misses = {name: rows for name in sorted(x[:-4] for x in os.listdir(args.dir) if x.startswith("cache-misses") and x.endswith(".tsv"))
               if (rows := table(args.dir, name))}

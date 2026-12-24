@@ -3,8 +3,8 @@
 The campaign of the JSA article shows four differences that its own data do
 not explain. Each of the first four tests looks for the cause of one of them. It
 runs the load of the campaign again and changes one thing at a time. The last
-test does the same for a difference between two kernels in the exploratory runs
-of the first study, the one of the SBAC-PAD article.
+two tests do the same for two differences between the systems of the first
+study, the one of the SBAC-PAD article.
 
 | Test | What the campaign shows | What the test changes | Answer |
 | --- | --- | --- | --- |
@@ -13,9 +13,10 @@ of the first study, the one of the SBAC-PAD article.
 | `cache-misses.sh` | the network load has up to 1.5 times as many cache misses next to v3.3 as next to v2.1 | the profiler, parts of both variants, and the `perf stat` that the harness runs next to them | the cache counters that v2.1 opens for the cgroup of the load lower its misses |
 | `network-preemptions.sh` | in k3s and Incus, the network load is preempted about twice as often as elsewhere | the network of the container, and a core-scheduling cookie elsewhere on the host | not found: a network stack of its own does not double the rate. One task with a cookie, anywhere on the host, divides it by three |
 | `disk-busy-time.sh` | v2 reads `blk` at 99 % on the mixed disk load (app15) with kernel 5.15, and at 44 % with kernel 6.8 | the kernel | the kernel is the cause: 5.15 counts a whole clock tick as busy whenever a request starts in it |
+| `socket-load.sh` | v2 reads `llcocc` at 96 % on the socket load (app11) with kernel 5.15, and at 38 % with kernel 6.8 | the kernel, and the version of stress-ng | both are causes: the load holds more of the cache on the older kernel, and also with the older stress-ng |
 
 [DECISIONS.md](../../DECISIONS.md) has the numbers and what follows from them:
-D40 for the first four tests, D43 for the last one.
+D40 for the first four tests, D43 and D44 for the last two.
 
 ## The readings
 
@@ -55,18 +56,25 @@ Ubuntu 22.04 and 24.04, and nothing else changes between them. They took turns,
 three times each. `busy_pct` is the time that the kernel counts as busy, and
 `request_time_pct` the time that all requests took together.
 
+`socket-load.tsv` has the same two kernels, each with the stress-ng of its
+Ubuntu and with that of the other. Each kernel ran in a virtual machine on one
+socket of the host, and both sockets ran at the same time (`node`).
+`llc_occupancy_pct` is the share of the cache that the virtual machine held. In
+the runs with a `sysctl`, that setting of the kernel was changed.
+
 ## Running a test
 
-Each test takes a new directory for its results, and all but the last need root:
+Each test takes a new directory for its results, and all but `disk-busy-time.sh`
+need root:
 
 ```bash
 sudo bench/cause-tests/cache-misses.sh /var/tmp/cache-misses
 python3 bench/analyze-cause-tests.py /var/tmp/cache-misses
 ```
 
-They need 20 cores, or the CPUs chosen by hand (see `common.sh`), and nothing
-else running, not even an idle container of Incus: its protection changes how
-often the network load is preempted anywhere on the host. `cache-misses.sh` also
+The first four need 20 cores, or the CPUs chosen by hand (see `common.sh`), and
+nothing else running, not even an idle container of Incus: its protection changes
+how often the network load is preempted anywhere on the host. `cache-misses.sh` also
 uses Docker, and `incus-preemptions.sh` needs Incus, both with the images of
 [bench/setup](../setup/README.md). The profilers are built from the tag of v0.2.8
 and not from the tree, so that a later change of the code does not change the
@@ -74,4 +82,5 @@ test.
 
 `disk-busy-time.sh` needs only stress-ng and a directory on the disk to look at.
 It shows how the running kernel counts, so a comparison takes one run on each
-kernel.
+kernel. `socket-load.sh` takes the kernels to compare as files, and boots them in
+a virtual machine.
