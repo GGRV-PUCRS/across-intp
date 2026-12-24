@@ -1,57 +1,313 @@
 /*
  * test-procutil.c -- exercise procutil parsers against the live /proc.
+ *
+ * That of v2.1, without what only a cgroup target needs.
  */
 
-#include "procutil.h"
+#include <sys/stat.h>
+#include <sys/wait.h>
 
+#include <errno.h>
+#include <pthread.h>
 #include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
 #include <unistd.h>
 
-#define ASSERT(cond)                                                    \
-    do {                                                                \
-        if (!(cond)) {                                                  \
-            fprintf(stderr,                                             \
-                    "FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond);     \
-            return 1;                                                   \
-        }                                                               \
-    } while (0)
+#include "procutil.h"
+#include "intp-test.h"
+
+static void write_procs(const char *dir, const char *body)
+{
+    char p[512];
+
+    snprintf(p, sizeof(p), "%s/cgroup.procs", dir);
+
+    FILE *f = fopen(p, "w");
+
+    if (f) {
+        fputs(body, f);
+        fclose(f);
+    }
+}
+
+static void test_count_cpulist(void)
+{
+    INTP_EXPECT_EQ(procutil_count_cpulist("0-15\n"), 16);
+    INTP_EXPECT_EQ(procutil_count_cpulist("0-3,8,10-11"), 7);
+    INTP_EXPECT_EQ(procutil_count_cpulist("5"), 1);
+    INTP_EXPECT_EQ(procutil_count_cpulist("3-1"), -1);
+    INTP_EXPECT_EQ(procutil_count_cpulist("a-b"), -1);
+}
+
+static void test_cgroup_procs_recursion(void)
+{
+    char top[] = "/tmp/intp-cgtest-XXXXXX";
+
+    if (!mkdtemp(top)) {
+        INTP_EXPECT(0 && "mkdtemp failed");
+        return;
+    }
+
+    char leaf[64], sub[96], dotlxc[96];
+
+    snprintf(leaf, sizeof(leaf), "%s/leaf", top);
+    snprintf(sub, sizeof(sub), "%s/sub", leaf);
+    snprintf(dotlxc, sizeof(dotlxc), "%s/.lxc", top);
+
+    INTP_EXPECT(mkdir(leaf, 0755) == 0);
+    INTP_EXPECT(mkdir(sub, 0755) == 0);
+    INTP_EXPECT(mkdir(dotlxc, 0755) == 0);
+
+    write_procs(top, "");              /* no internal processes */
+    write_procs(leaf, "1001\n1002\n"); /* payload in the child */
+    write_procs(sub, "1003\n");        /* and a grandchild */
+    write_procs(dotlxc, "1004\n");     /* ".lxc" payload (incus) */
+
+    pid_t *all;
+    int rec = procutil_read_all_cgroup_procs(top, &all);
+
+    INTP_EXPECT_EQ(rec, 4); /* subtree incl. .lxc captured */
+
+    int got1001 = 0, got1003 = 0, got1004 = 0;
+
+    for (int i = 0; i < rec; i++) {
+        if (all[i] == 1001) got1001 = 1;
+        if (all[i] == 1003) got1003 = 1;
+        if (all[i] == 1004) got1004 = 1;
+    }
+    INTP_EXPECT(got1001 && got1003 && got1004);
+    free(all);
+
+    /* However many there are. */
+    char many[5001];
+
+    for (int i = 0; i < 1000; i++)
+        snprintf(many + (size_t)i * 5, 6, "%d\n", 2000 + i);
+    write_procs(leaf, many);
+    rec = procutil_read_all_cgroup_procs(top, &all);
+    INTP_EXPECT_EQ(rec, 1002);
+    free(all);
+
+    /* A 0 that stays is a task of another PID namespace, and the caller
+     * has to see it. */
+    write_procs(dotlxc, "0\n");
+    rec = procutil_read_all_cgroup_procs(top, &all);
+    INTP_EXPECT_EQ(rec, 1002);
+
+    int zeros = 0;
+
+    for (int i = 0; i < rec; i++) zeros += all[i] == 0;
+    INTP_EXPECT_EQ(zeros, 1);
+    free(all);
+
+    /* The tasks of a resctrl group. */
+    char rmpath[1024];
+
+    snprintf(rmpath, sizeof(rmpath), "%s/tasks", leaf);
+    FILE *f = fopen(rmpath, "w");
+
+    if (f) {
+        fputs(many, f);
+        fclose(f);
+    }
+    INTP_EXPECT_EQ(procutil_read_all_ids(rmpath, &all), 1000);
+    INTP_EXPECT_EQ((int)all[999], 2999);
+    free(all);
+    unlink(rmpath);
+    INTP_EXPECT_EQ(procutil_read_all_ids(rmpath, &all), -1);
+
+    /* A subtree that cannot be read is not left out without a word: here
+     * its path gets too long. */
+    char deep[1300];
+    size_t at[6], len = strlen(top);
+
+    memcpy(deep, top, len + 1);
+    for (int i = 0; i < 6; i++) {
+        at[i] = len;
+        memset(deep + len, 'd', 201);
+        deep[len] = '/';
+        len += 201;
+        deep[len] = '\0';
+        INTP_EXPECT(mkdir(deep, 0755) == 0);
+        if (i != 3) continue;
+        INTP_EXPECT_EQ(procutil_read_all_cgroup_procs(top, &all), 1002);
+        free(all);
+    }
+    INTP_EXPECT_EQ(procutil_read_all_cgroup_procs(top, &all), -1);
+    for (int i = 5; i >= 0; i--) {
+        rmdir(deep);
+        deep[at[i]] = '\0';
+    }
+
+    snprintf(rmpath, sizeof(rmpath), "%s/cgroup.procs", sub);
+    unlink(rmpath);
+    snprintf(rmpath, sizeof(rmpath), "%s/cgroup.procs", leaf);
+    unlink(rmpath);
+    snprintf(rmpath, sizeof(rmpath), "%s/cgroup.procs", dotlxc);
+    unlink(rmpath);
+    snprintf(rmpath, sizeof(rmpath), "%s/cgroup.procs", top);
+    unlink(rmpath);
+    rmdir(sub);
+    rmdir(leaf);
+    rmdir(dotlxc);
+    rmdir(top);
+}
+
+/* The kernel is asked for the ones that if_nametoindex() has no room for: it
+ * says EINVAL when it does not understand the question. */
+static void test_iface_name(void)
+{
+    char name[IF_NAMESIZE], many[200];
+
+    INTP_EXPECT_EQ(procutil_iface_name("lo", name), 0);
+    INTP_EXPECT_STREQ(name, "lo");
+    for (size_t len = 14; len < sizeof(many); len++) {
+        memset(many, 'n', len);
+        many[len] = '\0';
+        errno = 0;
+        INTP_EXPECT_EQ(procutil_iface_name(many, name), -1);
+        INTP_EXPECT_EQ(errno, ENODEV);
+    }
+    INTP_EXPECT_EQ(procutil_iface_name("", name), -1);
+}
+
+/* /proc/<pid>/task lists this process (its own TID == PID for the
+ * leader); a PID that does not exist yields 0. */
+static void test_proc_tasks(void)
+{
+    pid_t tids[64];
+    int n = procutil_read_proc_tasks(getpid(), tids, 64);
+    int self = 0;
+
+    INTP_EXPECT(n >= 1);
+    for (int i = 0; i < n; i++)
+        if (tids[i] == getpid()) self = 1;
+    INTP_EXPECT(self);
+    INTP_EXPECT_EQ(procutil_read_proc_tasks((pid_t)0x7ffffff0, tids, 64), 0);
+}
+
+/* The resctrl rescan writes only the TIDs of the target that the group does
+ * not hold yet: want[] minus have[], in the order of want[]. */
+static void test_ids_missing(void)
+{
+    char path[] = "/tmp/intp-tasks-XXXXXX";
+    int fd = mkstemp(path);
+
+    INTP_EXPECT(fd >= 0);
+    if (fd < 0) return;
+    close(fd);
+
+    FILE *f = fopen(path, "w");
+
+    if (f) {
+        fputs("3007\n3001\n3005\n", f);
+        fclose(f);
+    }
+
+    pid_t *have, miss[8];
+
+    INTP_EXPECT_EQ(procutil_read_all_ids(path, &have), 3);
+    free(have);
+    unlink(path);
+
+    pid_t held[] = {3007, 3001, 3005};
+    const pid_t want[] = {3001, 3002, 3005, 3009};
+    size_t n = procutil_ids_missing(held, 3, want, 4, miss, 8);
+
+    INTP_EXPECT_EQ((int)n, 2);
+    INTP_EXPECT_EQ((int)miss[0], 3002);
+    INTP_EXPECT_EQ((int)miss[1], 3009);
+    /* An empty group needs every TID; the cap is honoured. */
+    INTP_EXPECT_EQ((int)procutil_ids_missing(NULL, 0, want, 4, miss, 8), 4);
+    INTP_EXPECT_EQ((int)procutil_ids_missing(held, 3, want, 4, miss, 1), 1);
+    INTP_EXPECT_EQ((int)miss[0], 3002);
+}
+
+static void *wait_for_end(void *fd)
+{
+    char c;
+
+    (void)!read(*(int *)fd, &c, 1);
+    return NULL;
+}
+
+static int within_10_s(int (*has_ended)(pid_t), pid_t pid)
+{
+    for (int i = 0; i < 1000 && !has_ended(pid); i++) usleep(10000);
+    return has_ended(pid);
+}
+
+/* The first thread of a process stays, as a zombie, until the others have ended
+ * too, and the last one until the parent asks for it. */
+static void test_has_ended(void)
+{
+    static int fds[2]; /* not on the stack of a thread that ends */
+    pthread_t thread;
+
+    INTP_EXPECT(pipe(fds) == 0);
+
+    pid_t pid = fork();
+
+    if (pid == 0) {
+        close(fds[1]);
+        if (pthread_create(&thread, NULL, wait_for_end, fds) != 0) _exit(1);
+        pthread_exit(NULL);
+    }
+    INTP_EXPECT(pid > 0);
+    INTP_EXPECT(!procutil_process_has_ended(getpid()));
+    INTP_EXPECT(within_10_s(procutil_has_ended, pid));
+    INTP_EXPECT(!procutil_process_has_ended(pid));
+    close(fds[1]);
+    INTP_EXPECT(within_10_s(procutil_process_has_ended, pid));
+    INTP_EXPECT(waitpid(pid, NULL, 0) == pid);
+    INTP_EXPECT(procutil_process_has_ended(pid));
+    close(fds[0]);
+}
 
 int main(void)
 {
+    INTP_TEST_BEGIN("test-procutil");
+
     char buf[128];
     int n = procutil_read_file("/proc/uptime", buf, sizeof(buf));
-    ASSERT(n > 0);
+
+    INTP_EXPECT(n > 0);
 
     long v = procutil_read_long("/proc/sys/kernel/pid_max");
-    ASSERT(v > 0);
+
+    INTP_EXPECT(v > 0);
 
     diskstats_entry_t ds[32];
     int nd = procutil_read_diskstats(ds, 32);
-    ASSERT(nd >= 0);  /* zero entries is valid on diskless test runners */
+
+    INTP_EXPECT(nd >= 0); /* zero entries valid on diskless runners */
 
     netdev_entry_t nets[16];
     int nn = procutil_read_netdev(nets, 16);
-    ASSERT(nn >= 1);  /* loopback at minimum */
+
+    INTP_EXPECT(nn >= 1); /* loopback at minimum */
 
     unsigned long net_tx = 0, net_rx = 0;
-    int sr = procutil_read_net_softirqs(&net_tx, &net_rx);
-    ASSERT(sr == 0);
 
-    unsigned long total = 0, idle = 0;
-    ASSERT(procutil_read_stat_total(&total, &idle) == 0);
-    ASSERT(total > idle);
+    INTP_EXPECT_EQ(procutil_read_net_softirqs(&net_tx, &net_rx), 0);
+
+    unsigned long long idle = 0;
+
+    INTP_EXPECT_EQ(procutil_read_stat_idle(&idle), 0);
+    INTP_EXPECT(idle > 0);
 
     unsigned long ut = 0, st = 0;
-    ASSERT(procutil_read_proc_stat(getpid(), &ut, &st) == 0);
+
+    INTP_EXPECT_EQ(procutil_read_proc_stat(getpid(), &ut, &st), 0);
     /* utime+stime can legitimately be 0 for very fresh processes. */
 
-    unsigned long long used = 0, more = 0;
-    ASSERT(procutil_process_cpu_ns(getpid(), &used) == 0 && used > 0);
-    for (volatile int i = 0; i < 1000000; i++) { }
-    ASSERT(procutil_process_cpu_ns(getpid(), &more) == 0 && more > used);
-    ASSERT(procutil_process_cpu_ns(4194305, &more) == -1);      /* above the limit */
+    test_cgroup_procs_recursion();
+    test_iface_name();
+    test_proc_tasks();
+    test_ids_missing();
+    test_count_cpulist();
+    test_has_ended();
 
-    printf("test-procutil: OK (disks=%d ifaces=%d total_jiffies=%lu)\n",
-           nd, nn, total);
-    return 0;
+    return INTP_TEST_END();
 }

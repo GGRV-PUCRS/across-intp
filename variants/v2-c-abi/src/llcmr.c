@@ -1,69 +1,69 @@
 /*
  * llcmr.c -- LLC miss ratio.
  *
- *   1. llcmr_perf_hwcache  PERF_TYPE_HW_CACHE LL access/miss (preferred)
- *   2. llcmr_perf_raw      raw vendor codes (Skylake/EPYC fallback table)
- *
- * One pair of counters per thread of the target's processes; system-wide, one
- * per online CPU.
+ *   1. llcmr_perf_hwcache  PERF_TYPE_HW_CACHE LL access/miss: one pair per
+ *                          thread of the target's processes; system-wide, one
+ *                          per online CPU
+ *   2. llcmr_perf_raw      raw codes of Intel, with the same slots
  */
+
+#include <linux/perf_event.h>
+
+#include <errno.h>
+#include <math.h>
+#include <stdint.h>
+#include <string.h>
 
 #include "backend.h"
 #include "detect.h"
 #include "perfev.h"
 
-#include <errno.h>
-#include <glob.h>
-#include <math.h>
-#include <stdint.h>
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
-#include <unistd.h>
-#include <linux/perf_event.h>
-
 typedef struct {
-    int      *fd_loads;
-    int      *fd_misses;
-    int       n;
-    uint64_t *prev_loads;
-    uint64_t *prev_misses;
-    int       valid;
-    int       lower_level;       /* the events are not those of the LLC */
+    struct perfev_set loads;
+    struct perfev_set misses;
+    int valid;
+    int generic;     /* the events are those that Linux has for every CPU */
+    int lower_level; /* ... or not those of the last level */
     const char *backend_id;
 } llcmr_state_t;
 
 static llcmr_state_t st;
 
-static int alloc_state(int n)
+static void free_state(void)
 {
-    st.fd_loads     = calloc((size_t)n, sizeof(int));
-    st.fd_misses    = calloc((size_t)n, sizeof(int));
-    st.prev_loads   = calloc((size_t)n, sizeof(uint64_t));
-    st.prev_misses  = calloc((size_t)n, sizeof(uint64_t));
-    if (!st.fd_loads || !st.fd_misses ||
-        !st.prev_loads || !st.prev_misses) return -1;
-    for (int i = 0; i < n; i++) {
-        st.fd_loads[i]  = -1;
-        st.fd_misses[i] = -1;
+    perfev_set_free(&st.loads);
+    perfev_set_free(&st.misses);
+    memset(&st, 0, sizeof(st));
+}
+
+/* Take the baseline of the counters that perfev_open_target() opened with the
+ * result `family`. */
+static int start(const char *backend_id, int family)
+{
+    if (family < 0 || perfev_pair_start(&st.loads, &st.misses) != 0) {
+        free_state();
+        return -1;
     }
-    st.n = n;
+    /* The generic events are those of the last level on Intel only. On AMD
+     * the last-level events of Linux, where it has them, count the L2 too
+     * (D39). */
+    cpu_vendor_t v = detect_cached()->vendor;
+
+    st.generic = family == PERFEV_LLC_ARCH;
+    st.lower_level = v == VENDOR_AMD || (v != VENDOR_INTEL && st.generic);
+    st.backend_id = backend_id;
+    st.valid = 1;
     return 0;
 }
 
-/* The value generic_read returned last, for the llcocc proxy (D29). */
-static double last_pct = NAN;
-
-static void free_state(void)
+/* A pair for each thread of the target, or for each online CPU. */
+static int start_target(const char *backend_id, perfev_open_fn open_pair)
 {
-    last_pct = NAN;
-    if (st.fd_loads)  for (int i = 0; i < st.n; i++) perfev_close(st.fd_loads[i]);
-    if (st.fd_misses) for (int i = 0; i < st.n; i++) perfev_close(st.fd_misses[i]);
-    free(st.fd_loads);
-    free(st.fd_misses);
-    free(st.prev_loads);
-    free(st.prev_misses);
-    memset(&st, 0, sizeof(st));
+    const intp_target_t *t = intp_target_get();
+
+    return start(backend_id,
+                 perfev_open_target(t->pids, t->n_pids, open_pair, &st.loads,
+                                    &st.misses));
 }
 
 /* ---- backend 1: PERF_TYPE_HW_CACHE generic ----------------------------- */
@@ -71,230 +71,119 @@ static void free_state(void)
 static int hwcache_probe(void)
 {
     const system_capabilities_t *c = detect_cached();
+
     if (!c->perf_usable) return -1;
-    /* Inside a VM without PMU passthrough, perf_event_open succeeds but
-     * counters never increment -- reject here so the fallback chain can
-     * run a degraded backend instead. */
+    /* Inside a VM without PMU passthrough, perf_event_open succeeds
+     * but counters never increment -- reject here so the fallback
+     * chain can run a degraded backend instead. */
     if (c->env == ENV_VM && !c->pmu_passthrough) return -1;
-    /* per-task counters allowed when paranoid <= 1, system-wide needs <= 0 */
+
+    /* per-task counters allowed when paranoid <= 1, system-wide
+     * needs <= 0 */
     const intp_target_t *t = intp_target_get();
-    int needs_sys = (t->n_pids == 0);
-    if (needs_sys && c->perf_paranoid > 0 && geteuid() != 0) return -1;
-    if (!needs_sys && c->perf_paranoid > 1 && geteuid() != 0) return -1;
+    int needs_sys = t->n_pids == 0;
+
+    if (c->perf_paranoid > (needs_sys ? 0 : 1) && !perfev_privileged())
+        return -1;
     return 0;
-}
-
-/* The perf slots that cover the target: one per thread of its processes, on
- * any CPU (*tids set), or, system-wide, one per online CPU (*cpus set, pid -1
- * in every slot). This used to open one per PID, which counts the main thread
- * and what it creates later: a process whose workers were already running
- * read low, or 0 (D34). A system-wide perf event counts a single CPU; this
- * used to open one on CPU 0, so system-wide llcmr saw CPU 0 alone. Returns
- * the slot count, or -1. */
-static int target_slots(const intp_target_t *t, int **cpus, pid_t **tids)
-{
-    *cpus = NULL;
-    *tids = NULL;
-    if (t->n_pids > 0) return perfev_target_threads(t->pids, t->n_pids, tids);
-    return perfev_online_cpus(cpus);
-}
-
-/* A slot whose CPU went offline, or whose thread ended, after the list was
- * read is left empty (-1 fds, read as 0); any other open failure rejects the
- * backend rather than report a subset of the target. */
-static int slot_skippable(const int *cpus)
-{
-    return errno == (cpus ? ENODEV : ESRCH);
-}
-
-/* The TSV has no place for "degraded". */
-static void say_lower_level(void)
-{
-    if (st.lower_level)
-        fprintf(stderr, "warning: llcmr: this CPU counts no last-level cache "
-                        "events per core; the ratio is that of a lower level\n");
 }
 
 static int hwcache_init(void)
 {
-    const intp_target_t *t = intp_target_get();
-    int   *cpus, opened = 0;
-    pid_t *tids;
-    int n = target_slots(t, &cpus, &tids);
-    if (n <= 0 || alloc_state(n) != 0) goto fail;
-    st.backend_id = "perf_hwcache";
-
-    for (int i = 0; i < n; i++) {
-        pid_t pid = cpus ? -1 : tids[i];
-        int   cpu = cpus ? cpus[i] : -1;
-        if (perfev_open_llc_cache(pid, cpu, &st.fd_loads[i], &st.fd_misses[i]) != 0) {
-            if (slot_skippable(cpus)) continue;
-            goto fail;
-        }
-        perfev_read(st.fd_loads[i],  &st.prev_loads[i]);
-        perfev_read(st.fd_misses[i], &st.prev_misses[i]);
-        opened++;
-    }
-    if (opened == 0) goto fail;
-    free(cpus);
-    free(tids);
-    /* On AMD the kernel gives the events of the L2 for them (D39). */
-    st.lower_level = detect_cached()->vendor == VENDOR_AMD;
-    st.valid = 1;
-    say_lower_level();
-    return 0;
-
-fail:
-    free(cpus);
-    free(tids);
-    free_state();
-    return -1;
+    return start_target("perf_hwcache", perfev_open_llc_cache);
 }
 
 static int generic_read(metric_sample_t *out, double interval_sec)
 {
     (void)interval_sec;
     if (!st.valid) return -1;
-    uint64_t loads_d = 0, miss_d = 0;
-    for (int i = 0; i < st.n; i++) {
-        uint64_t l = 0, m = 0;
-        /* Skip an empty slot, and a failed read: subtracting its 0 would
-         * wrap. */
-        if (perfev_read(st.fd_loads[i],  &l) != 0 ||
-            perfev_read(st.fd_misses[i], &m) != 0) continue;
-        loads_d += (l - st.prev_loads[i]);
-        miss_d  += (m - st.prev_misses[i]);
-        st.prev_loads[i]  = l;
-        st.prev_misses[i] = m;
-    }
-    double v;
-    if (loads_d == 0) {
+
+    double loads, misses, v;
+    int rc = perfev_pair_read(&st.loads, &st.misses, &loads, &misses);
+
+    if (perfev_set_outdated(&st.misses)) return METRIC_REOPEN;
+    if (rc != 0) return -1;
+    perfev_set_advance(&st.loads);
+    perfev_set_advance(&st.misses);
+
+    if (loads <= 0.0) {
         v = 0.0;
         out->note = "no_cache_activity";
     } else {
-        v = ((double)miss_d / (double)loads_d) * 100.0;
+        v = misses / loads * 100.0;
         out->note = NULL;
     }
-    if (v < 0.0)  v = 0.0;
+    if (v < 0.0) v = 0.0;
     if (v > 99.0) v = 99.0;
-    out->value      = v;
-    out->status     = METRIC_STATUS_OK;
+    out->value = v;
+    out->status = METRIC_STATUS_OK;
     out->backend_id = st.backend_id;
+    /* A guest has only the generic cache-references/misses, a different event
+     * family from the LL-read events: never compare its llcmr with that of a
+     * host. intp_print_caveats() says so. */
     if (st.lower_level) {
         out->status = METRIC_STATUS_DEGRADED;
         if (!out->note) out->note = "arch_cache_refs";
     }
-    last_pct        = v;
     return 0;
 }
 
-static void hwcache_cleanup(void) { free_state(); }
-
-/* ---- backend 2: raw event codes (vendor table) ------------------------- */
-
-typedef struct {
-    cpu_vendor_t vendor;
-    uint64_t     loads_config;
-    uint64_t     misses_config;
-} raw_codes_t;
-
-/* The codes that are the same on all CPUs of a vendor. AMD has none: only the
- * PMU of the L3 counts there, for all the cores that share it. This used to
- * give the codes of that PMU, 0x04 and 0x06, to the one of the core, where they
- * are something else, and to divide the misses of ARM, those of the reads, by
- * the accesses of reads and writes, 0x32 (D39). */
-static const raw_codes_t raw_table[] = {
-    /* LONGEST_LAT_CACHE.REFERENCE, LONGEST_LAT_CACHE.MISS */
-    { VENDOR_INTEL, 0x4F2E, 0x412E },
-    /* LL_CACHE_RD, LL_CACHE_MISS_RD */
-    { VENDOR_ARM,   0x36,   0x37   },
-};
-
-static const raw_codes_t *raw_codes(void)
+static void hwcache_cleanup(void)
 {
-    cpu_vendor_t v = detect_cached()->vendor;
-    for (size_t i = 0; i < sizeof(raw_table)/sizeof(raw_table[0]); i++)
-        if (raw_table[i].vendor == v) return &raw_table[i];
-    return NULL;
+    free_state();
 }
 
-/* Whether the CPU has the events. On ARM the kernel opens the ones that it does
- * not have as well, and they stay 0, but in sysfs it lists only the others. */
-static int raw_codes_exist(void)
-{
-    static const char *const files[] = {
-        "/sys/bus/event_source/devices/*/events/ll_cache_rd",
-        "/sys/bus/event_source/devices/*/events/ll_cache_miss_rd",
-    };
-    int missing = 0;
-    for (int i = 0; detect_cached()->vendor == VENDOR_ARM && i < 2; i++) {
-        glob_t g = { 0 };
-        missing |= glob(files[i], 0, NULL, &g);
-        globfree(&g);
-    }
-    return !missing;
-}
+/* ---- backend 2: raw event codes ---------------------------------------- */
+
+/* LONGEST_LAT_CACHE.REFERENCE and .MISS are the same on all CPUs of Intel.
+ * Through v0.2.8 there were codes for the others, too. Those for AMD are of the
+ * PMU of the L3, and something else in that of a core. On ARM perf_hwcache has
+ * the same events, but only where the CPU has them: with a raw code Linux opens
+ * them on all, and they stay at 0 (D39). */
+#define RAW_LOADS 0x4F2E
+#define RAW_MISSES 0x412E
 
 static int raw_probe(void)
 {
     const system_capabilities_t *c = detect_cached();
-    if (!raw_codes() || !c->perf_usable || !raw_codes_exist()) return -1;
+
+    if (c->vendor != VENDOR_INTEL || !c->perf_usable) return -1;
     if (c->env == ENV_VM && !c->pmu_passthrough) return -1;
     return 0;
 }
 
-static int raw_init(void)
+static int raw_open(pid_t pid, int cpu, int *fd_loads, int *fd_misses)
 {
-    const raw_codes_t *codes = raw_codes();
-    if (!codes) return -1;
+    *fd_misses = -1;
+    *fd_loads = perfev_open(PERF_TYPE_RAW, RAW_LOADS, pid, cpu);
+    if (*fd_loads < 0) return -1;
+    *fd_misses = perfev_open(PERF_TYPE_RAW, RAW_MISSES, pid, cpu);
+    if (*fd_misses < 0) {
+        int saved = errno;
 
-    const intp_target_t *t = intp_target_get();
-    int   *cpus, opened = 0;
-    pid_t *tids;
-    int n = target_slots(t, &cpus, &tids);
-    if (n <= 0 || alloc_state(n) != 0) goto fail;
-    st.backend_id = "perf_raw";
-
-    for (int i = 0; i < n; i++) {
-        pid_t pid = cpus ? -1 : tids[i];
-        int   cpu = cpus ? cpus[i] : -1;
-        st.fd_loads[i]  = perfev_open(PERF_TYPE_RAW, codes->loads_config,
-                                      pid, cpu);
-        if (st.fd_loads[i] >= 0)
-            st.fd_misses[i] = perfev_open(PERF_TYPE_RAW,
-                                          codes->misses_config, pid, cpu);
-        if (st.fd_loads[i] < 0 || st.fd_misses[i] < 0) {
-            if (slot_skippable(cpus)) {
-                perfev_close(st.fd_loads[i]);
-                st.fd_loads[i] = -1;
-                continue;
-            }
-            goto fail;
-        }
-        perfev_read(st.fd_loads[i],  &st.prev_loads[i]);
-        perfev_read(st.fd_misses[i], &st.prev_misses[i]);
-        opened++;
+        perfev_close(*fd_loads);
+        *fd_loads = -1;
+        errno = saved;
+        return -1;
     }
-    if (opened == 0) goto fail;
-    free(cpus);
-    free(tids);
-    st.valid = 1;
-    return 0;
-
-fail:
-    free(cpus);
-    free(tids);
-    free_state();
-    return -1;
+    return PERFEV_LLC_LL;
 }
 
-static void raw_cleanup(void) { free_state(); }
+static int raw_init(void)
+{
+    return start_target("perf_raw", raw_open);
+}
+
+static void raw_cleanup(void)
+{
+    free_state();
+}
 
 static backend_t b_hwcache = {
     .backend_id  = "perf_hwcache",
     .description = "perf_event_open PERF_TYPE_HW_CACHE LL access/miss",
     .probe = hwcache_probe, .init = hwcache_init,
-    .read  = generic_read,   .cleanup = hwcache_cleanup,
+    .read  = generic_read, .cleanup = hwcache_cleanup,
 };
 
 static backend_t b_raw = {
@@ -312,13 +201,12 @@ static metric_t m = {
 
 metric_t *metric_llcmr(void) { return &m; }
 
-/* Public helper for the llcocc proxy backend: the miss ratio percentage
- * llcmr read last. llcmr is read before llcocc in every sample, so this is
- * the value of the same sample. It used to read the counters again and
- * consume their deltas, so the proxy measured only the microseconds since
- * llcmr had read them (D29, intp ADR-0019). */
-double intp_llcmr_last_value(void);
-double intp_llcmr_last_value(void)
+bool intp_llcmr_is_generic(void)
 {
-    return st.valid ? last_pct : NAN;
+    return st.valid && (st.generic || strcmp(st.backend_id, "perf_raw") == 0);
+}
+
+bool intp_llcmr_is_of_lower_level(void)
+{
+    return st.valid && st.lower_level;
 }

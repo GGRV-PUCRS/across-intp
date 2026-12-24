@@ -9,6 +9,7 @@
 #ifndef INTP_DETECT_H
 #define INTP_DETECT_H
 
+#include <stdbool.h>
 #include <stdio.h>
 
 typedef enum {
@@ -51,6 +52,16 @@ int  detect_perf_arm_cmn(void);         /* a PMU arm_cmn_*                    */
 
 /* Kernel and environment */
 int          detect_kernel_version(int *major, int *minor);
+bool detect_kernel_before(int major, int minor);
+/* Whether blk has to go by the time of the requests: Linux 5.0 to 5.17 counts a
+ * clock tick as busy time of a disk when a request starts, and the rest when it
+ * ends. Linux 5.18 to 6.9 can do so as well, which its version does not tell. */
+bool detect_disk_time_late(void);
+/* Linux before 5.0 looks at each start and end of a request whether the disk
+ * has any, for which some versions look at the wrong ones. */
+bool detect_disk_time_old(void);
+bool detect_nohz_full(void); /* CPUs without a clock tick while one task runs */
+bool detect_nohz_off(void);  /* a clock tick on idle CPUs, too */
 exec_env_t   detect_execution_environment(void);
 int          detect_pmu_passthrough(void);
 
@@ -60,16 +71,31 @@ long  detect_nic_speed_bps(const char *iface);  /* -1 if unknown               *
  * Xeon, one per core complex on AMD EPYC. 0 if unknown. */
 long  detect_llc_size_bytes(void);
 long  detect_count_llc_bytes(const char *cpu_dir);
-long  detect_memory_bandwidth_max_bps(void);
+/* Peak DRAM bandwidth of the populated channels of every socket. */
+long detect_memory_bandwidth_max_bps(void);
 /* How the ceiling above was derived, e.g. "4 memory channels (dmidecode:
  * 4 DIMMs) x 4400 MT/s (dmidecode) x 8 B". Static storage; never NULL. */
 const char *detect_memory_bandwidth_source(void);
-/* Whether that one has a speed or a number of channels that nothing says. */
-int   detect_memory_bandwidth_is_guess(void);
+/* 1 when a factor is a guess (nothing tells the channels, or which DIMMs share
+ * one, or the speed): mbw percentages are then not absolute. */
+int detect_memory_bandwidth_is_fallback(void);
 /* Pieces of the ceiling, exposed for the unit tests. */
-int   detect_mbw_imc_boxes(const char *devices_dir);      /* uncore_imc_<N> */
-int   detect_mbw_edac_channels(const char *mc_dir);       /* 0 if unusable  */
-int   detect_mbw_parse_dmi(const char *text, long *speed_mt); /* DIMMs     */
+int detect_mbw_imc_boxes(const char *devices_dir); /* uncore_imc_<N> */
+int detect_mbw_edac_channels(const char *mc_dir);  /* 0 if unusable */
+struct detect_mbw_found {
+    int edac, dimms, boxes; /* what the three functions give, or 0 */
+    int named; /* channels in the names of the DIMMs; 0: not in all */
+    int sockets;
+    long speed_mt; /* 0: unknown */
+};
+/* From the output of dmidecode: the DIMMs, their channels and their speed. */
+void detect_mbw_parse_dmi(const char *text, struct detect_mbw_found *f);
+/* The populated channels of all sockets, in how[] where the number is from, and
+ * in *fallback whether it is a guess. cpuinfo: the text of /proc/cpuinfo. */
+int detect_mbw_channels(const struct detect_mbw_found *f, const char *cpuinfo,
+                        char *how, size_t len, int *fallback);
+/* The ceiling of such a host, which the two functions above describe then. */
+long detect_mbw_ceiling(const struct detect_mbw_found *f, const char *cpuinfo);
 const char *detect_default_iface(void);
 int detect_route_iface(const char *route_path, char *out, size_t out_sz);
 int   detect_default_disk(char *out, size_t out_sz);

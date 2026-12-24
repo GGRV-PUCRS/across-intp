@@ -12,6 +12,7 @@
 #include "sandbox.h"
 
 #include <math.h>
+#include <net/if.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -187,6 +188,22 @@ static double sample(metric_t *m)
 /* The gap may get longer on a busy machine, not shorter. */
 static int about(double v, double want) { return v > want / 2 && v < want * 1.02; }
 
+/* The index of an interface in the network namespace of the profiler: that of
+ * its file, unless /sys is that of another one (nsenter -n). */
+static int other_sysfs;
+
+unsigned if_nametoindex(const char *name)
+{
+    char p[128];
+    unsigned index = 0;
+    snprintf(p, sizeof(p), "/sys/class/net/%s/ifindex", name);
+    FILE *f = fopen(p, "r");
+    if (!f) return 0;
+    if (fscanf(f, "%u", &index) != 1) index = 0;
+    fclose(f);
+    return index + (unsigned)other_sysfs;
+}
+
 static void put_iface(const char *name, unsigned index, unsigned long bytes)
 {
     char p[128], v[32];
@@ -249,6 +266,9 @@ static int test_sysfs(void)
     put_iface("eth0", 2, 800000000 + SHARE(30));
     wait_gap();
     ASSERT(about(sample(m), 30.0));
+
+    other_sysfs = 1;
+    ASSERT(start("sysfs") == NULL);
     return 0;
 }
 
@@ -289,6 +309,24 @@ static int test_procfs(void)
     return 0;
 }
 
+/* The link is that of --iface, and not of eth0, which the detection takes. */
+static int test_link_of_iface(void)
+{
+    ASSERT(sandbox_dir("/sys/class/net") == 0);
+    put_iface("eth0", 2, 0);
+    put_iface("eth1", 3, 0);
+    sandbox_write("/sys/class/net/eth0/speed", "800\n");
+    sandbox_write("/sys/class/net/eth1/speed", "8\n");    /* LINK, in Mbit/s */
+    intp_target_t t = { .iface = "eth1" };
+    intp_target_set(&t);
+    metric_t *m = start("sysfs");
+    ASSERT(m != NULL);
+    put_iface("eth1", 3, SHARE(40));
+    wait_gap();
+    ASSERT(about(sample(m), 40.0));
+    return 0;
+}
+
 int main(void)
 {
     static const struct { const char *name; int (*fn)(void); } cases[] = {
@@ -297,6 +335,7 @@ int main(void)
         { "share of the link", test_link_share },
         { "sysfs", test_sysfs },
         { "procfs", test_procfs },
+        { "link of --iface", test_link_of_iface },
     };
     int n = (int)(sizeof(cases) / sizeof(cases[0])), skipped = 0;
     for (int i = 0; i < n; i++) {

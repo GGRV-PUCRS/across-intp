@@ -1,6 +1,5 @@
 /*
- * netp.h -- the interfaces that a netp backend covers, and the traffic
- * between two readings of them.
+ * netp.h -- what netp and nets have in common, and helpers for the unit tests.
  */
 
 #ifndef INTP_NETP_H
@@ -8,34 +7,39 @@
 
 #include <sys/types.h>
 
-/* The byte count (rx + tx) of each interface. */
+/* Public helper shared with the unit tests -- safe to call at startup. */
+long netp_resolve_speed(const char *iface, int *assumed_out);
+
+/* What each interface that a backend covers has counted, rx + tx: bytes for
+ * netp, packets for nets. */
 struct netp_iface {
-    char         name[32];
-    ino_t        netns;         /* its network namespace; 0 is our own */
-    unsigned int index;         /* 0 where the kernel does not give it */
-    unsigned long long bytes;
+    char name[32];
+    ino_t netns;        /* its network namespace; 0 is that of IntP */
+    unsigned int index; /* 0 where the kernel does not give it */
+    unsigned long long count;
 };
 
 struct netp_ifaces {
     struct netp_iface *v;
-    int    n, cap;
-    double at;                  /* when they were read: CLOCK_MONOTONIC, s */
+    int n, cap;
+    double at; /* when they were read: CLOCK_MONOTONIC, in seconds */
 };
 
-int  netp_ifaces_add(struct netp_ifaces *l, ino_t netns, unsigned int index,
-                     const char *name, unsigned long long bytes);
+int netp_ifaces_add(struct netp_ifaces *l, ino_t netns, unsigned int index,
+                    const char *name, unsigned long long count);
 void netp_ifaces_free(struct netp_ifaces *l);
 
-/* Bytes counted since prev was read; cur then takes the place of prev. An
+/* What they counted since prev was read; cur then takes its place. An
  * interface that prev lacks adds from the next reading on: it can come from
- * another network namespace, as that of a container that stops, and its count
- * is then no traffic of this interval. Returns -1 when that leaves no
+ * another network namespace, as that of a container that stops, and its
+ * count is then no traffic of this interval. Returns -1 when that leaves no
  * interface to count. */
-long long netp_ifaces_advance(struct netp_ifaces *prev, struct netp_ifaces *cur);
+long long netp_ifaces_advance(struct netp_ifaces *prev,
+                              struct netp_ifaces *cur);
 
-/* The same as a share of the link in percent, at most 99, or -1. A reading
- * that fails leaves its bytes to the next one, so the time is the one between
- * the two readings and not the sampling interval. */
+/* Bytes as a share of the link in percent, at most 99, or -1. A reading
+ * that fails leaves its bytes to the next one, so the time is the one
+ * between the two readings and not the sampling interval. */
 double netp_link_share(struct netp_ifaces *prev, struct netp_ifaces *cur,
                        long speed_bps);
 

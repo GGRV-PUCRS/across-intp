@@ -5,68 +5,75 @@
  *   Intel CMT/MBM (4.10+), AMD QoS (5.1+ for Rome+), ARM MPAM (6.19+).
  *
  * RMID is a scarce resource (typically 32-256 per system). To keep our
- * footprint small we use a single monitoring group per IntP run, named
- * after the run's PID, and assign every monitored task into it.
+ * footprint small we use one monitoring group per IntP run, named after
+ * the run's PID, in each control group that has a thread of the target:
+ * nearly always the default one only. Every monitored task goes into it.
  */
 
 #ifndef INTP_RESCTRL_H
 #define INTP_RESCTRL_H
 
 #include <sys/types.h>
+
 #include <stddef.h>
 
-#define RESCTRL_PATH_MAX     384
-#define RESCTRL_MAX_DOMAINS  32
-
-/* Mount /sys/fs/resctrl if needed and possible. Returns 0 on success or
- * if already mounted; -1 if not mountable (no perms / no kernel support). */
-int resctrl_ensure_mounted(void);
-
-/* Create a monitoring group "<name>" under /sys/fs/resctrl/mon_groups/.
- * Idempotent: returns 0 if it already exists. */
-int resctrl_create_mongroup(const char *name);
-
-/* Write every thread of the PIDs and of their descendants to <group>/tasks.
- * Returns 0 if one was accepted and none refused; a thread that ended meanwhile
- * (ESRCH) is neither. */
-int resctrl_assign_pids(const char *name,
-                        const pid_t *pids,
-                        size_t n_pids);
-
-/* Sum a counter file (e.g. "llc_occupancy", "mbm_total_bytes",
- * "mbm_local_bytes") across every mon_L3_* domain in the group.
- * Returns -1 when none has a count, otherwise the summed value (bytes).
- * *without is the number of domains that gave none, as the kernel answers
- * "Unavailable" where the group has had no traffic yet and, on AMD, while the
- * CPU has given the counter to another group. */
-long resctrl_read_llc_occupancy(const char *name, int *without);
-long resctrl_read_mbm_total(const char *name, int *without);
-long resctrl_read_mbm_local(const char *name, int *without);
-
-/* Remove monitoring group. Safe to call when it doesn't exist. */
-int resctrl_remove_mongroup(const char *name);
-
-/* RMID budget */
-int resctrl_max_rmids(void);          /* num_rmids from info, -1 if unknown   */
-int resctrl_rmids_in_use(void);       /* count CTRL_MON + mon_groups, -1 err  */
-
-/* The monitoring group of the target, shared by mbw and llcocc: a task can be
- * in only one RMID, so with a group each the second one took the threads from
- * the first, whose counters then stood still (D12, D34). The first acquire
- * creates it with every thread of the target, as it is then; the last release
- * removes it. Without PIDs it is the root group (no RMID cost). acquire()
- * fails when the group cannot hold every thread of the target: its counters
- * are then not the target's. */
-int  resctrl_target_group_acquire(const pid_t *pids, size_t n_pids,
-                                  const char *cgroup_path,
-                                  char *out, size_t out_sz);
+/* Shared per-target monitoring groups (D12).
+ *
+ * mbm_total_bytes and llc_occupancy both live in ONE mon_group's
+ * mon_data, and a task can be in only one RMID -- so the mbw and llcocc
+ * backends must SHARE the groups of a target. Otherwise each assigns
+ * the tasks of the target to its own group and steals them from the other
+ * (the loser's group ends up empty and reads 0). These calls keep the
+ * groups of the active target, refcounted: the first backend to acquire
+ * creates and populates them, the second reuses them, and they are removed
+ * when the last releases.
+ *
+ *   acquire()  returns 0, or -1 with errno if over the RMID budget / a
+ *              group can't be created / a thread of the target cannot join
+ *              one. With no pids it takes the whole host (no RMID cost).
+ *              Backends pass their target's pids, which stay as they are
+ *              until release(), so this module stays decoupled from the core
+ *              target type. listed_at is 0, or when they were listed as the
+ *              processes of a cgroup, in clock ticks since boot: what they
+ *              had started before is in another one. When another IntP has a
+ *              thread of the target, or the kernel refuses one that has just
+ *              got another control group, or for another reason that ends, it
+ *              returns 0: there may be nothing to read, and rescan() tries
+ *              again.
+ *   rescan()   makes the groups hold the live threads of the target again,
+ *              every sample. Returns -1 when it had to move a thread since the
+ *              event was read, or could not: what that did outside the groups
+ *              is missing in the counts. No-op for the whole host.
+ *   release()  drops the refcount; removes the groups at zero. */
+struct resctrl_event;
+int resctrl_target_group_acquire(const pid_t *pids, size_t n_pids,
+                                 unsigned long long listed_at);
+int resctrl_target_group_rescan(const struct resctrl_event *ev);
 void resctrl_target_group_release(void);
 
-/* Lower-level helper for callers that need per-domain values. */
-int  resctrl_enumerate_domains(const char *group_name,
-                               const char *filename,
-                               char paths[][RESCTRL_PATH_MAX],
-                               int max_domains);
-long resctrl_sum_paths(char paths[][RESCTRL_PATH_MAX], int n_paths, int *without);
+/* One event of the target, as a backend last read it: a counter for each L3
+ * cache (mon_data/mon_L3_*) in each group. All zero before the first
+ * reading. */
+struct resctrl_counter;
+struct resctrl_event {
+    struct resctrl_counter *v;
+    int n;
+    int counting;      /* so many of them have a count */
+    unsigned int gaps; /* for rescan() */
+};
+
+/* Read an event ("llc_occupancy", "mbm_total_bytes") everywhere: what the
+ * counters hold now, in bytes, and what they counted per second since the last
+ * reading. The sample began at `began`, interval_sec after the one of the last
+ * reading; to look at the threads and to read many counters takes a while, and
+ * not the same at each sample, so each counter goes by its own time.
+ * Returns 0; or METRIC_REBASED, with only *held, when they are not the ones
+ * of the last reading, or one started over, or there is none; or -1 with
+ * errno when one cannot be read, and the last reading stays, or when the
+ * kernel has no counter for a group. */
+int resctrl_read_event(const char *file, struct resctrl_event *ev, double began,
+                       double interval_sec, unsigned long long *held,
+                       double *per_sec);
+void resctrl_event_free(struct resctrl_event *ev);
 
 #endif /* INTP_RESCTRL_H */

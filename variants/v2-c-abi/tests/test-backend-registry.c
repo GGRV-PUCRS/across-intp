@@ -15,6 +15,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #define ASSERT(cond)                                                    \
@@ -51,7 +52,7 @@ typedef struct {
 } expected_order_t;
 
 static const expected_order_t EXPECTED[] = {
-    { "netp",   2, { "sysfs", "procfs" } },
+    { "netp",   2, { "procfs", "sysfs" } },
     { "nets",   2, { "procfs_softirq", "procfs_throughput" } },
     { "blk",    2, { "diskstats", "sysfs" } },
     { "mbw",    4, { "perf_uncore_imc", "perf_amd_df",
@@ -214,12 +215,42 @@ static int test_time_of_a_value(void)
     return 0;
 }
 
+/* A backend that reads a file of the cgroup has no value once that is gone, nor
+ * when another one has its path: the processes of the target are not in it. */
+static int test_cgroup_gone(void)
+{
+    static backend_t of_cgroup;
+    char dir[] = "/tmp/intp-cgroup-XXXXXX", old[sizeof(dir) + 4];
+    metric_t m = { .metric_name = "fake", .backends = { &of_cgroup }, .n_backends = 1 };
+    of_cgroup = fake;
+    of_cgroup.scope = "cgroup";
+    ASSERT(mkdtemp(dir));
+    intp_target_t t = { .cgroup_path = dir };
+    intp_target_set(&t);
+    ASSERT(metric_init(&m) == 0);
+    ASSERT(reads(&m, 1, 0, 10.0));
+    snprintf(old, sizeof(old), "%s.old", dir);
+    int away = rename(dir, old) == 0 && reads(&m, 1, 0, -1);
+    int another = mkdir(dir, 0755) == 0 && reads(&m, 1, 0, -1);
+    int same = rmdir(dir) == 0 && rename(old, dir) == 0 && reads(&m, 1, 0, 10.0);
+    rmdir(dir);
+    memset(&t, 0, sizeof(t));
+    intp_target_set(&t);
+    ASSERT(away && another && same);
+    return 0;
+}
+
 int main(void)
 {
     if (test_time_of_a_value()             != 0) return 1;
+    if (test_cgroup_gone()                 != 0) return 1;
     if (test_metric_accessors_return_valid() != 0) return 1;
     if (test_backend_priority_order()      != 0) return 1;
     if (test_probe_init_cleanup_no_leak()  != 0) return 1;
-    printf("test-backend-registry: OK (7 metrics, 16 backends in spec order)\n");
+    int n = 0, total = 0;
+    metric_t **all = intp_all_metrics(&n);
+    for (int i = 0; i < n; i++) total += all[i]->n_backends;
+    printf("test-backend-registry: OK (%d metrics, %d backends in spec order)\n",
+           n, total);
     return 0;
 }

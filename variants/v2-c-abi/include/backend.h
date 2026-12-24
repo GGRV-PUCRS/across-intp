@@ -13,7 +13,10 @@
  *                time since the backend last took its baseline, takes a new one
  *                and returns 0. A negative return means that it read nothing and
  *                left the baseline as it was, so the next value covers this time
- *                too. METRIC_REBASED means a new baseline and no value (D35).
+ *                too. METRIC_REBASED means a new baseline and no value (D35),
+ *                and METRIC_REOPEN that the backend has to be opened again: what
+ *                it was opened for has ended, while the target has something
+ *                else to count (D45).
  *   cleanup() -- releases all resources, must be safe to call twice
  */
 
@@ -22,22 +25,63 @@
 
 #include "intp.h"
 
+#include <stdbool.h>
+
 #define METRIC_REBASED 1
+#define METRIC_REOPEN  2
 
 typedef struct backend {
     const char *backend_id;             /* short identifier in output         */
     const char *description;            /* human-readable, for --list-backends */
+    const char *scope;                  /* "system" or "cgroup":
+                                         * what it measures, whatever the target
+                                         * is; NULL for the target             */
+    const char *note;                   /* what its value is not, or NULL      */
     int  (*probe)(void);
     int  (*init)(void);
     int  (*read)(metric_sample_t *out, double interval_sec);
     void (*cleanup)(void);
 } backend_t;
 
+/* What a counter counted since *prev, which becomes now. Returns 0, or
+ * METRIC_REBASED when it is lower than before: it started over, and what it had
+ * counted since the last reading is lost. */
+int intp_count(unsigned long long *prev, unsigned long long now,
+               unsigned long long *count);
+
+/* The CPUs that the CPU time is compared with, the online ones. Returns 0, or
+ * METRIC_REBASED when *cpus was another number, as none is right for both parts
+ * of that interval. */
+int intp_cpus(double *cpus);
+
+/* The longest clock tick of a kernel, that of CONFIG_HZ_100, in seconds. */
+#define INTP_CLOCK_TICK 0.01
+
+/* The CPU time `used` as a percentage of `all` that there is in the sample.
+ * The kernel brings the time of what runs up to date only at its clock tick,
+ * so a short sample can get more than all, and in what is left of all after
+ * the idle time it can get less than none. *left keeps that, up to `most`,
+ * for the next one. */
+double intp_share(double used, double all, double most, double *left);
+
+/* CLOCK_MONOTONIC, in seconds. */
+double intp_now(void);
+
+/* Which cgroup has the path of the target now: the inode number of its
+ * directory, which the kernel does not use twice, or 0 when there is none. */
+ino_t intp_target_cgroup(void);
+
+/* Whether a metric was opened again since the last call. */
+bool intp_was_reopened(void);
+
 /* Target binding -- set by main before metric_init_all().                    */
 typedef struct {
     pid_t       pids[INTP_MAX_PIDS];
     int         n_pids;
     const char *cgroup_path;            /* may be NULL                        */
+    unsigned long long listed_at;       /* when the processes of the cgroup were
+                                         * listed, in clock ticks since boot; 0
+                                         * for --pids and --comm              */
     const char *iface;                  /* may be NULL = autodetect           */
     const char *disk;                   /* may be NULL = autodetect           */
     long        nic_speed_bps_override; /* 0 = use detection                  */
@@ -57,11 +101,10 @@ metric_t *metric_llcmr(void);
 metric_t *metric_llcocc(void);
 metric_t *metric_cpu(void);
 
-/* VM-portable metrics (--portable-metrics, C26) -- a SEPARATE benchmark; the
- * canonical 7 above + intp_all_metrics() stay UNCHANGED. v2 backport (C27/F7):
- * system-wide / per-PID backends only (v2 has no cgroup target). Order matches
- * portable.c / intp_portable_metrics(): schedlat psi_mem membw_est psi_io
- * schedthr steal. */
+/* Six VM-portable metrics (--portable-metrics, C26 / DESIGN §10). A SEPARATE
+ * flag-gated benchmark: emitted only on demand, never folded into the canonical
+ * 7. Order matches intp_portable_metrics() / portable.c: schedlat psi_mem
+ * membw_est psi_io schedthr steal. membw_est is a RATE (MB/s), the rest are %. */
 #define INTP_N_PORTABLE 6
 metric_t *metric_schedlat(void);
 metric_t *metric_psi_mem(void);
@@ -72,6 +115,8 @@ metric_t *metric_steal(void);
 
 /* Registry helpers used by main. */
 metric_t **intp_all_metrics(int *n_out);
+
+/* The 6 portable metrics in canonical order. NULL-safe; n_out set to 6.        */
 metric_t **intp_portable_metrics(int *n_out);
 
 /* Probe and select active backend. Returns 0 if at least one metric bound. */
@@ -80,8 +125,27 @@ int  metric_select_backend(metric_t *m);
 /* Initialize the previously-selected backend. */
 int  metric_init(metric_t *m);
 
-/* Read latest sample using the active backend (or returns UNAVAILABLE).      */
+/* Read latest sample using the active backend (or returns UNAVAILABLE).
+ *
+ * A cgroup can be removed and created again, as at the restart of a service or
+ * of a container. The new one has none of the processes of the target, so what
+ * is read from the files of a cgroup has no value from then on (D45). */
 void metric_read(metric_t *m, metric_sample_t *out);
+
+/* Whether the active backend measures the whole host although the target is not
+ * the whole host, and what its value is not (NULL for nothing to say). */
+bool metric_of_host(const metric_t *m);
+const char *intp_portable_note(const metric_t *m);
+
+/* Whether llcmr counts the generic cache events, or by the raw codes the same,
+ * and whether what it counts is not the last-level cache. */
+bool intp_llcmr_is_generic(void);
+bool intp_llcmr_is_of_lower_level(void);
+
+/* Say what the values of the selected backends are not: of the whole host and
+ * not only of the target, a share of a guess, or another quantity (D45). */
+void intp_print_caveats(FILE *f, metric_t **all, int n, metric_t **port,
+                        int n_port);
 
 /* Cleanup all backends that were init'd. Idempotent. */
 void metric_cleanup(metric_t *m);
@@ -108,11 +172,8 @@ int  intp_find_pids_by_comm(const char *comm, pid_t *out, int max);
 int  intp_target_set_processes(intp_target_t *t, const pid_t *ids, int n);
 int  intp_target_set_cgroup(intp_target_t *t, const char *path);
 
-/* The kernel's name of a network interface, which can have alternative names,
- * and of a block device given as "sda", "/dev/sda" or a link such as
- * /dev/mapper/vg-lv. NULL when there is none. buf holds IF_NAMESIZE bytes. */
-const char *intp_iface_name(const char *name, char *buf);
+/* The kernel's name of a block device given as "sda", "/dev/sda" or a link such
+ * as /dev/mapper/vg-lv. NULL when there is none. */
 const char *intp_disk_name(const char *name);
-long netp_resolve_speed(const char *iface, int *assumed_out);
 
 #endif /* INTP_BACKEND_H */
