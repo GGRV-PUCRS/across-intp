@@ -225,7 +225,7 @@ def hibench_not_measured():
 
 def traces_not_measured():
     panels = [(ARTICLE, "v0.2", "May 18 to 24"), (ARTICLE, "v1.1", "May 18 to 24"),
-              (EXPLORATORY + "/bench-full", "v3", "May 8"), (EXPLORATORY + "/bench-full", "v3.1", "May 8")]
+              (EXPLORATORY + "/bench-full", "v3", "May 9"), (EXPLORATORY + "/bench-full", "v3.1", "May 9")]
     color = {"cache": "#e66101", "memory": "#5e3c99", "disk": "#1b9e77", "network": "#d01c8b", "cpu": "#333333"}
     half = 15  # of the moving average, in samples
     fig, axes = plt.subplots(2, 2, figsize=(6.6, 4.0), sharex=True, sharey=True)
