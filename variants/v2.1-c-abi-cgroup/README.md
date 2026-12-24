@@ -71,10 +71,14 @@ when the flag is off, so the IADA pipeline is unaffected.
 
 `schedlat` and `psp` are read per thread (TID), not per process: the procfs
 counters describe one task, so reading only the process leader missed every
-worker thread of a multi-threaded workload (C38). A source that is absent
-(`CONFIG_PSI=n`, cpu controller not enabled, no perf, no cgroup) reports `--`,
-never a fake 0. See [DESIGN.md](DESIGN.md) and `docs/reports/8th-metric-vm-portable-design.md`;
-adjudicate with `bench/analyze-portable.py`.
+worker thread of a multi-threaded workload (C38). `/proc` has nothing of a
+thread that has ended, so a sample in which such threads used more than 5 % of
+the CPU time of the target reports `--` for both (D42); v3.3 counts them.
+
+A source that is absent (`CONFIG_PSI=n`, cpu controller not enabled, no perf, no
+cgroup) reports `--`, never a fake 0. See [DESIGN.md](DESIGN.md) and
+`docs/reports/8th-metric-vm-portable-design.md`; adjudicate with
+`bench/analyze-portable.py`.
 
 `--cpu-norm cgroup` changes only the divisor of the `cpu` column for a
 `--cgroup` target: on-CPU time is divided by interval × the CPUs the cgroup may

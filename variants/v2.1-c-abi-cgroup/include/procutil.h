@@ -55,6 +55,10 @@ int procutil_read_proc_stat(pid_t pid,
                             unsigned long *utime,
                             unsigned long *stime);
 
+/* CPU time of a process, that of its threads that have ended included. Returns
+ * -1 when it is gone. */
+int procutil_process_cpu_ns(pid_t pid, unsigned long long *ns);
+
 /* The process (thread group) of a thread, from /proc/<id>/status; -1 when it
  * cannot be read. */
 pid_t procutil_read_tgid(pid_t id);
@@ -77,6 +81,10 @@ int procutil_read_proc_io(pid_t pid,
  * count. Used to (re-)populate a resctrl mon_group from a cgroup's live member
  * set. */
 int procutil_read_cgroup_procs(const char *cgroup_path, pid_t *out, size_t max);
+
+/* usage_usec of a cgroup v2 directory's cpu.stat: the CPU time of all that has
+ * run in it and below it. Returns -1 when it cannot be read. */
+int procutil_cgroup_cpu_usec(const char *cgroup_path, unsigned long long *usec);
 
 /* Number of CPUs in a cpuset list such as "0-3,8,10-11"; -1 on a parse error. */
 int procutil_count_cpulist(const char *list);

@@ -12,6 +12,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <time.h>
 #include <unistd.h>
 
 int procutil_read_file(const char *path, char *buf, size_t bufsize)
@@ -416,6 +417,32 @@ int procutil_read_proc_stat(pid_t pid,
     if (matched != 13) return -1;
     *utime = ut;
     *stime = st;
+    return 0;
+}
+
+int procutil_cgroup_cpu_usec(const char *cgroup_path, unsigned long long *usec)
+{
+    char path[512];
+    snprintf(path, sizeof(path), "%s/cpu.stat", cgroup_path);
+    FILE *f = fopen(path, "r");
+    if (!f) return -1;
+    char line[128];
+    int rc = -1;
+    while (fgets(line, sizeof(line), f)) {
+        if (sscanf(line, "usage_usec %llu", usec) == 1) { rc = 0; break; }
+    }
+    fclose(f);
+    return rc;
+}
+
+int procutil_process_cpu_ns(pid_t pid, unsigned long long *ns)
+{
+    clockid_t clock;
+    struct timespec ts;
+    if (clock_getcpuclockid(pid, &clock) != 0 || clock_gettime(clock, &ts) != 0)
+        return -1;
+    *ns = (unsigned long long)ts.tv_sec * 1000000000ull +
+          (unsigned long long)ts.tv_nsec;
     return 0;
 }
 

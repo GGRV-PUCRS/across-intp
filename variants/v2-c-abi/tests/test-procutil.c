@@ -45,6 +45,12 @@ int main(void)
     ASSERT(procutil_read_proc_stat(getpid(), &ut, &st) == 0);
     /* utime+stime can legitimately be 0 for very fresh processes. */
 
+    unsigned long long used = 0, more = 0;
+    ASSERT(procutil_process_cpu_ns(getpid(), &used) == 0 && used > 0);
+    for (volatile int i = 0; i < 1000000; i++) { }
+    ASSERT(procutil_process_cpu_ns(getpid(), &more) == 0 && more > used);
+    ASSERT(procutil_process_cpu_ns(4194305, &more) == -1);      /* above the limit */
+
     printf("test-procutil: OK (disks=%d ifaces=%d total_jiffies=%lu)\n",
            nd, nn, total);
     return 0;

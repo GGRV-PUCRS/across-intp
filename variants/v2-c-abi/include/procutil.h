@@ -53,6 +53,10 @@ int procutil_read_proc_stat(pid_t pid,
                             unsigned long *utime,
                             unsigned long *stime);
 
+/* CPU time of a process, that of its threads that have ended included. Returns
+ * -1 when it is gone. */
+int procutil_process_cpu_ns(pid_t pid, unsigned long long *ns);
+
 /* The process (thread group) of a thread, from /proc/<id>/status; -1 when it
  * cannot be read. */
 pid_t procutil_read_tgid(pid_t id);

@@ -12,6 +12,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <time.h>
 #include <unistd.h>
 
 int procutil_read_file(const char *path, char *buf, size_t bufsize)
@@ -348,6 +349,17 @@ int procutil_read_proc_stat(pid_t pid,
     if (matched != 13) return -1;
     *utime = ut;
     *stime = st;
+    return 0;
+}
+
+int procutil_process_cpu_ns(pid_t pid, unsigned long long *ns)
+{
+    clockid_t clock;
+    struct timespec ts;
+    if (clock_getcpuclockid(pid, &clock) != 0 || clock_gettime(clock, &ts) != 0)
+        return -1;
+    *ns = (unsigned long long)ts.tv_sec * 1000000000ull +
+          (unsigned long long)ts.tv_nsec;
     return 0;
 }
 

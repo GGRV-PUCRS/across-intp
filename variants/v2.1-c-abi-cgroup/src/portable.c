@@ -68,6 +68,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include <unistd.h>
 
 /* ------------------------------------------------------------------ shared file readers */
@@ -137,14 +138,14 @@ static int proc_stat_steal(unsigned long long *steal, unsigned long long *total)
  * leader sleeps (JVM, memcached, nginx workers) read ~0 (C38). schedlat and psp
  * therefore enumerate every TID of the target and keep a per-TID baseline:
  *
- *   - known TID:  delta = cur - prev, clamped at 0 per TID (TID reuse);
- *   - new TID:    delta = cur. The thread was born inside the interval, so its
- *                 whole counter belongs to it. The map is seeded at init(), so
- *                 this only applies to threads born mid-run; a thread that
- *                 existed before attach but was missed at seed time would
- *                 over-attribute its pre-attach history once, at its first
- *                 sample;
- *   - exited TID: drops out of the map; its last partial interval is lost.
+ *   - known TID:  delta = cur - prev, clamped at 0 per TID;
+ *   - new TID:    delta = cur when the thread was born since the last scan: its
+ *                 whole counter belongs to the interval. An older one joined the target
+ *                 and only gets a baseline (born_since());
+ *   - exited TID: drops out of the map; its last partial interval is lost, as
+ *                 is all of a thread that no scan has seen. The CPU time of the
+ *                 target has theirs too, so it tells when much is missing, and
+ *                 the sample has no value then (D42).
  *
  * Per-TID baselines replace the old delta over a SUM of counters, where one
  * exiting task made the sum drop and the whole interval read 0. */
@@ -154,15 +155,20 @@ static int proc_stat_steal(unsigned long long *steal, unsigned long long *total)
 typedef struct {
     pid_t              tid;   /* 0 = empty slot */
     unsigned long long val;
+    unsigned long long cpu;   /* its CPU time (ns) */
 } tid_ent_t;
 
-typedef int (*tid_reader_fn)(pid_t tid, unsigned long long *out);
+/* Reads the counter of a thread and its CPU time. */
+typedef int (*tid_reader_fn)(pid_t tid, tid_ent_t *out);
 
 typedef struct {
     tid_ent_t *prev;          /* last interval's baselines */
     tid_ent_t *cur;           /* scratch, swapped with prev after each sample */
     int        valid;
     int        capped;        /* last collection hit INTP_MAX_TIDS */
+    unsigned long long at;    /* when the last scan began, in ticks since boot */
+    unsigned long long used;  /* CPU time of the target after it (ns), ... */
+    int        procs;         /* ... and of how many processes that is */
 } tidacc_t;
 
 static pid_t tid_buf[INTP_MAX_TIDS];
@@ -204,43 +210,133 @@ static tid_ent_t *tidmap_find(tid_ent_t *map, pid_t tid)
     return NULL;
 }
 
-static void tidmap_put(tid_ent_t *map, pid_t tid, unsigned long long val)
+static void tidmap_put(tid_ent_t *map, const tid_ent_t *e)
 {
-    for (unsigned h = tid_hash(tid), i = 0; i < TIDMAP_SLOTS;
+    for (unsigned h = tid_hash(e->tid), i = 0; i < TIDMAP_SLOTS;
          i++, h = (h + 1u) & (TIDMAP_SLOTS - 1u)) {
-        if (map[h].tid == 0 || map[h].tid == tid) {
-            map[h].tid = tid;
-            map[h].val = val;
+        if (map[h].tid == 0 || map[h].tid == e->tid) {
+            map[h] = *e;
             return;
         }
     }
 }
 
+/* CPU time of the target (ns), that of its threads that have ended included.
+ * Returns the number of processes that it is of, 1 for a cgroup, or
+ * -1. */
+static int target_cpu_ns(unsigned long long *ns)
+{
+    const intp_target_t *t = intp_target_get();
+    unsigned long long one;
+    int n = 0;
+    *ns = 0;
+    if (t->cgroup_path) {
+        if (procutil_cgroup_cpu_usec(t->cgroup_path, ns) != 0) return -1;
+        *ns *= 1000;
+        return 1;
+    }
+    for (int i = 0; i < t->n_pids; i++) {
+        if (procutil_process_cpu_ns(t->pids[i], &one) != 0) continue;   /* ended */
+        *ns += one;
+        n++;
+    }
+    return n;
+}
+
+/* Whether the threads of a scan, which used `seen` ns since the last one, leave
+ * out more than 5 % of what the target used. */
+static int threads_missed(const tidacc_t *a, unsigned long long seen,
+                          unsigned long long used, int procs)
+{
+    static int told;
+    /* A process has ended, and what it used last with it. */
+    if (procs < a->procs || used < a->used) return 1;
+    used -= a->used;
+    /* 10 us are nothing, and the time of a cgroup is rounded to 1 us. */
+    if (used <= seen + 10000 || used / 20 * 19 <= seen) return 0;
+    if (!told && !a->capped) {
+        fprintf(stderr, "warning: /proc has nothing of threads that have ended; "
+                        "schedlat and psp have no value\nin samples where they used "
+                        "more than 5 %% of the CPU time of the target\n");
+        told = 1;
+    }
+    return 1;
+}
+
+static unsigned long long ticks_since_boot(void)
+{
+    unsigned long long hz = (unsigned long long)sysconf(_SC_CLK_TCK);
+    struct timespec ts;
+    clock_gettime(CLOCK_BOOTTIME, &ts);
+    return (unsigned long long)ts.tv_sec * hz +
+           (unsigned long long)ts.tv_nsec / (1000000000ull / hz);
+}
+
+/* Whether a thread is not older than `at`: field 22 of its stat file. */
+static int born_since(pid_t tid, unsigned long long at)
+{
+    char path[80], buf[1024];
+    snprintf(path, sizeof(path), "/proc/%d/task/%d/stat", (int)tid, (int)tid);
+    const char *p = procutil_read_file(path, buf, sizeof(buf)) > 0
+                        ? strrchr(buf, ')') : NULL;
+    for (int field = 2; p && field < 22; field++) p = strchr(p + 1, ' ');
+    return p && strtoull(p, NULL, 10) >= at;
+}
+
 /* Read every target TID into a->cur and, when `delta` is non-NULL, sum the
- * per-TID deltas against a->prev. Returns -1 when no TID was readable. */
+ * per-TID deltas against a->prev. Returns -1 when no TID was readable, and
+ * METRIC_REBASED when too much is missing for a value. */
 static int tidacc_scan(tidacc_t *a, tid_reader_fn rd, unsigned long long *delta)
 {
+    unsigned long long now = ticks_since_boot(), used, used_after;
+    /* Before the threads, and for the next scan after them, so that what they
+     * use meanwhile does not look as if it were missing. */
+    int procs = target_cpu_ns(&used);
     int n = collect_target_tids(tid_buf, INTP_MAX_TIDS, &a->capped);
-    if (n <= 0) return -1;
+    if (procs <= 0 || n <= 0) return -1;
     memset(a->cur, 0, TIDMAP_SLOTS * sizeof(tid_ent_t));
-    unsigned long long sum = 0;
+    unsigned long long sum = 0, seen = 0;
     int any = 0;
     for (int i = 0; i < n; i++) {
-        unsigned long long v;
-        if (rd(tid_buf[i], &v) != 0) continue;   /* exited mid-scan */
+        tid_ent_t e = { .tid = tid_buf[i] };
+        if (rd(e.tid, &e) != 0) continue;        /* exited mid-scan */
         any = 1;
-        tidmap_put(a->cur, tid_buf[i], v);
+        tidmap_put(a->cur, &e);
         if (!delta) continue;
-        const tid_ent_t *p = tidmap_find(a->prev, tid_buf[i]);
-        if (!p)              sum += v;           /* born this interval */
-        else if (v >= p->val) sum += v - p->val;
+        const tid_ent_t *p = tidmap_find(a->prev, e.tid);
+        /* Its CPU time falls when another thread has got the TID. */
+        if (p && e.cpu >= p->cpu) {
+            sum  += e.val >= p->val ? e.val - p->val : 0;
+            seen += e.cpu - p->cpu;
+        } else if (born_since(e.tid, a->at)) {
+            sum  += e.val;
+            seen += e.cpu;
+        }
     }
-    if (!any) return -1;
+    int procs_after = target_cpu_ns(&used_after);
+    if (!any || procs_after < 0) return -1;
+    int missed = delta && threads_missed(a, seen, used, procs);
     tid_ent_t *tmp = a->prev;
-    a->prev = a->cur;
-    a->cur  = tmp;
+    a->prev  = a->cur;
+    a->cur   = tmp;
+    a->at    = now;
+    a->used  = used_after;
+    a->procs = procs_after;
     if (delta) *delta = sum;
-    return 0;
+    return missed ? METRIC_REBASED : 0;
+}
+
+/* Whether the counter can be read of a thread of the target. All of schedstat
+ * is 0 on a kernel that does not count (CONFIG_SCHED_INFO). */
+static int tidacc_probe(tid_reader_fn rd)
+{
+    int capped;
+    int n = collect_target_tids(tid_buf, INTP_MAX_TIDS, &capped);
+    for (int i = 0; i < n; i++) {
+        tid_ent_t e;
+        if (rd(tid_buf[i], &e) == 0 && e.cpu > 0) return 0;
+    }
+    return -1;
 }
 
 static void tidacc_free(tidacc_t *a)
@@ -264,33 +360,33 @@ static int tidacc_init(tidacc_t *a, tid_reader_fn rd)
     return 0;
 }
 
-/* Field 2 of /proc/<tid>/task/<tid>/schedstat: this thread's cumulative
+/* /proc/<tid>/task/<tid>/schedstat: this thread's CPU time and its cumulative
  * run-queue wait (ns). The /proc/<tid>/task/<tid> form resolves for any TID,
  * leader or not, without knowing its TGID. */
-static int read_tid_runqdelay(pid_t tid, unsigned long long *out)
+static int read_tid_runqdelay(pid_t tid, tid_ent_t *out)
 {
     char path[80];
     snprintf(path, sizeof(path), "/proc/%d/task/%d/schedstat", (int)tid, (int)tid);
     FILE *f = fopen(path, "r");
     if (!f) return -1;
-    unsigned long long run = 0, wait = 0;
-    int rc = (fscanf(f, "%llu %llu", &run, &wait) == 2) ? 0 : -1;
+    int rc = (fscanf(f, "%llu %llu", &out->cpu, &out->val) == 2) ? 0 : -1;
     fclose(f);
-    if (rc == 0) *out = wait;
     return rc;
 }
 
-/* nonvoluntary_ctxt_switches of /proc/<tid>/task/<tid>/status. */
-static int read_tid_nonvol(pid_t tid, unsigned long long *out)
+/* nonvoluntary_ctxt_switches of /proc/<tid>/task/<tid>/status, and the CPU time
+ * from schedstat. */
+static int read_tid_nonvol(pid_t tid, tid_ent_t *out)
 {
     char path[80];
+    if (read_tid_runqdelay(tid, out) != 0) return -1;
     snprintf(path, sizeof(path), "/proc/%d/task/%d/status", (int)tid, (int)tid);
     FILE *f = fopen(path, "r");
     if (!f) return -1;
     char line[256];
     int rc = -1;
     while (fgets(line, sizeof(line), f)) {
-        if (sscanf(line, "nonvoluntary_ctxt_switches: %llu", out) == 1) {
+        if (sscanf(line, "nonvoluntary_ctxt_switches: %llu", &out->val) == 1) {
             rc = 0;
             break;
         }
@@ -386,14 +482,7 @@ static void schedlat_cg_cleanup(void) { schedlat_st.valid = 0; }
 static tidacc_t schedstat_acc;
 static long     schedstat_ncpus;
 
-static int schedlat_pid_probe(void)
-{
-    int capped;
-    int n = collect_target_tids(tid_buf, INTP_MAX_TIDS, &capped);
-    if (n <= 0) return -1;
-    unsigned long long v;
-    return read_tid_runqdelay(tid_buf[0], &v);   /* CONFIG_SCHEDSTATS present? */
-}
+static int schedlat_pid_probe(void) { return tidacc_probe(read_tid_runqdelay); }
 static int schedlat_pid_init(void)
 {
     if (tidacc_init(&schedstat_acc, read_tid_runqdelay) != 0) return -1;
@@ -404,7 +493,8 @@ static int schedlat_pid_read(metric_sample_t *out, double iv)
 {
     if (!schedstat_acc.valid) return -1;
     unsigned long long d = 0;
-    if (tidacc_scan(&schedstat_acc, read_tid_runqdelay, &d) != 0) return -1;
+    int rc = tidacc_scan(&schedstat_acc, read_tid_runqdelay, &d);
+    if (rc != 0) return rc;
     double avail_ns = iv * 1.0e9 * (double)schedstat_ncpus;
     out->value      = (avail_ns > 0.0) ? clamp_pct((double)d / avail_ns * 100.0) : 0.0;
     out->status     = schedstat_acc.capped ? METRIC_STATUS_DEGRADED : METRIC_STATUS_OK;
@@ -827,14 +917,7 @@ metric_t *metric_membw_est(void) { return &membw_est_m; }
  * preemptions/s. Per-thread C-ABI analogue of v3.3's sched_switch
  * (prev-still-RUNNABLE) BPF counter. Scheduling-regime. */
 static tidacc_t psp_acc;
-static int psp_probe(void)
-{
-    int capped;
-    int n = collect_target_tids(tid_buf, INTP_MAX_TIDS, &capped);
-    if (n <= 0) return -1;
-    unsigned long long v;
-    return read_tid_nonvol(tid_buf[0], &v);
-}
+static int psp_probe(void) { return tidacc_probe(read_tid_nonvol); }
 static int psp_init(void)
 {
     return tidacc_init(&psp_acc, read_tid_nonvol);
@@ -843,7 +926,8 @@ static int psp_read(metric_sample_t *out, double iv)
 {
     if (!psp_acc.valid) return -1;
     unsigned long long d = 0;
-    if (tidacc_scan(&psp_acc, read_tid_nonvol, &d) != 0) return -1;
+    int rc = tidacc_scan(&psp_acc, read_tid_nonvol, &d);
+    if (rc != 0) return rc;
     out->value      = (iv > 0.0) ? (double)d / iv : 0.0;   /* preemptions / s */
     out->status     = psp_acc.capped ? METRIC_STATUS_DEGRADED : METRIC_STATUS_OK;
     out->backend_id = "nonvol_ctxt_pid";

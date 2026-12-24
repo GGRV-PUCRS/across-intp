@@ -1,87 +1,106 @@
 #!/usr/bin/env bash
-# T2 (C38): under continuous thread churn (every worker exits after CHURN_MS and
-# is replaced) no v2.1 schedlat/psp interval may collapse to 0, and no interval
-# may show a uint64-underflow spike.
+# T2 (C38, D42): a value of v2.1's schedlat and psp is right, or it is not there.
 #
-# Uses --output json for 3-decimal values (the TSV rounds to integers).
-# Short-lived threads that are born AND exit between two samples are never seen
-# by a /proc sampler, so the absolute level is below v3.3's; this test checks
-# the no-collapse / no-underflow properties only.
+# /proc has nothing of a thread that has ended, so a sample in which such
+# threads used more than 5 % of the CPU time of the target has no value. Four
+# workers share one CPU here: three of them wait at any time, and schedlat has
+# to read 3 / online CPUs, or a bit more when others use that CPU too. psp has to
+# read at least what it does for workers that never end. The workers have three
+# lives, each case on a CPU of its own:
 #
-#   tests/t2-thread-churn.sh        T2_SECS=20 T2_THREADS=4 T2_CPUS=0 T2_CHURN_MS=100
-#   INTP_V33_BIN=/path/intp-ebpf-core-cgroup   (root) -> v3.3 samples the same
-#       cgroup concurrently and its schedlat median is printed as the level
-#       reference. A v2.1 schedlat interval at 0 passes as QUIET only when
-#       v3.3 also reads < 10 % of its own median in that interval; otherwise
-#       it stays a FAIL.
+#   as long as the test   a value in every sample, and no message
+#   T2_LONG_MS            no value in the samples in which workers ended, and a
+#                         value in the others. Not a whole number of seconds, or
+#                         they would always end at the same point of a sample.
+#   T2_CHURN_MS           no value at all, and one message that says why
 #
-# Known false failure (C38, logs/c38-local-root-20260930-172435): the slots
-# churn nearly in lockstep, so a sample taken just after a worker turnover sees
-# only newborn threads and can read schedlat 0 (about 0.7 % of instants). v3.3
-# does not dip then, so such a zero still fails.
+# Until D42 every sample had a value. In the second case it was too low when
+# workers ended, and in the third one a tenth of the right one or less.
+#
+#   tests/t2-thread-churn.sh   T2_SECS=20 T2_THREADS=4 T2_CPUS="0 1 2"
+#                              T2_LONG_MS=3300 T2_CHURN_MS=100
+#   INTP_V33_BIN=/path/intp-ebpf-core-cgroup   (root) -> v3.3, which sees every
+#       thread, samples the same cgroups and has to read the same schedlat in
+#       all three cases.
 set -euo pipefail
 . "$(dirname "$0")/lib-portable.sh"
 
 SECS=${T2_SECS:-20}
 NTHR=${T2_THREADS:-4}
-CPUS=${T2_CPUS:-0}
-CHURN=${T2_CHURN_MS:-100}
+read -r -a CPU <<<"${T2_CPUS:-0 1 2}"
+LIFE=(0 "${T2_LONG_MS:-3300}" "${T2_CHURN_MS:-100}")
 build_helper
 
-read -r PID CG < <(spawn_in_cgroup t2 taskset -c "$CPUS" "$MT_SPIN" "$NTHR" $((SECS + 10)) "$CHURN")
-note "mt_spin pid=$PID threads=$NTHR churn=${CHURN}ms cgroup=$CG"
-
-for tgt in cg pid; do
-    if [ $tgt = cg ]; then args=(--cgroup "$CG"); else args=(--pids "$PID"); fi
-    "$NEW_BIN" "${args[@]}" --portable-metrics --interval 1 --duration "$SECS" \
-        --output json >"$WORK/new-$tgt.json" 2>"$WORK/new-$tgt.err" &
+for i in 0 1 2; do
+    read -r PID CG < <(spawn_in_cgroup "t2-${LIFE[i]}" taskset -c "${CPU[i]}" \
+                       "$MT_SPIN" "$NTHR" $((SECS + 10)) "${LIFE[i]}")
+    note "mt_spin pid=$PID threads=$NTHR life=${LIFE[i]}ms cpu=${CPU[i]} cgroup=$CG"
+    for tgt in cg pid; do
+        if [ $tgt = cg ]; then args=(--cgroup "$CG"); else args=(--pids "$PID"); fi
+        "$NEW_BIN" "${args[@]}" --portable-metrics --interval 1 --duration "$SECS" \
+            --output json >"$WORK/$tgt-${LIFE[i]}.json" 2>"$WORK/$tgt-${LIFE[i]}.err" &
+    done
+    if [ -n "$V33_BIN" ] && [ "$(id -u)" = 0 ]; then
+        "$V33_BIN" --cgroup "$CG" --portable-metrics --interval 1 --duration "$SECS" \
+            --output json >"$WORK/v33-${LIFE[i]}.json" 2>"$WORK/v33-${LIFE[i]}.err" &
+    fi
 done
-if [ -n "$V33_BIN" ] && [ "$(id -u)" = 0 ]; then
-    "$V33_BIN" --cgroup "$CG" --portable-metrics --interval 1 --duration "$SECS" \
-        --output json >"$WORK/v33-cg.json" 2>"$WORK/v33-cg.err" &
-fi
 wait
 
-python3 - "$WORK" <<'EOF'
+python3 - "$WORK" "$NTHR" "${LIFE[@]}" <<'EOF'
 import json, os, re, statistics, sys
-work = sys.argv[1]
-
-# v3.3 emits its canonical fields with %.2f, so an unavailable one (mbw
-# without RDT) prints as a bare nan, which is not JSON (C38 observation).
-def loads33(line):
-    return json.loads(re.sub(r'(?<=:)-?nan\b', 'null', line))
+work, threads, lives = sys.argv[1], int(sys.argv[2]), sys.argv[3:]
+expected = {"schedlat": 100 * (threads - 1) / os.cpu_count()}
+most = {"schedlat": 100 * threads / os.cpu_count()}     # all of them wait
 rc = 0
 
-def val(x):
-    return x.get("v") if isinstance(x, dict) else x
 
-v33 = None
-if os.path.exists(f"{work}/v33-cg.json"):
-    rows33 = [loads33(l) for l in open(f"{work}/v33-cg.json") if l.startswith("{")]
-    v33 = [val(r.get("schedlat")) for r in rows33]
-    ok33 = [v for v in v33[1:] if v is not None]
-    med33 = statistics.median(ok33) if ok33 else float("nan")
-    print(f"v33 schedlat median={med33:.3f} n={len(ok33)}")
+def fail(text):
+    global rc
+    print(f"FAIL: {text}")
+    rc = 1
 
-for tgt in ("cg", "pid"):
-    rows = [json.loads(l) for l in open(f"{work}/new-{tgt}.json") if l.startswith("{")]
-    if len(rows) < 3:
-        print(f"FAIL: {tgt}: only {len(rows)} samples"); rc = 1; continue
-    for m, bound in (("schedlat", 100.0), ("psp", 1e7)):
-        vals = [r[m]["v"] for r in rows[1:]]          # skip the warm-up sample
-        zero = [i for i, v in enumerate(vals, 2) if v is None or v <= 0]
-        huge = [i for i, v in enumerate(vals, 2) if v is not None and v > bound]
-        print(f"{tgt:3} {m:8} min={min(v or 0 for v in vals):.3f} "
-              f"max={max(v or 0 for v in vals):.3f} n={len(vals)}")
-        if zero and m == "schedlat" and v33 is not None:
-            quiet = [i for i in zero if i - 1 < len(v33) and v33[i - 1] is not None
-                     and v33[i - 1] < 0.1 * med33]
-            for i in quiet:
-                print(f"QUIET: {tgt} {m} 0 at sample {i}; v3.3 reads "
-                      f"{v33[i - 1]:.3f} there (median {med33:.3f}): workload did not contend")
-            zero = [i for i in zero if i not in quiet]
-        if zero: print(f"FAIL: {tgt} {m} collapsed to 0 at samples {zero}"); rc = 1
-        if huge: print(f"FAIL: {tgt} {m} underflow-sized spike at samples {huge}"); rc = 1
+
+def read(name, metric):
+    """The values after the first sample, None where there is none."""
+    # v3.3 prints a value that it does not have as a bare nan, which is not JSON.
+    rows = [json.loads(re.sub(r"(?<=:)-?nan\b", "null", line))
+            for line in open(f"{work}/{name}.json") if line.startswith("{")]
+    values = [r[metric]["v"] if isinstance(r[metric], dict) else r[metric] for r in rows]
+    return values[1:]
+
+
+for n, life in enumerate(lives):
+    label = ("as long as the test", f"{life} ms", f"{life} ms")[n]
+    for tgt in ("cg", "pid"):
+        said = open(f"{work}/{tgt}-{life}.err").read().count("threads that have ended")
+        if said != (n > 0):
+            fail(f"{tgt}, life {label}: {said} messages")
+        for metric in ("schedlat", "psp"):
+            values = read(f"{tgt}-{life}", metric)
+            there = [v for v in values if v is not None]
+            if metric == "psp" and n == 0 and there:
+                expected[metric] = statistics.median(there)
+                most[metric] = 10 * expected[metric]
+            want = expected.get(metric, float("nan"))
+            print(f"{tgt:3} {metric:8} life {label:19} {len(there):2} of {len(values)} samples have a value"
+                  + (f", {min(there):.2f} to {max(there):.2f} (expected {want:.2f})" if there else ""))
+            if len(values) < 3:
+                fail(f"only {len(values)} samples")
+            if n == 0 and len(there) < len(values):
+                fail("a sample has no value, and no thread has ended")
+            if n == 1 and not len(values) / 3 <= len(there) < len(values):
+                fail("the samples without a value are not those in which workers ended")
+            if n == 2 and there:
+                fail("a value, and most of the threads were not seen")
+            wrong = [v for v in there if not 0.85 * want <= v <= 1.01 * most[metric]]
+            if wrong:
+                fail(f"too far from the expected value: {wrong}")
+    if os.path.exists(f"{work}/v33-{life}.json"):
+        v = statistics.median(read(f"v33-{life}", "schedlat"))
+        print(f"v3.3 schedlat life {label:19} median {v:.2f} (expected {expected['schedlat']:.2f})")
+        if not 0.85 * expected["schedlat"] <= v <= 1.01 * most["schedlat"]:
+            fail("v3.3 is too far from the expected value")
 print("T2: OK" if rc == 0 else "T2: FAILED")
 sys.exit(rc)
 EOF

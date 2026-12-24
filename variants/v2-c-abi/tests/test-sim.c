@@ -233,6 +233,99 @@ static int test_process_ends(void)
     return 0;
 }
 
+/* Two processes of one thread each, in place of threads of a target. */
+static pid_t first, second;
+
+/* What /proc has of one: its CPU time (us), when it started (ticks), and how
+ * long it waited for a CPU, in % of a second of all CPUs. */
+static int put_thread(pid_t tid, unsigned cpu, unsigned count, unsigned long start)
+{
+    static const char *const files[] = { "schedstat", "stat" };
+    long cpus = sysconf(_SC_NPROCESSORS_ONLN);
+    char path[80], text[2][128];
+    snprintf(text[0], sizeof(text[0]), "%u000 %ld0000000 1\n", cpu, count * cpus);
+    snprintf(text[1], sizeof(text[1]),
+             "%d (a) b) S 1 1 1 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 %lu 0\n",
+             (int)tid, start);
+    for (int i = 0; i < 2; i++) {
+        snprintf(path, sizeof(path), "/proc/%d/task/%d/%s", (int)tid, (int)tid,
+                 files[i]);
+        if (sandbox_write(path, text[i]) != 0) return -1;
+    }
+    return 0;
+}
+
+static int put_threads(void)
+{
+    char path[80];
+    first  = sandbox_process(0);
+    second = sandbox_process(0);
+    ASSERT(first > 0 && second > 0);
+    for (int i = 0; i < 4; i++) {
+        pid_t tid = i < 2 ? first : second;
+        snprintf(path, sizeof(path), "/proc/%d/task/%d/%s", (int)tid, (int)tid,
+                 i % 2 == 0 ? "schedstat" : "stat");
+        ASSERT(sandbox_file(path, "") == 0);
+    }
+    return 0;
+}
+
+/* /proc has nothing of a thread that has ended. What such threads used is in the
+ * CPU time of the target: with more than 5 % of it, there is no value (D42). */
+static int threads_of_processes(metric_t *m, const char *id)
+{
+    ASSERT(put_threads() == 0);
+    intp_target_t t = { .pids = { first, second }, .n_pids = 2 };
+    intp_target_set(&t);
+    clock_cpu_sec = 4;                              /* each: 8 s in all */
+
+    /* A kernel that does not count has 0 for all of it. */
+    ASSERT(put_thread(first, 0, 0, 5) == 0 && put_thread(second, 0, 0, 5) == 0);
+    ASSERT(start(m, id) == NULL);
+    ASSERT(put_thread(first, 1000000, 100, 5) == 0);
+    ASSERT(put_thread(second, 2000000, 200, 5) == 0);
+    ASSERT(start(m, id) != NULL);
+
+    clock_cpu_sec += 0.5;                           /* 1 s, all of it seen */
+    ASSERT(put_thread(first, 1400000, 110, 5) == 0);
+    ASSERT(put_thread(second, 2600000, 220, 5) == 0);
+    ASSERT(near(sample(m), 30.0));
+    clock_cpu_sec += 0.5;                           /* 94 % of it */
+    ASSERT(put_thread(first, 2340000, 150, 5) == 0);
+    ASSERT(isnan(sample(m)));
+    clock_cpu_sec += 0.5;                           /* 96 %, and one sample only */
+    ASSERT(put_thread(first, 3300000, 170, 5) == 0);
+    ASSERT(near(sample(m), 20.0));
+
+    /* A new thread has the ID of one that ended. */
+    clock_cpu_sec += 0.5;
+    ASSERT(put_thread(first, 1000000, 7, (unsigned long)clock_sec * 100 + 50) == 0);
+    ASSERT(near(sample(m), 7.0));
+
+    /* A process ends, and with it what it used last. The other one has used 1 s
+     * more than the two had. */
+    kill(second, SIGKILL);
+    waitpid(second, NULL, 0);
+    clock_cpu_sec = 2 * clock_cpu_sec + 1;
+    ASSERT(put_thread(first, 2000000, 17, 5) == 0);
+    ASSERT(isnan(sample(m)));
+
+    /* What the target uses while its threads are read is not missing. */
+    clock_cpu_sec += 1;
+    clock_cpu_step = 0.1;
+    ASSERT(put_thread(first, 3000000, 29, 5) == 0);
+    ASSERT(near(sample(m), 12.0));
+    clock_cpu_sec += 0.9;                           /* 1 s after the last reading */
+    ASSERT(put_thread(first, 4000000, 34, 5) == 0);
+    ASSERT(near(sample(m), 5.0));
+    return 0;
+}
+
+static int test_schedlat_of_processes(void)
+{
+    return threads_of_processes(metric_schedlat(), "schedstat_pid");
+}
+
 int main(void)
 {
     static const struct { const char *name; int (*fn)(void); } cases[] = {
@@ -240,6 +333,7 @@ int main(void)
         { "many interfaces", test_many_interfaces },
         { "partition", test_partition },
         { "process that ends", test_process_ends },
+        { "schedlat of processes", test_schedlat_of_processes },
     };
     int n = (int)(sizeof(cases) / sizeof(cases[0])), skipped = 0;
     for (int i = 0; i < n; i++) {

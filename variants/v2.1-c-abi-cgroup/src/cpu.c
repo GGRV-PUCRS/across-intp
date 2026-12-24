@@ -47,21 +47,6 @@ static struct {
     double             ncpus;    /* normalization basis, may be fractional */
 } cg_state;
 
-static int cpu_cgroup_usage(const char *cgpath, unsigned long long *out)
-{
-    char path[512];
-    snprintf(path, sizeof(path), "%s/cpu.stat", cgpath);
-    FILE *f = fopen(path, "r");
-    if (!f) return -1;
-    char line[128];
-    int rc = -1;
-    while (fgets(line, sizeof(line), f)) {
-        if (sscanf(line, "usage_usec %llu", out) == 1) { rc = 0; break; }
-    }
-    fclose(f);
-    return rc;
-}
-
 static int cpu_cgroup_probe(void)
 {
     const intp_target_t *t = intp_target_get();
@@ -74,7 +59,7 @@ static int cpu_cgroup_probe(void)
 static int cpu_cgroup_init(void)
 {
     const intp_target_t *t = intp_target_get();
-    if (cpu_cgroup_usage(t->cgroup_path, &cg_state.usage_usec) != 0)
+    if (procutil_cgroup_cpu_usec(t->cgroup_path, &cg_state.usage_usec) != 0)
         return -1;
     cg_state.ncpus = (double)sysconf(_SC_NPROCESSORS_ONLN);
     if (t->cpu_norm_cgroup) {
@@ -94,7 +79,7 @@ static int cpu_cgroup_read(metric_sample_t *out, double interval_sec)
     if (!cg_state.valid) return -1;
     const intp_target_t *t = intp_target_get();
     unsigned long long now = 0;
-    if (cpu_cgroup_usage(t->cgroup_path, &now) != 0) return -1;
+    if (procutil_cgroup_cpu_usec(t->cgroup_path, &now) != 0) return -1;
 
     /* A cgroup that was removed and created again, as when a service
      * restarts, counts from zero: the plain difference wrapped, and cpu read
