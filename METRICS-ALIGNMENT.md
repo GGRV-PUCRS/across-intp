@@ -54,7 +54,7 @@ constants ebpf-ring uses.
 | nets    | ≡ ebpf-ring softirq path. eBPF-CORE has only the softirq path (kprobe+kretprobe and fentry/fexit napi_poll fallbacks of ebpf-ring are dropped — on 6.x they're unreachable anyway because napi_poll is inlined) |
 | blk     | ≡ ebpf-ring                                                                 |
 | cpu     | ≡ ebpf-ring                                                                 |
-| llcmr   | ≡ ebpf-ring (sample_period scaling preserved)                               |
+| llcmr   | ≡ ebpf-ring (counters that count every event, D45)                          |
 | **mbw** | **eBPF-CORE emits BOTH `mbw_pct` (no silent clip, opt-in via `--clip-mbw`) AND `mbw_raw_mbps` (raw MB/s); the bimodal discrete 96/80/64/48/32/16/0 artifact ebpf-ring produces from the silent clip is gone. See `docs/V3-OVERHEAD-FINDINGS.md` §3.** |
 | llcocc  | ≡ ebpf-ring                                                                 |
 
@@ -72,10 +72,10 @@ network namespaces of its processes. Without `--cgroup` it is byte-for-byte C-AB
 
 | Metric  | V2.1 (c-abi-cgroup) vs V2 (C-ABI)                                         |
 |---------|----------------------------------------------------------------------------|
-| netp    | per-cgroup via the network namespaces of its processes (`/proc/<pid>/net/dev`, looked up again at every sample), normalized by the **host** NIC speed = the cgroup's share of the physical link. Falls back to system-wide sysfs/procfs when the target shares the profiler's netns (`--net=host`, bare colocation) — that case needs eBPF (ebpf-core-cgroup). |
+| netp    | per-cgroup via the network namespaces of its processes (`/proc/<pid>/net/dev`, looked up again at every sample), normalized by the **host** NIC speed = the cgroup's share of the physical link. Falls back to system-wide procfs/sysfs when the target shares the profiler's netns (`--net=host`, bare colocation) — that case needs eBPF (ebpf-core-cgroup). |
 | **nets**| ≡ C-ABI, **always system-wide** — softirq CPU time (`/proc/stat`, `/proc/softirqs`) is host-global; no per-cgroup softirq counter exists without eBPF. The one metric the ebpf-core-cgroup variant (eBPF, per-cgroup) attributes that c-abi-cgroup cannot. |
-| **blk** | per-cgroup via cgroup v2 `io.stat` (rbytes+wbytes) ÷ self-detected disk-bandwidth ceiling, vs C-ABI's system-wide `io_ticks`. Falls back to C-ABI's diskstats/sysfs when no `--cgroup`. |
-| mbw     | per-cgroup via a resctrl **MBM mon_group** that holds every thread of the cgroup and the ones below it, brought up to date at every sample, vs C-ABI's socket-wide uncore IMC. Unavailable from resctrl when the kernel refuses a thread, which then is in a control group of its own (D34). System-wide when no `--cgroup`. |
+| **blk** | per-cgroup via cgroup v2 `io.stat` (rbytes+wbytes; what goes through a volume or a loop device once, D45) ÷ self-detected disk-bandwidth ceiling, vs C-ABI's system-wide `io_ticks`. Falls back to C-ABI's diskstats/sysfs when no `--cgroup`. |
+| mbw     | per-cgroup via a resctrl **MBM mon_group** that holds every thread of the cgroup and the ones below it, brought up to date at every sample, vs C-ABI's socket-wide uncore IMC. There is one in each control group that has a thread of the cgroup (D45). System-wide when no `--cgroup`. |
 | llcmr   | per-cgroup via `perf_event_open` cgroup mode (`PERF_FLAG_PID_CGROUP`, one LL$ loads/misses pair per online CPU), vs C-ABI's per-PID/system-wide perf. Falls back to C-ABI's HW_CACHE/raw counters when no `--cgroup`. |
 | llcocc  | per-cgroup via a resctrl **occupancy mon_group**, the same group as for mbw, vs C-ABI's system-wide group. System-wide when no `--cgroup`. |
 | **cpu** | per-cgroup via cgroup v2 `cpu.stat` (usage_usec, hierarchical), vs C-ABI's `/proc/stat`. Falls back to per-PID/system procfs when no `--cgroup`. |
@@ -97,11 +97,11 @@ counter slots for the software metrics. Provenance per metric:
 
 | Metric  | V3.3 (ebpf-core-cgroup) provenance                                             |
 |---------|----------------------------------------------------------------------------|
-| **netp**| per-cgroup via a `cgroup_skb` program attached to the target cgroup, normalized by the host NIC speed = the cgroup's share of the physical link. Diagnostic `netp_dev` (per-device byte counter) is appended only without `--no-diag-cols`. (C1) |
+| **netp**| per-cgroup via a `cgroup_skb` program attached to the target cgroup, normalized by the host NIC speed = the cgroup's share of the physical link, without the traffic over loopback (D45). Diagnostic `netp_dev` (per-device byte counter) is appended only without `--no-diag-cols`. (C1) |
 | **nets**| per-cgroup **PROXY** — a byte-share cost model that attributes a fraction of net-softirq cost to the cgroup. **DIVERGENT BY DESIGN from c-abi-cgroup's system-wide `nets`** (host-global softirq CPU time): the two answer different questions, so any c-abi-cgroup<->ebpf-core-cgroup equivalence check must **EXEMPT `nets`**. Whether the proxy is more faithful to true per-cgroup softirq cost is a *hypothesis* pending measurement, not an asserted advantage. Diagnostic `nets_sys` (the system-wide softirq figure, for cross-check) is appended only without `--no-diag-cols`. (C2) |
 | **blk** | `svctm` busy-fraction % canonical (per-cgroup), matching the physical disk-busy-fraction model used by stap-modern / ebpf-ring / eBPF-CORE. Diagnostic `blk_MBps` (bio-owner per-cgroup throughput) is appended only without `--no-diag-cols`. (C15) |
 | mbw     | per-cgroup, same scope as c-abi-cgroup (resctrl MBM for the cgroup); diagnostic `mbw_raw_mbps` (raw MB/s) appended only without `--no-diag-cols`. |
-| llcmr   | per-cgroup, same scope as c-abi-cgroup (`perf_event_open` cgroup mode / cgroup-scoped LLC counters). |
+| llcmr   | per-cgroup, same scope and the same code as c-abi-cgroup (`perf_event_open` cgroup mode, every event counted; until D45 one in 1,000 was sampled). |
 | llcocc  | per-cgroup, same scope as c-abi-cgroup (resctrl occupancy mon_group for the cgroup). |
 | cpu     | per-cgroup, same scope as c-abi-cgroup (cgroup v2 `cpu.stat` usage / cgroup-scoped on-CPU time). |
 

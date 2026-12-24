@@ -57,7 +57,7 @@ figure changes.
 | v2 counted the cache events of the main thread of each process | v2 `llcmr` of `app11b_tcp_veth` and of the pair `tcp_v_tcp_veth` (SBAC-PAD), where iperf3 runs one thread per stream; no JSA row | reads 0 where v3.2 reads 36 and 40; the r of `llcmr` between v2 and v3.2 is 0.995 instead of 0.96 without that application | D34, item 2 |
 | `netp` of v2 and v2.1 subtracted the sum over all interfaces | v2.1 `netp` of `app21_cs_imanalytics` in the KVM guest (JSA) | reads 99 for one sample each time the job's container restarts, eight per run; the median of a run, which the article uses, stays 0 | D34, item 3 |
 | `mbw` of the first sample always 0 in v3.x | v3.2 `mbw` means of the SBAC-PAD campaign; the JSA analysis drops the first sample | low by 1.1 % of its value in the solo runs and 2.4 % in HiBench | D34, item 8 |
-| The cache counters of v3.x take one sample per 1,000 events, and the kernel drops the samples over its limit. Not fixed | v3.3 `llcmr` of app11, `membw_est` of app17 and both of app13 on the host (JSA) | app11 reads up to 2.1 times what v2.1 reads, in part because the load has more misses under v3.3 than under v2.1 (D40); the median `membw_est` of app17 is up to 34 % lower than that of v2.1; that of app13 is up to 41 % lower, in part from the load itself, and next to app05 on bare metal it rises in v3.3 and falls in v2.1; the other loads, the KVM guest and the conclusions are unaffected | D35, corrected by D38 |
+| The cache counters of v3.x take one sample per 1,000 events, and the kernel drops the samples over its limit | v3.3 `llcmr` of app11, `membw_est` of app17 and both of app13 on the host (JSA) | app11 reads up to 2.1 times what v2.1 reads, in part because the load has more misses under v3.3 than under v2.1 (D40); the median `membw_est` of app17 is up to 34 % lower than that of v2.1; that of app13 is up to 41 % lower, in part from the load itself, and next to app05 on bare metal it rises in v3.3 and falls in v2.1; the other loads, the KVM guest and the conclusions are unaffected | D35, corrected by D38; fixed by D45 |
 | v2.1 put no task of an Incus container in its monitoring group | v2.1 `mbw` and `llcocc` of the 84 Incus runs of the JSA campaign: 14 rows of `cross-deployment.tsv` and the Incus cells of the C variant in Figures 9, S2 and S4 | reads 0 instead of the target; not a measurement, and not an effect of Incus: v3.3 reads `llcocc` in Incus within 7 points of bare metal. The analysis leaves both metrics out (`provenance/unmeasured-metrics.tsv`) | docs/DECISIONS-container.md C38, F2 in Incus |
 
 The `mbw` factors scale magnitudes and point differences. A per-metric
@@ -98,15 +98,15 @@ the JSA and 2 % in the SBAC-PAD campaign, is a lower bound: the L3 charges
 a line to the group that brought it in, and the harness starts the profiler
 after the load. Five more defects of the same five variants, found on the
 way, change no published row (D35). D35 also describes a limit of the eBPF
-cache counters that is not fixed and reaches three loads of the JSA (table).
+cache counters that reaches three loads of the JSA (table).
 
-v0.2.8 still has twenty wrong readings that intp 0.12.0, not released yet,
-corrects or does not have. D38 lists them by variant. They need something
-that the campaigns did not have, such as a target that is created again or
-missing, KVM guests on the host that is measured, another program on the
-same hardware counters, a volume or a loop device, a control group or a
-second profiler, so no published row changes. D39 fixes four of them after
-v0.2.8, two of these only for the `mbw` of the memory controllers.
+v0.2.8 has twenty more wrong readings, which D38 lists by variant. They need
+something that the campaigns did not have, such as a target that is created
+again or missing, KVM guests on the host that is measured, another program on
+the same hardware counters, a volume or a loop device, a control group or a
+second profiler, so no published row changes. The code after v0.2.8 has none of
+them: D39 and D42 fixed a part, and D45 the rest, with the corrections of intp
+0.12.0. D45 also corrects v3.1.
 
 ### SBAC-PAD 2026 paper
 
@@ -512,9 +512,8 @@ Ubuntu in [`ppa:norohim/intp`](https://launchpad.net/~norohim/+archive/ubuntu/in
 its `SYNC.md` names the commit of this repository it is synced with. intp
 0.11.0 is synced with v0.2.6, whose variants v0.2.7 does not change, and
 carries the opt-in `--cpu-norm cgroup` of v0.2.2 (C40). v0.2.8 brings the
-measurement fixes of intp 0.11.0 here (D34). Of those of intp 0.12.0 only
-the ones for AMD, ARM and the counters of the memory controllers are here
-(D38, D39).
+measurement fixes of intp 0.11.0 here (D34), and the code after it those of intp
+0.12.0 (D39, D42, D45).
 
 ## Variant Comparison
 

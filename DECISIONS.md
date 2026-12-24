@@ -1509,7 +1509,7 @@ those start later (D27, item 9). Not ported: the options that intp 0.11.0
 now refuses (a value that is not a number, a stray argument, `--tap-iface`
 without `--target-vm`) and the changes to its library, output formats and
 packages. v0 to v1.1 and v3.1 do not share this code and were not audited
-for these defects.
+for these defects (v3.1 was, later: D45).
 
 *Effect on the archives.* Derived from the archived data. Nothing is
 re-measured, and releases and DOIs stay as they are.
@@ -1652,7 +1652,8 @@ Items 1 to 3 are also in intp and are fixed there in a change of its own.
 
 *Not applicable.* v3.3 filters by cgroup ID and has no such map. The `mbw`
 of v3.x has no value for the sample after a failed reading either, so
-nothing is doubled there. v0 to v1.1 and v3.1 were not audited.
+nothing is doubled there. v0 to v1.1 and v3.1 were not audited (v3.1 was, later:
+D45).
 
 *Effect on the archives: no published value changes.*
 
@@ -1862,17 +1863,18 @@ other figures are pixel-identical to those of v0.2.7.
 version, as D33 did for v0.2.7, whose DOI stays among its identifiers.
 README.md and `PAPER-SYNC.md` say the same.
 
-## D38 - Wrong readings of v0.2.8 that intp 0.12.0 corrects, not fixed here yet (2026-12-23)
+## D38 - Wrong readings of v0.2.8 that intp 0.12.0 corrects (2026-12-23)
 
-*Since then:* D42 fixes item 20 and has two more such readings, also fixed.
+*Since then:* all of them are fixed: item 20 by D42, which has two more such
+readings, and the others by D39 and D45. D45 also has the defects of v3.1. The
+text below is about v0.2.8.
 
-The review of intp 0.12.0, which is not released yet, found more values
-that are wrong without a warning. The variants have them too. D39 fixes
-items 11 and 12, and 9 and 10 for the `mbw` of the memory controllers; the
-others are not fixed here yet. This entry says which variant reads what, so
+The review of intp 0.12.0 found more values that are wrong without a warning.
+The variants have them too. D39 fixes items 11 and 12, and 9 and 10 for the
+`mbw` of the memory controllers. This entry says which variant reads what, so
 that a user of v0.2.8 can tell when a value is not a measurement. Each item
 was checked in the code of v0.2.8, and the first table has those that were
-also provoked on a host. v0 to v1.1 and v3.1 were not looked at.
+also provoked on a host. v0 to v1.1 were not looked at, and v3.1 only for D45.
 
 *The target*
 
@@ -2094,8 +2096,6 @@ within 9 %.
   v3.2 have no counts: `perf` watched a process that did not run. They say
   nothing about item 9.)
 
-The other fixes come here after intp 0.12.0 is released.
-
 ## D39 - `mbw`, `llcmr` and `membw_est` on AMD and ARM (2026-12-23)
 
 Item 12 of D38 in full, and what items 9 to 11 say of `mbw`, are fixed in v2
@@ -2152,7 +2152,9 @@ of `arm_cmn_*`, which is none, and read 0.
 
 **Not fixed here.** v3 to v3.3 add up the L3 domains that have a count, take
 two DIMMs in a channel for two channels, as `shared/intp-detect.sh` does, and
-v3.1 always reads `llcmr` from the generic events.
+v3.1 always reads `llcmr` from the generic events. (D45 fixes the first two, but
+for `shared/intp-detect.sh`, and changes what this entry says of the raw events
+and of `llcmr` on AMD in v2 and v3.3.)
 
 **What was checked.** No such host was available. The tests stand in for the
 kernel, with the numbers of its event tables, and each fails with the code of
@@ -2343,8 +2345,8 @@ the other variants.
 
 The review of intp 0.12.0 found two more values that are wrong without a
 warning. Both were known here as limits, the first since C38 and the second
-since D27 item 6. The rest of D38 waits for the release of intp 0.12.0. These
-two are fixed already, because the first changes what test T2 of C38 demands.
+since D27 item 6. The rest of D38 came after the release of intp 0.12.0 (D45).
+These two came first, because the first changes what test T2 of C38 demands.
 
 **Threads that have ended (v2.1, and v2 with `--pids`).** `/proc` has the
 counters of the threads that are alive. What a thread did after the last sample
@@ -2450,8 +2452,8 @@ cannot be busy for longer than its requests take together:
 are all on kernel 6.8. The runs on 5.15 are only in Section 5.7 of the
 dissertation (`bench/plot/dissertation/`). v2.1 reads `blk` of a cgroup from
 `io.stat`, which has no busy time. On a kernel that counts whole ticks, `blk` of
-v2, and of v2.1 for the whole host, can be far too high with short requests. The
-port of intp 0.12.0 will limit it to the time that the requests took.
+v2, and of v2.1 for the whole host, can be far too high with short requests. D45
+limits it to the time that the requests took.
 
 ## D44 - `llcocc` of the socket load: the kernel and stress-ng both change it (2026-12-24)
 
@@ -2488,3 +2490,184 @@ while the kernel did with both versions.
 
 *Effect on the archives: no published value changes.* `llcocc` of app11 can be
 compared only between systems with the same kernel and the same stress-ng.
+
+
+## D45 - The corrections of intp 0.12.0 are in v2, v2.1 and v3 to v3.3 (2026-12-24)
+
+intp 0.12.0 is released (10.5281/zenodo.25611656). What it corrects is now
+corrected here too: in v2, v2.1, v3, v3.2 and v3.3, which share its code, and in
+v3.1 as far as bpftrace can do it. That fixes every item of D38, and what D39
+left open in v3 to v3.3. v0 to v1.1 do not share this code and were not looked
+at. The tag v0.2.8 keeps the code behind the published results.
+
+Two rules are behind most of it. A value that was not measured is `--`, and not
+0 or a part of the value. And when a value is not what its column seems to say,
+the profiler tells so once, at the start, in a line on stderr that begins with
+`note:`. It is of the whole host although there is a target, its 100 % is a
+guess, or the kernel knows it only by its clock tick.
+
+**What is new in the metrics.** The numbers are the items of D38. The `DESIGN.md`
+of each variant has the details.
+
+- *Cache misses (`llcmr`, `membw_est`).* v3, v3.2 and v3.3 ran a BPF program at
+  one event in so many. The kernel limits how often it runs, so a load with many
+  events or with bursts lost a part of them (D35, D38), and one with few misses
+  read 0. They now read counters that count every event, with the code of v2.1.
+  All five variants scale the counts when other programs use the counters of the
+  CPU too (9), go by the time between the two readings of each counter (10), and
+  open the counters again when a CPU came back or the host was suspended (13).
+  `CAP_PERFMON` is enough for them, where v2 and v2.1 asked for root.
+- *Memory bandwidth and cache occupancy (`mbw`, `llcocc`) from resctrl.* The
+  monitoring groups are made in the control groups that the threads of the
+  target are in, and the whole host is the sum of all control groups (17). Each
+  run has groups of its own, with a lock on them, so several profilers can run
+  at once, also of different variants. A thread that one of them measures stays
+  with it, and the other one has no value meanwhile (18). Nor is there a value
+  for a sample in which a thread was outside the groups (19).
+- *CPU time (`cpu`, `schedlat`, `steal`).* The number of CPUs is that of the
+  sample (7), and the time of KVM guests counts once (6). What the kernel adds
+  at its clock tick can be more than a short sample holds. The rest now counts in
+  the next sample; it was cut off. `--cpu-norm cgroup` finds a limit that only a
+  cgroup above the target has (8), and v2.1 reads the CPU time of a cgroup v1
+  directory (4).
+- *Network (`netp`, `nets`).* v2 and v2.1 read the interfaces in
+  `/proc/net/dev`, and so does v3.3 for a VM: after `nsenter -n` these are the
+  right ones (14). In v3.3, `netp` of a cgroup no longer has the traffic over
+  loopback, which no link carries, and `nets` of a cgroup is its part of all the
+  time in softirqs. That time is the sum over all CPUs and can be more than the
+  interval. It was cut at 100 % before the part was taken, and now after it.
+- *Disk (`blk`).* Each disk has a baseline of its own (15), and what a cgroup does
+  on a volume, an array or a loop device counts once (16). On Linux 5.0 to 5.17,
+  v2 and v2.1 take a disk to be busy for no longer than its requests take. That
+  corrects what D43 found: in a virtual machine with kernel 5.15, one read of
+  4 KiB after another with 2 ms in between keeps the disk busy 21 % of the time.
+  v2 of v0.2.8 reads 99 there, and now 20 to 23.
+- *Pressure (`psi_mem`, `psi_io`).* A long path is not cut any more (5).
+
+**What the target is.**
+
+- *v2.1 and v3.3 follow the cgroup.* When a service restarts, it is measured
+  again from the next sample on (1). v3.3 finds the target from the cgroup that
+  a task or a request belongs to, up to 64 levels above it, and no longer from the
+  depth of the path (3). Without `--cgroup` it measures the whole host (2).
+- *v2, v3 and v3.2 measure processes.* With `--cgroup` these are the ones that
+  the cgroup and those below it have at the start, and what they start from then
+  on. All metrics of the target go by the same list; `cpu` and `schedlat` of v2
+  are the exception, which read only the processes of the start. In v3 and v3.2
+  the list has room for 8192 processes. Both refuse a target when the profiler
+  runs with process IDs of its own, as in a container, since the BPF programs
+  see others.
+- *`netp` and `nets` of v3 are of the whole host* also with a target, as in v2
+  and v3.2. v3 counted the packets that passed while the target ran, so a process
+  that only receives read 0. At 20 MB/s, v3 and v3.2 now both read 32 % of
+  a link of 1 Gbit/s.
+
+v3 now also says when its ring buffer was full and events were lost.
+
+**v3.1**, which nobody had looked at, had defects of its own:
+
+- It wrote 0 for what it did not measure.
+- Its scripts always reported once per second. With `--interval 2`, `netp`,
+  `nets` and `blk` read half, and with 0.5 twice their value.
+- Only the first thread of each process was in the resctrl group, all runs
+  shared one group, and the whole host was the default control group only.
+- `nets.bt` paired the start and the end of a softirq by thread. The idle task is
+  thread 0 on every CPU, so softirqs on several idle CPUs lost their starts to
+  each other. With six UDP flows, `nets` read 13 to 17 % too low.
+- `llcocc` was relative to the last-level cache of one socket, so it read twice as
+  much on a host with two. Decimals were cut off, where v3 to v3.3 round them.
+- With newer versions of bpftrace, `make validate` never ended.
+
+Three limits stay. bpftrace cannot read a counter, so `llcmr` is still a sample of
+one event in 10,000. `--pid` selects the target of `mbw` and `llcocc` only. And the
+kernel skips the timer of a script now and then under a load with many events:
+that row has no value, and the next one has the mean of both intervals.
+
+**Shared modules.** The files that count cache events, detect the hardware, and
+read `/proc` and resctrl (`count`, `detect`, `perfev`, `procutil`, `resctrl`) are
+the same in v2.1 and in `common/` of v3, v3.2 and v3.3. A correction is made in
+v2.1 and copied. `ci/tests/test_shared_modules.py` fails when they differ.
+
+**Earlier entries.** Two statements of D39 no longer hold. `perf_raw` of `llcmr`
+is for Intel only now. And where the kernel has no last-level cache events, v2
+takes the generic ones as v2.1 does, with the status `degraded` and a `note:`, and
+does not go without a value. The unit test `test-nets-share` of D42 is now a part
+of `test-sample`.
+
+**What was checked.** On the 2x Xeon Silver 4514Y host (kernel 7.3.8), the
+checks of D38 again, now with the corrected variants and the released intp
+0.12.0 in turns. The loads are not the same as in D38, so some references
+differ. The column of v0.2.8 repeats what D38 found:
+
+| Check | v0.2.8 (D38) | Reference | Now | intp 0.12.0 |
+| --- | --- | --- | --- | --- |
+| `cpu` after the cgroup is created again (1) | v3.3: 0 | 12.5 | v2.1, v3.3: 12.5 | 12.5 |
+| `llcmr` of the same (1) | v2.1, v3.3: 0 | 94 before | v2.1, v3.3: 94 | 94 |
+| `cpu` without a target (2) | v3.3: 0 | `/proc/stat`: 12.6 | v2, v2.1, v3.2, v3.3: 12.6 | 12.6 |
+| `blk` without a target (2) | v3.3: 0 | disks busy 4 to 6 % of the time | all six: 4.0 to 5.4 | 4.4 and 5.4 |
+| `psi_mem` of a target that sleeps, long path (5) | v2.1: 8 to 22 | 0 | v2, v2.1, v3.3: 0 | 0 |
+| `cpu` of the host, eight KVM guests with one busy CPU each (6) | v2.1: 22, v3.3: 0 | `/proc/stat`: 12.5 | v2, v2.1, v3.2, v3.3: 12.5 | 12.5 |
+| `--cpu-norm cgroup`, 4 busy threads, limit of 8 CPUs above (8) | v2.1, v3.3: 6 | 50 | v2.1, v3.3: 50 | 50 |
+| `membw_est`, MB/s, next to a program that counts eleven events (9) | about half of it | 4,070 without it | v2.1, v3.3: 4,040 | 4,040 |
+| `blk`, file on a loop device, 102 MB/s of 1,000 (16) | v2.1: twice as much | 10.2 | v2.1: 10.2 | 10.2 |
+| the same, service time of the requests (16) | v3.3: twice that of intp | | v3, v3.2, v3.3: 2.5 | 2.6 |
+| `mbw` of the host, load in a control group (17) | v3.3: 0 | files of that group: 2.9 | v3, v3.2, v3.3: 2.9; v2, v2.1: 3.2 | 3.2 |
+| `mbw` of a second profiler on the same load (18) | v2.1: 0 | 2.9 | v2, v2.1, v3.1, v3.3: no value, and a warning | |
+| `psp` when a thread joins that had switched 1,680 times (20) | v2.1: all of them | 0 | v2.1, v3.3: 0 | 0 |
+| `schedlat` of the same, after 2 s of waiting (20) | v2.1: 11 | 0 | v2.1, v3.3: 0 | 0 |
+
+In the row of the control group, v2, v2.1 and intp read the memory controllers,
+which also count what the rest of the host does.
+
+All variants agree on one load, eight threads that read 64 MB each at random,
+as their target: `cpu` 12.5, `mbw` 2.9, `llcmr` 93.7 to 93.9, `llcocc` 48.8 to
+49.7 and `membw_est` 4,064 to 4,070 MB/s. intp has the same. v3.1 reads 13, 3, 93
+and 49, since it has no decimals.
+
+Two readings need a word. v3 reads 13.5 for the `cpu` of the host where
+`/proc/stat` has 13.1. It takes every event out of its ring buffer and so uses
+CPU time itself, in short pieces that `/proc/stat`, which goes by the clock tick,
+sees only in part; v3.2 next to it reads the same as v3. And the kernel gives the
+counters of a CPU to those who count the whole CPU before those who count a
+process. So next to a program that takes all of them, v2, v3 and v3.2 have no
+value for `llcmr` and `membw_est`, where v2.1 and v3.3, which count a cgroup on
+every CPU, go on.
+
+All tests of the six variants pass on this host, those that need root and those
+of C38 and D42 too, the C code built with gcc and with clang. v3.2 and v3.3
+still do not add context switches: the host makes 1.00 times as many with each
+of them as without, and the limit of the test is 1.10. The harness of the
+campaigns ran one load with all six, from the detection to the tables.
+`test-metrics-equivalence.sh` of v3.2 and v3.3 had never given a result with
+GNU awk, took `--` for 0, and had a load that changes all the time, so two runs
+never saw the same. All three are corrected, and the one of v3.3 now compares
+the metrics of a cgroup, as it says.
+
+With `--target-vm`, a virtual machine on a laptop with kernel 7.0, which got 20 MB/s
+over a link of 1 Gbit/s and had one busy CPU: v2.1 and v3.3 read `netp` 16.0 and
+`cpu` 6.5, as the counters of its interface and of its cgroup have them.
+
+*Not checked:* AMD and ARM hosts, which were only simulated (D39); a CPU that goes
+off line, and a suspend; I/O on an array or on a multipath device.
+
+What the counters of v3.3 do to the network load of D40 is in D46.
+
+*Effect on the archives: no published value changes*, and nothing was measured
+again. The reasons that D38 gives for its items hold for the corrections here.
+Three more things show in the JSA archive, all of them in v3.3:
+
+- **The part of the network time.** The time of the whole host was cut at 100 %
+  before the part of the cgroup was taken. app19 therefore reads exactly 25 in
+  every sample, a quarter of 100, since each packet counts at four devices (D27,
+  item 6). app22 reads up to 46 and not more. The real values are higher. The class
+  counts stay as they are: app18, app19 and app22 are far above the limit of 10,
+  and app20 is below it because the whole host is.
+- **Traffic over loopback.** `netp` of app11 reads 100, and it would now read 0, as
+  in v2.1. The article says that the two variants count this traffic differently.
+- **Cache events.** v3.3 lost a part of them in app11, app13 and app17. D35 and D38
+  have the numbers.
+
+The SBAC-PAD data have v3 only in the overhead runs, whose result is the cost and
+not a metric. The profiles of v3 and v3.1 are only in the exploratory runs behind
+some figures of the dissertation (`bench/plot/dissertation/`). They took one
+sample per second, so the interval of the scripts of v3.1 does not matter there.

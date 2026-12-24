@@ -206,10 +206,12 @@ archive.
 | Section S4 | the list of metrics that fall under colocation is complete | `w5-victim-delta-tagged.tsv` |
 | Section S5 | the 12 runs of DeathStarBench are at one of two levels of load | archive: `05-tier-c-dsb` |
 | Section S5; Section S2, items (xiv) and (xv); Table S1 | on the host, `netp` was relative to the 10 Gbit/s bridge, and in the VM its base changed between runs. Relative to 1 GbE only the count of web-search is close to a limit, and could be one class higher | archive; D27 items 4 and 6 |
+| Section S2, item (xv); Table S1 | `nets` of v3.3 takes its share of a network time that is cut at 100 %, so app19 and app22 read too low | archive; D45 |
 
 No figure and no table of results changes. To do after the release:
 
 - [ ] Its version DOI in Data availability, the reference list, the supplement and the cover letter (they cite v0.2.8).
+- [ ] What it corrects, in both texts, without a change of the archived values: v3.3 counts every cache event (Sections 4.2 and 7.3, S2 item (xvi)), leaves loopback traffic out of `netp`, counts it in `nets`, and limits `nets` only at the end (S2 items (iv) and (xv)); a sample that misses threads has no value (S2 item (v)) (D42, D45).
 - [ ] The dissertation: the table of figure sources in its appendix can then name the scripts of `bench/plot/dissertation/` and the exploratory runs next to them, which no release has yet.
 - [ ] The dissertation, Section 5.7: it quotes `disk-busy-time` and `socket-load` of `bench/cause-tests/` (D43, D44), and can then say where the tests are.
 

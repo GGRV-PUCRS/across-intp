@@ -150,7 +150,7 @@ Primary development and test target. All variants fully supported.
 | Component | Status | Notes |
 |-----------|--------|-------|
 | V2 build | ✓ | Standard C11; no x86 dependencies |
-| V2 perf_raw events | ✓ | ARM-specific codes (0x36, 0x37) in llcmr.c |
+| V2 `llcmr` | ✓ | From the kernel's last-level events; of the L1, and `degraded`, where the CPU has none (D45) |
 | V2 detect | ✓ | Parses `CPU implementer` / `Features` |
 | V3.1 bpftrace | ✓ | aarch64 bpftrace in Ubuntu 24.04 |
 | V3 clang -target bpf | ✓ | BPF bytecode is arch-independent |

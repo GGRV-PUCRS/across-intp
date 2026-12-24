@@ -165,8 +165,8 @@ deterministic CPU freq.
 
 stress-ng `--sock` and `--udp` default to `127.0.0.1`. Loopback bypasses
 `__dev_queue_xmit` against any real device, so the ebpf-ring/bpftrace tracepoints
-filter `lo` ([intp.bpf.c:148-161](../../variants/v3-ebpf-ring/src/intp.bpf.c#L148-L161),
-[netp.bt:28-38](../../variants/v3.1-bpftrace/scripts/netp.bt#L28-L38)) and C-ABI's
+filter `lo` ([intp.bpf.c](../../variants/v3-ebpf-ring/src/intp.bpf.c),
+[netp.bt](../../variants/v3.1-bpftrace/scripts/netp.bt)) and C-ABI's
 `/proc/softirqs` NET_RX/TX path is kernel-bypassed for `lo`. **All three
 return zero for `netp`/`nets` on synthetic loopback workloads, by design.**
 stap-modern stap probes higher in the TCP stack and remains sensitive.

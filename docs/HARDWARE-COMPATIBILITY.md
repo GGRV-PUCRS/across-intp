@@ -8,11 +8,11 @@ platform.
 
 | Metric | Feature Required | Intel | AMD | ARM | Fallback |
 |--------|-----------------|-------|-----|-----|----------|
-| netp | NIC + sysfs speed | OK | OK | OK | procfs `/proc/net/dev` (DEGRADED if speed unknown) |
+| netp | `/proc/net/dev` + sysfs speed | OK | OK | OK | sysfs counters (DEGRADED if speed unknown) |
 | nets | Kernel tracepoints | OK | OK | OK | — |
 | blk | Kernel tracepoints | OK | OK | OK | — |
 | mbw | resctrl MBM or perf uncore | RDT MBM | PQoS MBM | MPAM | perf_uncore_imc / perf_amd_df / perf_arm_cmn |
-| llcmr | perf HW cache counters | OK | DEGRADED (L2 only) | Partial | perf_raw with the event codes of Intel or ARM |
+| llcmr | perf HW cache counters | OK | DEGRADED (L2 only) | OK with last-level events, else DEGRADED (L1) | perf_raw with the event codes of Intel |
 | llcocc | resctrl CMT | RDT CMT | PQoS L3 | MPAM | proxy from llcmr (PROXY, directional only) |
 | cpu | Kernel tracepoints | OK | OK | OK | — |
 
@@ -221,7 +221,7 @@ ls -d /sys/bus/event_source/devices/arm_cmn*
 ```text
 mbw:    perf_arm_cmn (whole host, hnf_mc_reqs, 64B) > resctrl_mbm
 llcocc: resctrl > proxy_from_miss_ratio
-llcmr:  perf_hwcache > perf_raw (LL_CACHE_RD=0x36 / LL_CACHE_MISS_RD=0x37)
+llcmr:  perf_hwcache
 ```
 
 ### 4.4 Known Limitations
