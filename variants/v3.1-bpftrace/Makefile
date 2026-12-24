@@ -13,7 +13,7 @@ all: validate
 help:
 	@echo "V3.1 bpftrace targets:"
 	@echo "  make deps          check bpftrace, BTF, resctrl availability"
-	@echo "  make validate      dry-run compile every .bt script (bpftrace -d ast)"
+	@echo "  make validate      dry-run compile every .bt script"
 	@echo "  make test          run validation + output format + orchestrator tests"
 	@echo "  make test-live     run V3.1 for some seconds (root)"
 	@echo "  make clean         remove temp files"
