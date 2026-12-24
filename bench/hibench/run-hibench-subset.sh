@@ -82,9 +82,9 @@ MAX_WORKLOAD_DURATION=600   # max profiler window per Spark job (seconds)
 # resolve_mem_bw_ceiling() (see below); an explicit env/CLI value wins.
 #
 # Why the script must resolve this rather than let the binary autodetect:
-#   1. The binaries' built-in dmidecode autodetect (variants/*/detect/detect.c)
-#      is unreliable on modern multi-channel DDR5 servers and silently falls
-#      back to 51 GB/s (DDR4-3200 ×2ch).
+#   1. The binaries' built-in dmidecode autodetect (detect.c) is unreliable on
+#      modern multi-channel DDR5 servers and falls back to 51 GB/s (DDR4-3200
+#      ×2ch), which it says only in a note on stderr.
 #   2. The binaries do NOT convert units. --mem-bw-max-bps is bytes/sec, but
 #      shared/intp-detect.sh reports INTP_MEM_BW_MBPS in MB/s. Passing the
 #      MB/s number verbatim under-sizes the ceiling 1,000,000× — every mbw

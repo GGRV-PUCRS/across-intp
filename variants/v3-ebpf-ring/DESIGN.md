@@ -105,7 +105,9 @@ ebpf-ring uses a single `BPF_MAP_TYPE_RINGBUF` map (16 MiB) rather than a
 Kernel 5.8 is ebpf-ring's minimum anyway (for `CAP_BPF`), so the
 ring-buffer-only dependency is free. 16 MiB comfortably buffers bursts
 at millions of events/second without drops; the size is configurable
-via `--ringbuf-size`.
+via `--ringbuf-size`. When it is full, as when the profiler does not get
+a CPU, events are lost and the values are too low. The program says so
+once on stderr; until D45 it did not.
 
 ## 5. Comparison with iprof (Gögge 2023; Becker, Goegge, Kao 2024)
 
@@ -120,7 +122,7 @@ code from it. Differences:
 |-------------------------|------------------------------------------------|----------------------------|
 | Metrics covered         | 5 categories (cpu, blk, netI/O, llc, mem)      | all 7 (netp/nets split, mbw + llcocc + llcmr split) |
 | Hardware via resctrl    | no                                             | yes (MBM + CMT + MPAM)     |
-| LLC miss ratio          | direct PERF_TYPE_HW_CACHE refs/misses, sample_period=1000 | identical encoding |
+| LLC miss ratio          | direct PERF_TYPE_HW_CACHE refs/misses, sample_period=1000 | the same events, every one counted (D45) |
 | LLC occupancy           | not measured                                   | direct RDT `llc_occupancy` |
 | Memory BW metric        | stalled-backend-cycles ratio (Kim 2020 [15])   | direct MBM `mbm_total_bytes` |
 | CPU metric              | run-queue occupancy at `finish_task_switch()`  | runtime at `sched_stat_runtime` (D27 item 5) |
@@ -176,24 +178,25 @@ Filtering happens **in-kernel**:
 1. Userspace writes an `intp_config` record into a single-entry
    `BPF_MAP_TYPE_ARRAY`, containing `target_pids[INTP_MAX_PIDS]` and a
    `system_wide` flag.
-2. Every probe calls `should_monitor_current()`, which looks up the
-   config and (if not system-wide) compares `bpf_get_current_pid_tgid()`
+2. The probes of `blk` and `cpu` call `pid_in_filter()`, which looks up the
+   config and (if not system-wide) compares the TGID of the task
    against the target PIDs in a bounded loop (verifier-friendly because
    `INTP_MAX_PIDS = 64`), then falls back to a lookup in
    `descendant_tgids` (a `BPF_MAP_TYPE_HASH`).
-3. Events for non-target PIDs are never reserved in the ring buffer,
-   keeping userspace cost proportional to the monitored workload, not
-   to system activity.
+3. `blk` and `cpu` events of other processes are never reserved in the
+   ring buffer, keeping userspace cost proportional to the monitored
+   workload, not to system activity.
 
-Soft-IRQ-context probes (e.g. `netif_receive_skb`) have less reliable
-PID context because the current task is whoever was interrupted rather
-than the socket owner; ebpf-ring documents this as an approximation in those
-paths.
+Soft-IRQ-context probes (e.g. `netif_receive_skb`) have no reliable PID
+context, because the current task is whoever was interrupted rather than
+the socket owner. `netp` and `nets` are therefore of the whole host, as in
+v3.2. Until D45 `netp` went through the filter: a process that only
+receives read 0.
 
 ### 7.1 Tracking the fork tree
 
 The target is the list of `--pids` or the processes that `--cgroup` and
-the cgroups below it have at the start, up to 4096 (`src/target.c`). The
+the cgroups below it have at the start, up to 8192 (`common/target.c`). The
 static `target_pids` array gets the first 64 of them and
 `descendant_tgids` all of them. Real workloads almost never stay as a single TGID:
 stress-ng `--cache 24` forks 24 stressor children, HiBench's Spark
@@ -220,7 +223,7 @@ ebpf-ring maintains the fork tree in two passes:
    TGID into the `descendant_tgids` BPF hash map. This captures
    pre-existing forks that completed before profiler attach. It repeats
    until it finds nothing new, and the program ends with an error if the
-   map cannot hold them all. See `target_track()` in `src/target.c`.
+   map cannot hold them all. See `target_follow()` in `common/target.c`.
 
 2. **Dynamic tracking via tracepoints** -- the
    `tp_btf/sched_process_fork` BPF program runs for every new task. When
@@ -247,6 +250,13 @@ collapsing per-thread duplicates), and reasonable container densities.
 Only processes take a slot. A process that finds none free does not
 count, and the program says so once on stderr.
 
+The same list goes to the cache counters and to resctrl, so that all
+metrics of the target are of the same processes (D45). A counter of a
+thread also counts what that thread starts from then on. What a process
+started after it was listed, and before its counter was there, has none:
+the loader looks for such processes once the counters are open, and opens
+them again with the new list.
+
 This shortcoming is shared with iprof per its DESIGN comparison
 (§5 below): iprof's PID filter is "limited / best-effort" because it
 aggregates system-wide into counter maps with no in-kernel
@@ -260,16 +270,27 @@ eBPF cannot touch the RDT / MPAM MSRs under the kernel verifier. The
 resctrl filesystem (`/sys/fs/resctrl`) is the kernel's supported
 interface for those counters. ebpf-ring uses:
 
-- **eBPF** for software metrics (netp, nets, blk, cpu, llcmr via
-  perf_event sampling).
+- **eBPF** for software metrics (netp, nets, blk, cpu).
+- **`perf_event` counters** for llcmr, read once per interval, without a BPF
+  program. Until D45 one ran at one event in so many and sent that number,
+  so a load with few misses read 0, and one with many was slowed down by the
+  interrupts.
 - **resctrl** for hardware metrics (mbw via `mbm_total_bytes`, llcocc
   via `llc_occupancy`), summed across every `mon_L3_*` domain.
 
-One `mon_group` per ebpf-ring run (named `intp-v3`), with every thread of
-the target written into its `tasks` file at start; what those start later
-inherits the group. mbw and llcocc read `--` when the kernel refuses a
-thread, which then is in a control group of its own (D34). On shutdown the
-group is removed.
+The code is that of v2.1 (`common/resctrl.c`): one `mon_group` per run in
+each control group that has a thread of the target, so that the limits of
+that control group stay. Every thread of the target is written into its
+`tasks` file, also the later ones, at each sample; what they start inherits
+the group. mbw and llcocc read `--` in a sample in which a thread was out of
+the groups (D45). Until D45 there was a single group, in the default control
+group. On shutdown the groups are removed.
+
+A request on a loop or multipath device shows up again at the disks below it.
+For the whole host those above send no event. A target has the requests of a
+loop device, since a kernel worker submits the ones below; those of a
+multipath device are added up apart, and `blk` is the larger of the two sums
+(D45).
 
 ## 9. Performance characteristics
 
@@ -544,8 +565,7 @@ documented in `docs/V3-OVERHEAD-FINDINGS.md`:
    to remove them is to not stream events at all. eBPF-CORE does exactly
    that.
 
-2. **mbw silent clipping at 100%.** ebpf-ring's
-   `resctrl_read_mbm_delta()` clips at 100% whenever
+2. **mbw silent clipping.** ebpf-ring clips `mbw` at 99 % whenever
    `bytes/sec > INTP_MEM_BW_MBPS`. The discrete values of an idle host
    (96/80/64/48/32/16/0) are steps of the byte counter over a ceiling
    that the binary detected 10^6 too low (D35, item 5). eBPF-CORE emits

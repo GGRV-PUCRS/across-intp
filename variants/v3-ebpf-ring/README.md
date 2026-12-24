@@ -19,8 +19,9 @@ about the ebpf-ring vs eBPF-CORE trade-off.
 
 ebpf-ring uses eBPF programs written in C, compiled once to portable bytecode,
 and loaded via libbpf with BTF-based runtime relocation. Software
-metrics flow through a single ring buffer; hardware metrics (mbw,
-llcocc) use the resctrl filesystem.
+metrics flow through a single ring buffer; hardware metrics come from
+`perf_event` counters (llcmr) and from the resctrl filesystem (mbw,
+llcocc).
 
 Comparison across variants in the repo:
 
@@ -47,6 +48,32 @@ Comparison across variants in the repo:
   2025 caveats about inlined/renamed functions).
 - Fast startup (~1 s vs. 10-30 s for SystemTap).
 - Sub-microsecond probe overhead.
+
+## Target
+
+`--pids` measures these processes, what they have started, and what they start
+from then on. `--cgroup` measures the processes that the cgroup and those below it
+have at the start, and what they start from then on; it does not follow the cgroup,
+which v2.1 and v3.3 do. Without either, the target is the whole host.
+
+`blk`, `mbw`, `llcmr`, `llcocc` and `cpu` are of the target. `netp` and `nets` are
+always of the whole host: which task runs when a packet passes says little about
+whose packet it is. Until D45, `netp` was of the packets that passed while the target
+ran, and read 0 for a process that only receives. In a container of its own the
+profiler sees other process IDs than the kernel does, so it refuses a target there.
+
+## When there is no value
+
+The profiler measures as the eBPF engine of `intp` 0.12.0 does (D45). `llcmr` comes
+from `perf_event` counters that count every event; until D45 a BPF program ran at
+one event in so many, and a load with few misses read 0. `mbw` and `llcocc` are
+measured with the same code as in v2.1 (`common/`).
+
+A metric that could not be measured in a sample reads `--`, never 0: `mbw` and
+`llcocc` when a thread of the target was outside the resctrl groups, and `cpu` when a
+CPU went offline or came online. On stderr the profiler says at the start, in lines
+with `note:`, which values are a guess, of the whole host, or leave something out, and
+later, once, if the ring buffer was full and events were lost (`--ringbuf-size`).
 
 ## Build requirements
 
@@ -106,16 +133,23 @@ Alternative formats:
 - `Makefile` -- build pipeline (BTF dump -> BPF compile -> skeleton gen -> link).
 - `src/intp.bpf.c` -- kernel-side eBPF programs (all metrics).
 - `src/intp.bpf.h` -- types shared between kernel and user.
-- `src/intp.c` -- userspace main (skeleton, ring buffer, output).
+- `src/intp.c` -- userspace main (target, sampling, output).
+- `src/programs.{c,h}` -- the BPF programs and the ring buffer.
+- `src/events.{c,h}` -- what the events add up to.
+- `src/sample.{c,h}` -- the metrics from that.
 - `src/intp_args.{c,h}` -- CLI argument parser.
 - `src/vmlinux.h` -- generated from kernel BTF by bpftool (git-ignored).
 - `src/intp.skel.h` -- generated libbpf skeleton (git-ignored).
-- `resctrl/resctrl.{c,h}` -- resctrl mon_group helper (hardware metrics).
-- `detect/detect.{c,h}` -- hardware / environment capability detection.
+- `common/` -- what the eBPF variants share: `target.c` (the processes, with
+  v3.2), `hardware.c` (cache counters and resctrl), `notes.c`, and with v2.1,
+  which has their unit tests, `count.c`, `detect.c`, `perfev.c`, `procutil.c` and
+  `resctrl.c`.
 - `scripts/gen-vmlinux.sh` -- manual BTF -> vmlinux.h dump.
 - `scripts/test-core-portability.sh` -- verify CO-RE load under current kernel.
-- `tests/unit/test-detect.c` -- host-side detection unit test.
-- `tests/integration/test-*.sh` -- load-attach / accuracy / overhead tests.
+- `tests/unit/test-*.c` -- the calculations and the modules of the loader; `make
+  test-unit` needs neither root nor BPF.
+- `tests/integration/test-*.sh` -- load/attach, simulated resctrl, process tree and
+  lost events (`sudo make test`), accuracy and overhead.
 
 ## Supported platforms
 

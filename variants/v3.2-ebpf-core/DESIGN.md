@@ -125,8 +125,8 @@ Streaming preserves that observability. eBPF-CORE trades it away.
    event closing at the same time end up at unrelated counters; the
    "blk completed AFTER netp" relationship is lost. ebpf-ring preserves it.
 
-3. *No ring buffer overflow signal.* Under ebpf-ring a sample loss is
-   visible as `dropped_events` in the consumer; under eBPF-CORE there is
+3. *No ring buffer overflow signal.* ebpf-ring says when events were
+   lost (since D45); under eBPF-CORE there is
    no analogous signal -- if a counter atomic doesn't happen (e.g.
    the BPF program was blocked by the verifier on an unforeseen
    field access), the metric just goes flat. This is mitigated by
