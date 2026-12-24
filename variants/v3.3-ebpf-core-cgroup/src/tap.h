@@ -10,7 +10,7 @@ typedef struct {
     const char        *name;
     unsigned int       index;   /* 0 when the last reading failed */
     unsigned long long bytes;   /* rx + tx */
-    double             at;      /* when they were read: CLOCK_MONOTONIC, s */
+    double             at;      /* when they were read, see intp_now() */
 } tap_t;
 
 /* Bytes per second since the last call. NAN when there is nothing to compare

@@ -4,8 +4,9 @@
 #
 # Two connections over loopback send as fast as they can. A target with both
 # ends has nearly all the traffic of the host and has to read as much as
-# nets_sys, one with the sending end half of it, and an idle one nothing. The
-# three are measured at the same time.
+# nets_sys, one with the sending end half of it, and an idle one nothing. No link
+# carries the traffic, so netp is 0 (D45). The three are measured at the same
+# time.
 
 set -u
 
@@ -80,14 +81,15 @@ run "$CG/idle" idle & c=$!
 wait $a $b $c
 
 fails=0
-# check NAME MIN MAX: nets (column 2) over nets_sys (column 9), at every sample
+# check NAME MIN MAX: nets (column 2) over nets_sys (column 9), and no netp
+# (column 1), at every sample
 check()
 {
     awk -v min="$2" -v max="$3" '
-        $9 < 5 || $2 < min * $9 - 1 || $2 > max * $9 + 1 { bad = 1 }
+        $1 > 1 || $9 < 5 || $2 < min * $9 - 1 || $2 > max * $9 + 1 { bad = 1 }
         END { exit bad || NR < 3 }' "$out/$1" && return
-    echo "FAIL test-nets-share.sh: $1: nets is not $2 to $3 of nets_sys" \
-         "(columns 2 and 9):" >&2
+    echo "FAIL test-nets-share.sh: $1: nets is not $2 to $3 of nets_sys, or" \
+         "netp is not 0 (columns 2, 9 and 1):" >&2
     cat "$out/$1" >&2
     fails=$((fails + 1))
 }

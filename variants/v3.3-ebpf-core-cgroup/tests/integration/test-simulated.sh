@@ -2,7 +2,7 @@
 # test-simulated.sh -- the program as root, on a real kernel but with a
 # simulated resctrl tree (simresctrl.c), in a mount namespace of its own. The
 # simulated memory bandwidth is half of the ceiling, and so is the CPU use of
-# the target. Ported from the fixes of intp 0.11.0 (D34).
+# the target. Ported from the fixes of intp 0.11.0 (D34) and 0.12.0 (D45).
 
 set -u
 
@@ -16,7 +16,7 @@ if [ "$(id -u)" -ne 0 ]; then
     exit 1
 fi
 if [ "${1:-}" != inside ]; then
-    exec unshare -m bash "$0" inside
+    exec unshare -m -n bash "$0" inside
 fi
 
 fail()
@@ -58,6 +58,16 @@ start()
     "$@" &
     started+=($!)
     echo $! > "$cg/cgroup.procs"
+}
+
+# loops CGROUP: as many busy loops there as half of the CPUs, in the list `loops`
+loops()
+{
+    local i first=${#started[@]}
+    for ((i = 0; i < ($(nproc) + 1) / 2; i++)); do
+        start "$1" bash -c 'while :; do :; done'
+    done
+    loops=("${started[@]:first}")
 }
 
 # Four samples of half a second to $out; column 4 is mbw, 6 llcocc, 7 cpu.
@@ -139,37 +149,65 @@ $(cat "$out")"
 $(cat "$out")"
 }
 
+# A service that restarts has another cgroup with the same path. It was never
+# measured: the programs and the counters were those of the cgroup before.
+test_made_again()
+{
+    local cg="$CG/again" profiler
+    mkdir "$cg"
+    loops "$cg"
+    run --duration 8 --cgroup "$cg" &
+    profiler=$!
+    sleep 3.5
+    { kill "${loops[@]}"; wait "${loops[@]}"; } 2> /dev/null
+    until rmdir "$cg" 2> /dev/null; do sleep 0.05; done
+    sleep 1
+    mkdir "$cg"
+    loops "$cg"
+    wait $profiler
+    awk '
+        { is = $4 >= 45 && $4 <= 55 && $7 >= 25 && $7 <= 75 }
+        NR == 1 { first = is }
+        $4 == "--" && $7 == "--" { gone = 1 }
+        END { exit !(first && gone && is) }' "$out" ||
+        fail "a cgroup that was removed and made again (columns 4 and 7):
+$(cat "$out")"
+    { kill "${loops[@]}"; wait "${loops[@]}"; } 2> /dev/null
+}
+
 # The traffic of a VM crosses its tap. While that could not be read, netp was 0.
 test_vm_tap()
 {
-    local d=/sys/class/net/tap0 t0
-    mount -t tmpfs none /sys/class/net || exit 1
     run --no-resctrl --nic-speed-bps 100000000 --target-vm tap0 2> /dev/null
     awk '$1 != "--" { bad = 1 } END { exit bad || NR < 3 }' "$out" ||
         fail "netp of a VM without its tap:
 $(cat "$out")"
 
-    # 50 bytes in a microsecond
-    mkdir -p $d/statistics
-    echo 5 > $d/ifindex
-    echo 0 > $d/statistics/rx_bytes
-    t0=${EPOCHREALTIME/[.,]/}
-    while :; do
-        echo $(((${EPOCHREALTIME/[.,]/} - t0) * 50)) > $d/new
-        mv $d/new $d/statistics/tx_bytes
-        sleep 0.01
-    done &
+    # What a VM sends: here frames of 10 kB, 50 MB in a second.
+    python3 - << 'PY' &
+import fcntl, os, socket, struct, time
+TUNSETIFF, SIOCSIFFLAGS = 0x400454CA, 0x8914
+IFF_UP, IFF_TAP, IFF_NO_PI = 1, 2, 0x1000
+tap = os.open("/dev/net/tun", os.O_RDWR)
+fcntl.ioctl(tap, TUNSETIFF, struct.pack("16sH22x", b"tap0", IFF_TAP | IFF_NO_PI))
+with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+    fcntl.ioctl(s, SIOCSIFFLAGS, struct.pack("16sH22x", b"tap0", IFF_UP))
+frame = b"\xff" * 6 + b"\x02\0\0\0\0\1" + b"\x88\xb5" + bytes(9986)
+start, sent = time.monotonic(), 0
+while True:
+    while sent < (time.monotonic() - start) * 50e6:
+        sent += os.write(tap, frame)
+    time.sleep(0.001)
+PY
     started+=($!)
-    until [ -e $d/statistics/tx_bytes ]; do sleep 0.01; done
+    until grep -q tap0: /proc/net/dev; do sleep 0.01; done
     run --no-resctrl --nic-speed-bps 100000000 --target-vm tap0
     between 1 40 60 || fail "netp of a VM is not about 50 at every sample:
 $(cat "$out")"
 }
 
-for ((i = 0; i < ($(nproc) + 1) / 2; i++)); do
-    start "$CG/busy/x" bash -c 'while :; do :; done'
-done
-busy=("${started[@]}")
+loops "$CG/busy/x"
+busy=("${loops[@]}")
 for ((i = 0; i < 70; i++)); do start "$CG/idle/x" sleep 100; done
 idle=("${started[@]:${#busy[@]}}")
 
@@ -177,7 +215,7 @@ test_bandwidth_from_the_start
 test_slow_start
 test_bad_targets
 test_every_process
-[ $by_pid = 1 ] || test_vm_tap
+[ $by_pid = 1 ] || { test_made_again && test_vm_tap; }
 
 [ "$fails" -eq 0 ] || exit 1
 echo "OK: test-simulated.sh"

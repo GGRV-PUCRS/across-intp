@@ -12,8 +12,8 @@
  * by PID-lineage, which misses tasks migrated into the cgroup after attach),
  * V3.3 gates on CGROUP IDENTITY:
  *
- *   exact   : bpf_get_current_cgroup_id()              == target_cgid
- *   ancestor: bpf_get_current_ancestor_cgroup_id(level) == target_cgid   (default)
+ *   exact   : the cgroup of the task is target_cgid
+ *   ancestor: it is, or one above it   (default)
  *
  * Migration-safe, no /proc seed, no fork tracking (DESIGN §3). Per-event
  * attribution lands in agg_per_cgroup keyed by cgroup id; a single --cgroup
@@ -42,8 +42,8 @@ char LICENSE[] SEC("license") = "Dual MIT/GPL";
 /* ------------------------------------------------------------------ Maps */
 
 /* Config map. Userspace populates this once at attach time with
- * {target_cgid, target_level, exact_flag, system_wide}; probes read it on
- * every invocation via intp_cfg(). */
+ * {target_cgid, exact_flag, system_wide, target_has_io}, and again when the
+ * target is created anew; probes read it on every invocation via intp_cfg(). */
 struct {
     __uint(type, BPF_MAP_TYPE_ARRAY);
     __uint(max_entries, 1);
@@ -54,8 +54,8 @@ struct {
 /* Global counter map: one struct intp_counters per CPU at key=0. Carries the
  * host-wide totals the loader needs -- system-wide softirq nets (C2), the
  * diagnostic device-level netp_dev (C1), and the bytes of the target and of
- * all devices for its share in nets (nets_share.h). Userspace sums slots
- * across all CPUs at sampling time. iprof pattern (Goege thesis ch. 3.3,
+ * all devices for its share in nets (nets_share() in sample.c). Userspace sums
+ * slots across all CPUs at sampling time. iprof pattern (Goege thesis ch. 3.3,
  * Becker et al. UCC Companion 2024); this is what eliminates the ring-buffer
  * consumer. */
 struct {
@@ -106,6 +106,8 @@ struct {
 #define RQ_SUB_EXACT    0x2   /* submitter's cgroup is the target          */
 #define RQ_SUB_ANC      0x4   /* submitter's cgroup is the target or below */
 #define RQ_SUB_KTHREAD  0x8   /* submitter is a kernel thread (writeback)  */
+#define RQ_LOOP         0x10  /* of a loop device (above_bits)             */
+#define RQ_DM           0x20  /* of a multipath device (above_bits)        */
 
 /* PF_KTHREAD from include/linux/sched.h: flag values are macros, absent
  * from vmlinux.h. Unchanged since 2.6. */
@@ -113,6 +115,7 @@ struct {
 
 struct rq_issue {
     __u64 ts;
+    __u64 target;   /* the target_cgid that sub and owner_match are about */
     __u32 owner_match;
     __u16 sub;
     __u16 state;
@@ -181,32 +184,22 @@ target_cgroup_slot(struct intp_config *cfg)
     return agg_per_cgroup_slot(cfg->target_cgid);
 }
 
-/* Bounded ancestor walk for cgroups that are not current's: the incoming
- * task at sched_switch, or a request's owner (the bio's blkcg) at
- * block_rq_issue, where current is whoever dispatches the hardware queue.
- * The per-task ancestor helper cannot be used. Given a cgroup pointer, decide
- * whether it is (exact) or descends from (ancestor gate) target_cgid.
+/* Bounded ancestor walk: whether a cgroup is target_cgid or below it. The
+ * per-task ancestor helper needs the depth of the target in the tree, which
+ * its path does not tell: in a cgroup namespace, in the hybrid hierarchy or
+ * below another mount it is not that of the directory (D45).
  *
- * cgroup v2 exposes cgroup->level (depth) and cgroup->ancestors[level]; we
- * read the leaf id and, for the ancestor gate, climb the ->self.parent chain
- * a bounded number of steps comparing the kernfs id. Bounded loop keeps the
- * verifier happy. CO-RE reads throughout. */
-static __always_inline int cg_ptr_matches_target(struct intp_config *cfg,
-                                                  struct cgroup *cg)
+ * We read the leaf id and climb the ->self.parent chain comparing the kernfs
+ * id, to the root at most. CO-RE reads throughout. */
+static __always_inline int cg_ptr_in_target(struct intp_config *cfg,
+                                            struct cgroup *cg)
 {
-    if (!cfg) return 1;
-    if (!cg)  return 0;
-
     __u64 id = BPF_CORE_READ(cg, kn, id);
-    if (cfg->exact_flag)
-        return id == cfg->target_cgid;
 
-    /* ancestor gate: this cgroup OR any ancestor equals target_cgid. Climb
-     * up via cgroup_subsys_state.parent->cgroup. 16 levels covers any sane
-     * container nesting (LXD/systemd scopes are <= ~6 deep). */
+    /* Climb up via cgroup_subsys_state.parent->cgroup. The verifier wants a
+     * limit: a pod in a cluster whose nodes are containers is some 10 deep. */
     struct cgroup_subsys_state *css = BPF_CORE_READ(cg, self.parent);
-#pragma unroll
-    for (int i = 0; i < 16; i++) {
+    for (int i = 0; i < 64; i++) {
         if (id == cfg->target_cgid) return 1;
         if (!css) break;
         struct cgroup *pc = BPF_CORE_READ(css, cgroup);
@@ -215,6 +208,19 @@ static __always_inline int cg_ptr_matches_target(struct intp_config *cfg,
         css = BPF_CORE_READ(css, parent);
     }
     return id == cfg->target_cgid;
+}
+
+/* Whether a cgroup is the target (exact), or that or below it (ancestor
+ * gate): of the incoming task at sched_switch, or a request's owner (the
+ * bio's blkcg) at block_rq_issue. */
+static __always_inline int cg_ptr_matches_target(struct intp_config *cfg,
+                                                  struct cgroup *cg)
+{
+    if (!cfg) return 1;
+    if (!cg)  return 0;
+    if (cfg->exact_flag)
+        return BPF_CORE_READ(cg, kn, id) == cfg->target_cgid;
+    return cg_ptr_in_target(cfg, cg);
 }
 
 /* =====================================================================
@@ -232,6 +238,10 @@ static __always_inline int cg_ptr_matches_target(struct intp_config *cfg,
  * netif_receive_skb tracepoints into agg_global only.
  * ===================================================================== */
 
+/* The index of 'lo' in every network namespace. No link carries its packets,
+ * and cgroup_skb sees them at both ends. */
+#define LOOPBACK_IFINDEX 1
+
 /* __sk_buff has the packet length in ->len directly (stable UAPI field). */
 SEC("cgroup_skb/egress")
 int cg_skb_egress(struct __sk_buff *skb)
@@ -241,9 +251,12 @@ int cg_skb_egress(struct __sk_buff *skb)
 
     __u32 len = skb->len;
 
-    /* The bytes of the target: netp, and its share in nets (nets_share.h). */
+    /* The bytes of the target: netp, and its share in nets (nets_share()). */
     struct intp_counters *g = agg_global_slot();
-    if (g) __sync_fetch_and_add(&g->netp_tx_bytes, len);
+    if (g && skb->ifindex == LOOPBACK_IFINDEX)
+        __sync_fetch_and_add(&g->netp_cg_lo_bytes, len);
+    else if (g)
+        __sync_fetch_and_add(&g->netp_tx_bytes, len);
 
     /* The slot of the target cgroup is not updated here, on purpose. cgroup_skb
      * is attached only to the target cgroup (single-target gate, see header), so
@@ -262,15 +275,19 @@ int cg_skb_ingress(struct __sk_buff *skb)
     __u32 len = skb->len;
 
     struct intp_counters *g = agg_global_slot();
-    if (g) __sync_fetch_and_add(&g->netp_rx_bytes, len);
+    if (g && skb->ifindex == LOOPBACK_IFINDEX)
+        __sync_fetch_and_add(&g->netp_cg_lo_bytes, len);
+    else if (g)
+        __sync_fetch_and_add(&g->netp_rx_bytes, len);
 
     /* No update of the slot of the target cgroup, as in cg_skb_egress. */
     return 1;
 }
 
 /* Device-level diagnostic (netp_dev). lo excluded to avoid the single-host
- * xmit+recv 2x double-count, exactly as V3.2's device-level netp. It has
- * counters of its own, for nets (D42). */
+ * xmit+recv 2x double-count, exactly as V3.2's device-level netp. It has a
+ * counter of its own, for nets: the softirqs handle its packets too, and
+ * cgroup_skb counts them at both ends (D42). */
 static __always_inline int tp_dev_is_lo(void *ctx, unsigned int data_loc)
 {
     unsigned int offset = data_loc & 0xFFFFu;
@@ -287,7 +304,7 @@ int tp_net_dev_xmit(struct trace_event_raw_net_dev_xmit *ctx)
 
     __u32 len = BPF_CORE_READ(ctx, len);
     if (tp_dev_is_lo(ctx, ctx->__data_loc_name))
-        __sync_fetch_and_add(&g->netp_lo_tx_bytes, len);
+        __sync_fetch_and_add(&g->netp_lo_bytes, len);
     else
         __sync_fetch_and_add(&g->netp_dev_tx_bytes, len);
     return 0;
@@ -301,7 +318,7 @@ int tp_netif_receive_skb(struct trace_event_raw_net_dev_template *ctx)
 
     __u32 len = BPF_CORE_READ(ctx, len);
     if (tp_dev_is_lo(ctx, ctx->__data_loc_name))
-        __sync_fetch_and_add(&g->netp_lo_rx_bytes, len);
+        __sync_fetch_and_add(&g->netp_lo_bytes, len);
     else
         __sync_fetch_and_add(&g->netp_dev_rx_bytes, len);
     return 0;
@@ -329,7 +346,8 @@ int tp_netif_receive_skb(struct trace_event_raw_net_dev_template *ctx)
  *               bypass insert on the direct-issue path (issuer == submitter).
  *               Exceptions: the per-queue flush_rq is issued from kblockd
  *               and stays unattributed; dm-rq clones bypass insert and go
- *               to the task dispatching the dm queue (D25).
+ *               to the task dispatching the dm queue (D25), so the request of
+ *               the dm device is counted apart (above_bits).
  *               Used when the io controller is not delegated to the target
  *               (the blkcg is an ancestor) and for requests without a bio or
  *               blkg (flushes). Writeback from such a target is submitted by
@@ -342,15 +360,13 @@ int tp_netif_receive_skb(struct trace_event_raw_net_dev_template *ctx)
  * needs to tell "the target itself" from "a descendant" (rq_owner_matches). */
 static __always_inline __u16 submitter_bits(struct intp_config *cfg)
 {
+    struct task_struct *t = (struct task_struct *)bpf_get_current_task();
     __u16 b = RQ_SUB_VALID;
 
     if (bpf_get_current_cgroup_id() == cfg->target_cgid)
         b |= RQ_SUB_EXACT;
-    if (bpf_get_current_ancestor_cgroup_id(cfg->target_level)
-            == cfg->target_cgid)
+    if (cg_ptr_in_target(cfg, BPF_CORE_READ(t, cgroups, dfl_cgrp)))
         b |= RQ_SUB_ANC;
-
-    struct task_struct *t = (struct task_struct *)bpf_get_current_task();
     if (BPF_CORE_READ(t, flags) & INTP_PF_KTHREAD)
         b |= RQ_SUB_KTHREAD;
     return b;
@@ -366,8 +382,8 @@ static __always_inline __u32 submitter_matches(struct intp_config *cfg,
 
 /* Does the request belong to the target? The first bio's blkcg is the owner
  * (all bios of a request share it). With target_has_io the owner decides
- * alone: an owner above the target's depth, or outside its subtree, is
- * another cgroup's I/O whoever issues it. Under --exact an owner equal to the
+ * alone: an owner above the target, or outside its subtree, is another
+ * cgroup's I/O whoever issues it. Under --exact an owner equal to the
  * target can still come from a descendant without its own io css (it
  * inherits the target's blkg); a request submitted by a task in such a
  * descendant is not the leaf's. Writeback submitted by a kernel worker keeps
@@ -385,8 +401,6 @@ static __always_inline __u32 rq_owner_matches(struct intp_config *cfg,
     }
 
     if (cg && cfg->target_has_io) {
-        if ((__u32)BPF_CORE_READ(cg, level) < cfg->target_level)
-            return 0;
         if (!cg_ptr_matches_target(cfg, cg))
             return 0;
         if (cfg->exact_flag && !(sub & RQ_SUB_KTHREAD) &&
@@ -395,6 +409,30 @@ static __always_inline __u32 rq_owner_matches(struct intp_config *cfg,
         return 1;
     }
     return submitter_matches(cfg, sub);
+}
+
+/* struct request of the kernels without request_queue.disk (before 5.15). */
+struct request___old {
+    struct gendisk *rq_disk;
+} __attribute__((preserve_access_index));
+
+#define INTP_LOOP_MAJOR 7
+
+/* A loop device or a multipath one (dm-0): the disks below it show requests
+ * for the same I/O. Volumes and arrays have none of their own. */
+static __always_inline __u16 above_bits(struct request *rq)
+{
+    struct gendisk *disk;
+    char name[4] = {};
+
+    if (bpf_core_field_exists(rq->q->disk))
+        disk = BPF_CORE_READ(rq, q, disk);
+    else
+        disk = BPF_CORE_READ((struct request___old *)rq, rq_disk);
+    if (!disk) return 0;
+    if (BPF_CORE_READ(disk, major) == INTP_LOOP_MAJOR) return RQ_LOOP;
+    bpf_core_read(name, sizeof(name) - 1, &disk->disk_name);
+    return name[0] == 'd' && name[1] == 'm' && name[2] == '-' ? RQ_DM : 0;
 }
 
 /* Submission context: stamp the submitter. A request requeued by the driver
@@ -413,6 +451,7 @@ int BPF_PROG(tp_block_rq_insert, struct request *rq)
     }
 
     struct rq_issue v = {
+        .target = cfg->target_cgid,
         .sub = submitter_bits(cfg),
         .state = RQ_INSERTED,
     };
@@ -435,13 +474,15 @@ int BPF_PROG(tp_block_rq_issue, struct request *rq)
          * request pointer, not a stamp for this one. */
         struct rq_issue *old = bpf_map_lookup_elem(&rq_start, &key);
         __u16 sub = 0;
-        if (old && old->state != RQ_ISSUED)
+        if (old && old->state != RQ_ISSUED && old->target == cfg->target_cgid)
             sub = old->sub;
         if (!(sub & RQ_SUB_VALID))
             sub = submitter_bits(cfg);   /* bypassed insert: direct issue */
         v.sub = sub;
+        v.target = cfg->target_cgid;
         v.owner_match = rq_owner_matches(cfg, rq, sub);
     }
+    v.sub |= above_bits(rq);
     bpf_map_update_elem(&rq_start, &key, &v, BPF_ANY);
     return 0;
 }
@@ -477,6 +518,7 @@ int BPF_PROG(tp_block_rq_complete, struct request *rq, blk_status_t error,
     __u64 now = bpf_ktime_get_ns();
     __u64 svctm = 0;
     __u32 owner = 0;
+    __u16 above = 0;
     struct rq_issue *v = bpf_map_lookup_elem(&rq_start, &key);
     if (v) {
         /* Only an issued request has a start time; one inserted and
@@ -484,20 +526,31 @@ int BPF_PROG(tp_block_rq_complete, struct request *rq, blk_status_t error,
          * requeued before its first issue contributes nothing. */
         if (v->state == RQ_ISSUED) {
             svctm = now - v->ts;
-            owner = v->owner_match;
+            /* Of the cgroup that is the target now, not of the one before
+             * with the same path. */
+            owner = cfg && v->target == cfg->target_cgid && v->owner_match;
+            above = v->sub & (RQ_LOOP | RQ_DM);
         }
         bpf_map_delete_elem(&rq_start, &key);
     }
 
     struct intp_counters *g = agg_global_slot();
     if (!g) return 0;
-    __sync_fetch_and_add(&g->blk_svctm_ns_sum, svctm);
-    __sync_fetch_and_add(&g->blk_ops, 1);
-    __sync_fetch_and_add(&g->blk_bytes, nr_bytes);
+    if (!above) {
+        __sync_fetch_and_add(&g->blk_svctm_ns_sum, svctm);
+        __sync_fetch_and_add(&g->blk_ops, 1);
+        __sync_fetch_and_add(&g->blk_bytes, nr_bytes);
+    }
 
     if (cfg && !cfg->system_wide && owner) {
         struct intp_counters *p = target_cgroup_slot(cfg);
-        if (p) {
+        /* The owner has the requests below as well, but not all that is
+         * written to the file of a loop device. The submitter has none of
+         * those below a loop device, which a kernel worker submits, and not
+         * always those below a multipath one. */
+        if (p && above == (cfg->target_has_io ? RQ_LOOP : RQ_DM)) {
+            __sync_fetch_and_add(&p->blk_above_ns_sum, svctm);
+        } else if (p && above != RQ_DM) {
             __sync_fetch_and_add(&p->blk_svctm_ns_sum, svctm);
             __sync_fetch_and_add(&p->blk_ops, 1);
             __sync_fetch_and_add(&p->blk_bytes, nr_bytes);
@@ -723,53 +776,5 @@ int tp_softirq_exit(struct trace_event_raw_softirq *ctx)
         __sync_fetch_and_add(&g->nets_tx_lat_ns_sum, delta);
     else
         __sync_fetch_and_add(&g->nets_rx_lat_ns_sum, delta);
-    return 0;
-}
-
-/* =====================================================================
- * llcmr -- LLC miss ratio via perf_event BPF programs
- *
- * Userspace opens two perf_event counters (HW_CACHE_L3 references and
- * misses) in cgroup mode (PERF_FLAG_PID_CGROUP) bound to the target cgroup
- * and attaches these programs to each. cgroup-mode counters only accrue
- * while a task of the target cgroup is on-CPU, so per-cgroup attribution is
- * finished by the open flag -- these probes just fold the period-scaled
- * overflow into both agg_global and the target's per-cgroup slot.
- *
- * NOTE on reading sample_period from ctx: BPF_CORE_READ() on
- * bpf_perf_event_data hits the wrong offset and returns 0 (verified on V3 /
- * Sapphire Rapids / kernel 6.8). Direct field access is the verifier-blessed
- * path.
- * ===================================================================== */
-
-SEC("perf_event")
-int perf_llc_refs(struct bpf_perf_event_data *ctx)
-{
-    struct intp_config *cfg = intp_cfg();
-
-    struct intp_counters *g = agg_global_slot();
-    if (!g) return 0;
-    __sync_fetch_and_add(&g->llc_refs, ctx->sample_period);
-
-    if (cfg && !cfg->system_wide) {
-        struct intp_counters *p = target_cgroup_slot(cfg);
-        if (p) __sync_fetch_and_add(&p->llc_refs, ctx->sample_period);
-    }
-    return 0;
-}
-
-SEC("perf_event")
-int perf_llc_misses(struct bpf_perf_event_data *ctx)
-{
-    struct intp_config *cfg = intp_cfg();
-
-    struct intp_counters *g = agg_global_slot();
-    if (!g) return 0;
-    __sync_fetch_and_add(&g->llc_misses, ctx->sample_period);
-
-    if (cfg && !cfg->system_wide) {
-        struct intp_counters *p = target_cgroup_slot(cfg);
-        if (p) __sync_fetch_and_add(&p->llc_misses, ctx->sample_period);
-    }
     return 0;
 }
