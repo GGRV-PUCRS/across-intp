@@ -137,6 +137,9 @@ int procutil_read_stat_idle(unsigned long long *idle);
 /* The ticks of `sec` seconds, in the unit of the times in /proc (USER_HZ). */
 double procutil_ticks(double sec);
 
+/* The time since boot in these ticks, as in the start time of a process. */
+unsigned long long procutil_ticks_since_boot(void);
+
 /* /proc/<pid>/io for read_bytes / write_bytes. */
 int procutil_read_proc_io(pid_t pid, unsigned long long *read_bytes,
                           unsigned long long *write_bytes);

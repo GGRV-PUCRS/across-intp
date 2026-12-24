@@ -72,7 +72,7 @@ static int resctrl_init_(void)
     unsigned long long b;
 
     if (resctrl_target_group_acquire(t ? t->pids : NULL,
-                                     t ? (size_t)t->n_pids : 0,
+                                     t ? (size_t)t->n_pids : 0, 0,
                                      t ? t->cgroup_path : NULL) != 0)
         return -1;
     if (read_occupancy(&b) != 0) {

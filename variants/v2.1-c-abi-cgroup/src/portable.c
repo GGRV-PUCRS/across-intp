@@ -332,16 +332,6 @@ static void tell_missing(void)
     told = true;
 }
 
-static unsigned long long ticks_since_boot(void)
-{
-    unsigned long long hz = (unsigned long long)sysconf(_SC_CLK_TCK);
-    struct timespec ts;
-
-    clock_gettime(CLOCK_BOOTTIME, &ts);
-    return (unsigned long long)ts.tv_sec * hz +
-           (unsigned long long)ts.tv_nsec / (1000000000ull / hz);
-}
-
 /* Whether a thread is not older than `at`: field 22 of its stat. One that a
  * scan did not have can be: it moved in. */
 static int born_since(pid_t tid, unsigned long long at)
@@ -479,7 +469,7 @@ static double add_up(const struct tidacc *a, double sec, struct tidscan *now)
 static int tidacc_scan(struct tidacc *a, tid_reader_fn rd, double sec,
                        double *rate)
 {
-    unsigned long long at = ticks_since_boot();
+    unsigned long long at = procutil_ticks_since_boot();
     struct tidscan now = {.first_pid = procutil_last_pid()};
     int capped;
 

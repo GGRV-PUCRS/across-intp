@@ -741,6 +741,16 @@ double procutil_ticks(double sec)
     return sec * (double)hz;
 }
 
+unsigned long long procutil_ticks_since_boot(void)
+{
+    unsigned long long hz = (unsigned long long)sysconf(_SC_CLK_TCK);
+    struct timespec ts;
+
+    clock_gettime(CLOCK_BOOTTIME, &ts);
+    return (unsigned long long)ts.tv_sec * hz +
+           (unsigned long long)ts.tv_nsec / (1000000000ull / hz);
+}
+
 int procutil_read_proc_io(pid_t pid, unsigned long long *read_bytes,
                           unsigned long long *write_bytes)
 {

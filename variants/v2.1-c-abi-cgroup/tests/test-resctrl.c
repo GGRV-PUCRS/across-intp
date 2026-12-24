@@ -28,6 +28,7 @@
 #include "detect.h"
 #include "fake-files.h"
 #include "intp-test.h"
+#include "resctrl.h"
 
 #define CGROUP_THREADS "/sys/fs/cgroup/x/cgroup.threads"
 #define NEXT_THREADS "/sys/fs/cgroup/x/y/cgroup.threads"
@@ -1544,6 +1545,36 @@ static void test_process_children(void)
     take_resctrl();
 }
 
+/* The processes of a cgroup, listed at the tick 50: what they had started by
+ * then is one of them, or is in another cgroup. No backend of this variant has
+ * such a target (D45). */
+static void test_listed_processes(void)
+{
+    const pid_t listed[] = {PID, PID + 1};
+    const struct resctrl_event none = {0};
+
+    put_resctrl(1);
+    put_thread(PID, PID, 5);
+    put_thread(PID + 1, PID + 1, 40);
+    put_thread(PID + 2, PID + 2, 49);
+    put_thread(PID + 3, PID + 3, 50);
+    put("/proc/2147480100/task/2147480100/children",
+        "2147480101 2147480102 2147480103 ");
+    INTP_EXPECT_EQ(resctrl_target_group_acquire(listed, 2, 50, NULL), 0);
+    INTP_EXPECT_STREQ(content(in_group(".", "tasks")),
+                      "2147480100\n2147480101\n2147480103\n");
+
+    /* And what these start from then on. */
+    put("/proc/2147480101/task/2147480101/children", "2147480104 ");
+    put_thread(PID + 4, PID + 4, 60);
+    INTP_EXPECT_EQ(resctrl_target_group_rescan(&none), -1);
+    INTP_EXPECT(strstr(content(in_group(".", "tasks")), "104\n") != NULL);
+    INTP_EXPECT(strstr(content(in_group(".", "tasks")), "102\n") == NULL);
+    resctrl_target_group_release();
+    remove_tree(in_root("/proc"));
+    take_resctrl();
+}
+
 /* A process has two threads, and one of them ends while intp looks for what
  * they have started, once it has read the other one, which gets the process
  * that it has started. */
@@ -1874,6 +1905,7 @@ int main(void)
     test_stale();
     test_thread_moved();
     test_process_children();
+    test_listed_processes();
     test_thread_ends(false);
     test_thread_ends(true);
     test_process_moved();

@@ -24,6 +24,7 @@ struct hw_target {
     const char *cgroup_path;
     const pid_t *pids;
     int n_pids;
+    unsigned long long listed_at; /* of the pids, see resctrl.h */
 };
 
 /* What to open. */

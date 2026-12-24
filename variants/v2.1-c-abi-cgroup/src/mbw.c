@@ -75,7 +75,7 @@ static int resctrl_init_(void)
     double bps;
 
     if (resctrl_target_group_acquire(t ? t->pids : NULL,
-                                     t ? (size_t)t->n_pids : 0,
+                                     t ? (size_t)t->n_pids : 0, 0,
                                      t ? t->cgroup_path : NULL) != 0)
         return -1;
     if (resctrl_read_event(MBM_TOTAL, &mb.mbm, intp_now(), 0, &held, &bps) <

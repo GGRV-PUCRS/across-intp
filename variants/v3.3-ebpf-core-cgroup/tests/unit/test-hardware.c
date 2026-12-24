@@ -101,9 +101,10 @@ void perfev_set_advance(struct perfev_set *s)
 bool perfev_set_outdated(const struct perfev_set *s) { (void)s; return pmu.outdated; }
 void perfev_set_free(struct perfev_set *s) { (void)s; pmu.closed++; }
 
-int resctrl_target_group_acquire(const pid_t *pids, size_t n, const char *cgroup)
+int resctrl_target_group_acquire(const pid_t *pids, size_t n,
+                                 unsigned long long listed_at, const char *cgroup)
 {
-    (void)pids, (void)n, (void)cgroup;
+    CHECK(pids ? n == 1 && !cgroup && listed_at == 7 : n == 0 && listed_at == 0);
     if (rdt.refuse) return -1;
     rdt.groups++;
     return 0;
@@ -170,7 +171,7 @@ static void test_all(void)
 {
     const pid_t pid = 42;
     const struct hw_target targets[] = {
-        a_cgroup, { .pids = &pid, .n_pids = 1 }, { .n_pids = 0 },
+        a_cgroup, { .pids = &pid, .n_pids = 1, .listed_at = 7 }, { .n_pids = 0 },
     };
 
     for (size_t i = 0; i < 3; i++) {

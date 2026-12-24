@@ -33,7 +33,10 @@
  *              one. With no pids and no cgroup it takes the whole host (no
  *              RMID cost). Backends pass their target's pids/cgroup, which
  *              stay as they are until release(), so this module stays
- *              decoupled from the core target type. When another IntP has a
+ *              decoupled from the core target type. listed_at is 0, or when
+ *              the pids were listed as those of a cgroup, in clock ticks
+ *              since boot: what they had started before is in another one
+ *              (v3 and v3.2 do that, D45). When another IntP has a
  *              thread of the target, or the kernel refuses one that has just
  *              got another control group, or for another reason that ends, it
  *              returns 0: there may be nothing to read, and rescan() tries
@@ -46,6 +49,7 @@
  *   release()  drops the refcount; removes the groups at zero. */
 struct resctrl_event;
 int resctrl_target_group_acquire(const pid_t *pids, size_t n_pids,
+                                 unsigned long long listed_at,
                                  const char *cgroup_path);
 int resctrl_target_group_rescan(const struct resctrl_event *ev);
 void resctrl_target_group_release(void);

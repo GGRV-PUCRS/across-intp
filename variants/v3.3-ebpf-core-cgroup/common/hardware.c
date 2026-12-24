@@ -116,7 +116,7 @@ static void open_resctrl(struct hw *h)
     double bps;
 
     if (!c->resctrl_usable || !(c->has_rdt_mbm || c->has_rdt_cmt || other) ||
-        resctrl_target_group_acquire(t->pids, (size_t)t->n_pids,
+        resctrl_target_group_acquire(t->pids, (size_t)t->n_pids, t->listed_at,
                                      t->cgroup_path) != 0)
         return;
     h->groups = true;

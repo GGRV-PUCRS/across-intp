@@ -63,6 +63,7 @@ static struct {
     /* The target, as acquire() got it. */
     const pid_t *pids;
     size_t n_pids;
+    unsigned long long listed_at;
     const char *cgroup_path;
 
     /* Its threads when the groups were last looked at, and for a process
@@ -201,7 +202,35 @@ static int pid_list_add(struct pid_list *l, pid_t pid)
     return pid_list_append(l, &pid, 1);
 }
 
-/* Add the processes that a thread has started. */
+/* A field of the stat of a thread that is a number. Returns whether there is
+ * one. */
+static bool stat_field(pid_t tid, int field, unsigned long long *v)
+{
+    char path[64], buf[1024];
+
+    /* Not /proc/<tid>/stat, which adds up all the threads of the process. */
+    snprintf(path, sizeof(path), "/proc/%d/task/%d/stat", (int)tid, (int)tid);
+
+    const char *p = procutil_read_file(path, buf, sizeof(buf)) > 0
+                        ? strrchr(buf, ')')
+                        : NULL;
+
+    for (int i = 2; p && i < field; i++) p = strchr(p + 1, ' ');
+    if (p) *v = strtoull(p, NULL, 10);
+    return p != NULL;
+}
+
+/* Whether a thread runs and has done so since `at`, by field 22 of its stat.
+ * If not, it has ended, and its ID may be that of another one. */
+static bool runs_since(pid_t tid, unsigned long long at)
+{
+    unsigned long long start;
+
+    return stat_field(tid, 22, &start) && start <= at;
+}
+
+/* Add the processes that a thread has started. One that was there when the
+ * processes of a cgroup were listed is one of them, or in another cgroup. */
 static int add_children(pid_t pid, pid_t tid, struct pid_list *l)
 {
     char path[64];
@@ -213,7 +242,9 @@ static int add_children(pid_t pid, pid_t tid, struct pid_list *l)
     FILE *f = procutil_open(path);
 
     while (f && rc == 0 && fscanf(f, "%d", &child) == 1)
-        rc = pid_list_add(l, (pid_t)child);
+        if (g_tgt.listed_at == 0 ||
+            !runs_since((pid_t)child, g_tgt.listed_at - 1))
+            rc = pid_list_add(l, (pid_t)child);
     if (f) fclose(f);
     return rc;
 }
@@ -856,24 +887,6 @@ static int enrol(pid_t *tids, size_t n)
     return refused ? -1 : joined;
 }
 
-/* A field of the stat of a thread that is a number. Returns whether there is
- * one. */
-static bool stat_field(pid_t tid, int field, unsigned long long *v)
-{
-    char path[64], buf[1024];
-
-    /* Not /proc/<tid>/stat, which adds up all the threads of the process. */
-    snprintf(path, sizeof(path), "/proc/%d/task/%d/stat", (int)tid, (int)tid);
-
-    const char *p = procutil_read_file(path, buf, sizeof(buf)) > 0
-                        ? strrchr(buf, ')')
-                        : NULL;
-
-    for (int i = 2; p && i < field; i++) p = strchr(p + 1, ' ');
-    if (p) *v = strtoull(p, NULL, 10);
-    return p != NULL;
-}
-
 #define PF_EXITING 4 /* of the flags in linux/sched.h, field 9 of stat */
 
 /* A thread that ends is in no cgroup soon, but in its monitoring group until
@@ -983,25 +996,6 @@ static int read_groups(struct pid_list *in, pid_t *want, size_t n_want)
     return back;
 }
 
-static unsigned long long ticks_since_boot(void)
-{
-    unsigned long long hz = (unsigned long long)sysconf(_SC_CLK_TCK);
-    struct timespec ts;
-
-    clock_gettime(CLOCK_BOOTTIME, &ts);
-    return (unsigned long long)ts.tv_sec * hz +
-           (unsigned long long)ts.tv_nsec / (1000000000ull / hz);
-}
-
-/* Whether a thread runs and has done so since `at`, by field 22 of its stat.
- * If not, it has ended, and its ID may be that of another one. */
-static bool runs_since(pid_t tid, unsigned long long at)
-{
-    unsigned long long start;
-
-    return stat_field(tid, 22, &start) && start <= at;
-}
-
 /* Keep the processes that were there the last time and still run. That an ID
  * goes to another process between this and the walk is not noticed: the kernel
  * hands out all the others before it comes to one again. */
@@ -1090,7 +1084,7 @@ static int sync_once(int *changed, bool *moved, bool again)
                       (!again && g_tgt.procs.n > n_procs);
     free(g_tgt.last.v);
     g_tgt.last = in;
-    g_tgt.last_at = ticks_since_boot();
+    g_tgt.last_at = procutil_ticks_since_boot();
     in = (struct pid_list){0};
 out:
     free(in.v);
@@ -1187,6 +1181,7 @@ static void set_name(void)
 }
 
 int resctrl_target_group_acquire(const pid_t *pids, size_t n_pids,
+                                 unsigned long long listed_at,
                                  const char *cgroup_path)
 {
     if (g_tgt.refcount > 0) {
@@ -1201,6 +1196,7 @@ int resctrl_target_group_acquire(const pid_t *pids, size_t n_pids,
     g_tgt.host = n_pids == 0 && !cgroup_path;
     g_tgt.pids = pids;
     g_tgt.n_pids = n_pids;
+    g_tgt.listed_at = listed_at;
     g_tgt.cgroup_path = cgroup_path;
     g_tgt.started = false;
     g_tgt.left_out = false;
