@@ -623,7 +623,7 @@ int main(void)
 {
     static const char *const dirs[] = {
         "/proc",
-        "/proc/" A,
+        ("/proc/" A),
         "/sys",
         "/sys/devices",
         "/sys/devices/system",

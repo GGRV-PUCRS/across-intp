@@ -158,8 +158,14 @@ test_loop_device()
 {
     truncate --size 64M /sys/fs/file
     loop=$(losetup --find --show /sys/fs/file) || { fail "no loop device"; return; }
-    start "$CG/disk" bash -c \
-        "while :; do dd if=$loop of=/dev/null bs=1M iflag=direct status=none; done"
+    # Not dd: that of uutils cannot read with O_DIRECT.
+    start "$CG/disk" python3 -c '
+import mmap, os, sys
+disk = os.open(sys.argv[1], os.O_RDONLY | os.O_DIRECT)
+block = mmap.mmap(-1, 1 << 20)
+while True:
+    for at in range(0, 64 << 20, 1 << 20):
+        os.preadv(disk, [block], at)' "$loop"
     run --no-resctrl --cgroup "$CG/disk"
     between 3 50 100 || fail "blk of a cgroup that reads from a loop device:
 $(cat "$out")"

@@ -20,11 +20,12 @@ static const char *intp_test_suite_;
             intp_test_failures_ == 0 ? "OK" : "FAILED"),                        \
      intp_test_failures_ != 0)
 
-#define INTP_FAIL_(fmt, ...)                                                   \
+#define INTP_FAIL_(...)                                                        \
     do {                                                                       \
         intp_test_failures_++;                                                 \
-        fprintf(stderr, "FAIL %s:%d: " fmt "\n", __FILE__, __LINE__,           \
-                ##__VA_ARGS__);                                                \
+        fprintf(stderr, "FAIL %s:%d: ", __FILE__, __LINE__);                   \
+        fprintf(stderr, __VA_ARGS__);                                          \
+        fputc('\n', stderr);                                                   \
     } while (0)
 
 #define INTP_EXPECT(cond)                                                      \

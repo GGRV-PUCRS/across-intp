@@ -75,6 +75,8 @@ static void put_diskstats(unsigned sda, unsigned sdb)
 
 static int test_many_disks(void)
 {
+    /* The host can have an sda of its own, with other counters. */
+    ASSERT(sandbox_dir("/sys/class/block") == 0);
     ASSERT(sandbox_file("/proc/diskstats", "") == 0);
     put_diskstats(1000, 5000);
     metric_t *m = start(metric_blk(), "diskstats");
