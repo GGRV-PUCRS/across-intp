@@ -158,7 +158,7 @@ class CpuShare:
 
 
 def cell(value: float | None) -> str:
-    return "--" if value is None else f"{min(max(int(value), 0), 99):02d}"
+    return "--" if value is None else f"{min(max(int(value + 0.5), 0), 99):02d}"
 
 
 def tell_ended(streams: Streams, fifo_dir: Path, told: set[str]) -> None:
@@ -224,7 +224,7 @@ def main() -> int:
 
     caps = detect.detect()
     nic_speed = args.nic_speed_bps if args.nic_speed_bps > 0 else detect.nic_speed_bps(caps)
-    llc_bytes = args.llc_size_bytes if args.llc_size_bytes > 0 else detect.llc_size_bytes(caps)
+    llc_bytes = args.llc_size_bytes if args.llc_size_bytes > 0 else detect.llc_size_bytes()
     mem_bw = args.mem_bw_max_bps if args.mem_bw_max_bps > 0 else detect.mem_bw_bps(caps)
 
     streams = Streams(SCRIPTS)

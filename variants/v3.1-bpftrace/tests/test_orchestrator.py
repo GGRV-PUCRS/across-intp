@@ -17,6 +17,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "orchestrator"))
 
 import aggregator  # noqa: E402
+import detect  # noqa: E402
 import resctrl_reader as rdt  # noqa: E402
 
 
@@ -81,8 +82,26 @@ class Streams(unittest.TestCase):
     def test_what_was_not_measured(self):
         self.assertEqual(aggregator.cell(None), "--")
         self.assertEqual(aggregator.cell(0.4), "00")
+        self.assertEqual(aggregator.cell(12.6), "13")
         self.assertEqual(aggregator.cell(250), "99")
         self.assertIsNone(aggregator.compute_llcmr({"total_ns": 1}))
+
+
+class Detect(Case):
+    def test_the_last_level_caches_of_all_sockets(self):
+        with tempfile.TemporaryDirectory() as directory:
+            cpus = Path(directory)
+            for cpu, level, shared, size in (
+                    (0, 2, "0,4", "2048K"), (0, 3, "0-1,4-5", "30720K"),
+                    (1, 3, "0-1,4-5", "30720K"), (2, 3, "2-3,6-7", "30720K"),
+                    (3, 2, "3", "64M")):
+                cache = cpus / f"cpu{cpu}/cache/index{level}"
+                cache.mkdir(parents=True)
+                (cache / "level").write_text(f"{level}\n")
+                (cache / "shared_cpu_list").write_text(f"{shared}\n")
+                (cache / "size").write_text(f"{size}\n")
+            self.assertEqual(detect.llc_size_bytes(cpus), 2 * 30720 * 1024)
+            self.assertEqual(detect.llc_size_bytes(cpus / "none"), 0)
 
 
 class Resctrl(Case):
