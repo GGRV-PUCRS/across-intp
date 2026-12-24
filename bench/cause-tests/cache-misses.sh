@@ -7,9 +7,10 @@
 #
 #   none                   no profiler
 #   v2.1, v3.3             as in the campaign
+#   v2.1-v0.2.8 and so on  the variant of that release, next to those of REF
 #   v3.3-no-sampling       v3.3 without its sampled cache events
 #   v3.3-no-network        v3.3 without its programs in the path of the network
-#                          (no-network-programs.patch)
+#                          (no-network-programs.patch, for v0.2.8 only)
 #   v2.1-no-counters       v2.1 without its cache counters (no llcmr, and no
 #                          portable metrics, for membw_est)
 #   counters-only          no profiler, but the three cache counters that v2.1
@@ -20,11 +21,11 @@
 #                          does not stop them when a CPU goes to another cgroup
 #
 # Each case runs with the reference of the harness, as in the campaign, and
-# without it, as when a profiler is used alone. The reference is a "perf stat"
-# that counts the cache misses, among others, on every CPU. So the misses are
-# known only next to it. The memory traffic, which resctrl counts for the socket
-# of the load, the context switches of the host and the operations of the load
-# are known in both.
+# without it, as when a profiler is used alone (REFS=with leaves the second out).
+# The reference is a "perf stat" that counts the cache misses, among others, on
+# every CPU. So the misses are known only next to it. The memory traffic, which
+# resctrl counts for the socket of the load, the context switches of the host and
+# the operations of the load are known in both.
 #
 # The profiler and the reference run from the start of the load. The rates are
 # those of T seconds, after WARMUP seconds of load as in the campaign, and the
@@ -46,7 +47,13 @@ SOCKET=$(cat "$first/topology/physical_package_id") L3=$(cat "$first/cache/index
 box="" empty=intptest-empty
 trap '[ -z "$box" ] || docker stop -t 0 "$box" >/dev/null; cleanup; rmdir /sys/fs/cgroup/$empty' EXIT
 mkdir /sys/fs/cgroup/$empty || exit 1
-build "$HERE/no-network-programs.patch"
+case " ${CASES[*]} " in
+*" v3.3-no-network "*) build "$HERE/no-network-programs.patch" ;; # it fits v0.2.8
+*) build ;;
+esac
+for c in "${CASES[@]}"; do
+	[[ $c != v*-v[0-9]* ]] || build_release "${c#*-}" "-${c#*-}"
+done
 
 # counters RUN [OPTION...] -- the three cache counters that v2.1 opens
 counters() {
@@ -97,7 +104,9 @@ for e in "${PLACES[@]}"; do
 	for i in $(seq "$REPS"); do
 		for k in "${!CASES[@]}"; do
 			order=(with without); [ $(((i + k) % 2)) = 0 ] || order=(without with)
-			for q in "${order[@]}"; do run "$e" "${CASES[(i + k) % ${#CASES[@]}]}" "$q" "$i"; done
+			for q in "${order[@]}"; do
+				[[ " ${REFS:-with without} " != *" $q "* ]] || run "$e" "${CASES[(i + k) % ${#CASES[@]}]}" "$q" "$i"
+			done
 		done
 	done
 done

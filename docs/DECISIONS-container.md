@@ -969,9 +969,10 @@ not depend on these figures.
 At the load of the published set, the root cause above does not hold either. D40
 (`DECISIONS.md`) has the test: app11 with and without a profiler, and v3.3 with and
 without its network programs. These do not change the misses, so sampling the packets
-would not reduce the gap. It comes from v2.1: the counters that it opens for the cgroup
-lower the misses of app11. v3.3 lowers them too, but by much less. The load of the 5 June
-set was not run again.
+would not reduce the gap. There, it came from v2.1: the counters that it opens for the
+cgroup lower the misses of app11. After a restart of the same host, most of it came from
+v3.3, whose samples of the cache events add misses (D46). D45 replaced these samples by
+counters. The load of the 5 June set was not run again.
 
 - **The canonical 7 are UNAFFECTED.** `mbw`/`llcmr` are %-normalized (against the
   ~281 GB/s ceiling / as a miss ratio) and clamped 0–99, so the ~0.02%-of-ceiling

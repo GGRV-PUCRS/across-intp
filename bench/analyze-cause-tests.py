@@ -6,9 +6,10 @@ Usage:
 
 DIR has the tables that the tests write, one or more of them. Without it, the
 script reads bench/cause-tests/readings/, the runs behind DECISIONS.md D40 and
-the supplement of the JSA article (Section S2, item xvii, and Section S3), and
-those behind D43, D44 and Section 5.7 of the dissertation (disk-busy-time and
-socket-load).
+the supplement of the JSA article (Section S2, item xvii, and Section S3), those
+behind D46 (cache-misses-after-restart, cache-misses-after-memory-use and
+memory-use), and those behind D43, D44 and Section 5.7 of the dissertation
+(disk-busy-time and socket-load).
 
 The cache misses have several rounds, on bare metal and in Docker, and each round
 has one run of every case. Two cases are compared within the round, because the
@@ -27,8 +28,8 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 # 97.5 % quantile of the t distribution, by the number of rounds, from 2 to 13
 T = (12.706, 4.303, 3.182, 2.776, 2.571, 2.447, 2.365, 2.306, 2.262, 2.228, 2.201, 2.179)
-CASES = ("none", "v2.1", "v3.3", "v3.3-no-sampling", "v3.3-no-network", "v2.1-no-counters", "counters-only",
-         "counters-empty-cgroup", "counters-whole-cpu")
+CASES = ("none", "v2", "v2.1", "v3.3", "v3.3-v0.2.8", "v3.3-no-sampling", "v3.3-no-network", "v2.1-no-counters",
+         "counters-only", "counters-empty-cgroup", "counters-whole-cpu")
 # (what is measured, its column, the unit in the first table, and its size)
 OUTCOMES = (
     ("cache misses", "cache_misses_per_s", "M/s", 1e6),
@@ -39,8 +40,11 @@ OUTCOMES = (
 )
 # (what is compared, the cases of one side, the cases of the other)
 COMPARISONS = (
+    ("v2, against no profiler", ("v2",), ("none",)),
     ("v2.1, against no profiler", ("v2.1",), ("none",)),
     ("v3.3, against no profiler", ("v3.3",), ("none",)),
+    ("v3.3 of v0.2.8, against no profiler", ("v3.3-v0.2.8",), ("none",)),
+    ("v3.3, against that of v0.2.8", ("v3.3",), ("v3.3-v0.2.8",)),
     ("v3.3 without sampling, against no profiler", ("v3.3-no-sampling",), ("none",)),
     ("v3.3 without network programs, against no profiler", ("v3.3-no-network",), ("none",)),
     ("sampled cache events, on against off", ("v3.3", "v3.3-no-network"), ("none", "v3.3-no-sampling")),
@@ -132,6 +136,19 @@ def sockets(rows):
         print(f"| {program} | {kernel} | {setting} | {each(rs, 'llc_occupancy_pct', 1)} | {each(rs, 'ops_per_s')} |")
 
 
+def memory(rows):
+    header("Memory of the host used by another program before the network load, one line per round", "round", "used by",
+           "free blocks of the kernel, GB", "cache misses, M/s", "blocks allocated, k/s", "misses to clear a block",
+           "misses to clear blocks and to copy to the receiver, %")
+    for r in rows:
+        cells = ["--"] * 4
+        if r["cache_misses_per_s"] != "--":
+            misses, blocks, clear, copy = (float(r[k]) for k in ("cache_misses_per_s", "blocks_allocated_per_s", "clearing_blocks_pct",
+                                                                 "copying_to_receiver_pct"))
+            cells = [f"{misses / 1e6:.0f}", f"{blocks / 1e3:,.0f}", f"{misses * clear / 100 / blocks:.0f}", f"{clear + copy:.0f}"]
+        print(f"| {r['round']} | {r['memory_used_by']} | {float(r['free_mb']) / 1024:.1f} | {' | '.join(cells)} |")
+
+
 def compare(rounds, key, one, other):
     """Environment -> the log of the ratio of two groups of runs, in each round that has them all."""
     logs = {}
@@ -161,6 +178,15 @@ def cache_misses(rows, name):
         cols = [span([x / scale for x in values(rs, key)]) for key, scale in
                 (*((key, scale) for _, key, _, scale in OUTCOMES), ("profiler_membw_est", 1e3), ("profiler_llcmr", 1))]
         print(f"| {ref} | {env} | {case} | {len(rs)} | {' | '.join(cols)} |")
+
+    cases = [c for c in CASES[1:] if any((c, "with") in runs for runs in rounds.values())]
+    if any(r["cache_misses_per_s"] != "--" for r in rows if r["reference"] == "with"):
+        header(f"{title}, each round: cache misses of the load alone, and the change in the other cases", "environment", "round",
+               "alone, M/s", *cases)
+        for (env, rep), runs in rounds.items():
+            misses = {case: float(r["cache_misses_per_s"]) for (case, ref), r in runs.items() if ref == "with"}
+            cells = (percent(misses[c] / misses["none"] - 1) if c in misses else "--" for c in cases)
+            print(f"| {env} | {rep} | {misses['none'] / 1e6:,.0f} | {' | '.join(cells)} |")
 
     if max(sum(e == env for e, _ in rounds) for env in environments) < 2:
         print("\nOne round: too few to compare the cases.")
@@ -194,7 +220,7 @@ def main():
     ap.add_argument("dir", nargs="?", default=os.path.join(HERE, "cause-tests", "readings"))
     args = ap.parse_args()
     shows = {"incus-preemptions": incus, "network-preemptions": network, "reference-preemptions": reference,
-             "disk-busy-time": disk, "socket-load": sockets}
+             "disk-busy-time": disk, "socket-load": sockets, "memory-use": memory}
     tables = {name: rows for name in shows if (rows := table(args.dir, name))}
     misses = {name: rows for name in sorted(x[:-4] for x in os.listdir(args.dir) if x.startswith("cache-misses") and x.endswith(".tsv"))
               if (rows := table(args.dir, name))}

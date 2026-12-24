@@ -40,19 +40,25 @@ cleanup() {
 trap cleanup EXIT
 
 # build [PATCH] -- the profilers of $REF, built in OUTDIR from a copy
-build() {
-	local b=$OUT/build v parts=(shared variants/v2.1-c-abi-cgroup variants/v3.3-ebpf-core-cgroup)
-	mkdir "$b"
-	if [ -n "${TREE:-}" ]; then
-		tar -C "$TREE" -cf - "${parts[@]}"
-	else
-		git -C "$ROOT" archive "${REF:-v0.2.8}" "${parts[@]}"
-	fi | tar -xf - -C "$b" || exit 1
-	[ $# = 0 ] || patch -s -p1 -d "$b" <"$1" || exit 1
-	for v in v2.1-c-abi-cgroup v3.3-ebpf-core-cgroup; do
-		make -C "$b/variants/$v" clean all >>"$OUT/build.log" 2>&1 || { tail -5 "$OUT/build.log" >&2; exit 1; }
-	done
-	PROFILER=([v2.1]=$b/variants/v2.1-c-abi-cgroup/intp-c-abi-cgroup [v3.3]=$b/variants/v3.3-ebpf-core-cgroup/intp-ebpf-core-cgroup)
+build() { build_release "${REF:-v0.2.8}" "" "$@"; }
+
+# build_release REF SUFFIX [PATCH] -- those of any release, as the variants
+# v2.1SUFFIX and v3.3SUFFIX. Several runs can share what the first one builds,
+# in the directory $BUILD
+build_release() {
+	local b=${BUILD:-$OUT}/build$2 v parts=(shared variants/v2.1-c-abi-cgroup variants/v3.3-ebpf-core-cgroup)
+	if mkdir "$b" 2>/dev/null; then
+		if [ -n "${TREE:-}" ] && [ -z "$2" ]; then
+			tar -C "$TREE" -cf - "${parts[@]}"
+		else
+			git -C "$ROOT" archive "$1" "${parts[@]}"
+		fi | tar -xf - -C "$b" || exit 1
+		[ $# = 2 ] || patch -s -p1 -d "$b" <"$3" || exit 1
+		for v in v2.1-c-abi-cgroup v3.3-ebpf-core-cgroup; do
+			make -C "$b/variants/$v" clean all >>"$OUT/build.log" 2>&1 || { tail -5 "$OUT/build.log" >&2; exit 1; }
+		done
+	fi
+	PROFILER+=(["v2.1$2"]=$b/variants/v2.1-c-abi-cgroup/intp-c-abi-cgroup ["v3.3$2"]=$b/variants/v3.3-ebpf-core-cgroup/intp-ebpf-core-cgroup)
 }
 
 # service UNIT [PROPERTY=VALUE...] -- COMMAND... -- a load outside a container.

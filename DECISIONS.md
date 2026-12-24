@@ -2264,6 +2264,8 @@ whole CPUs there is none. The likely cause is therefore the work of the kernel
 each time a CPU goes from one cgroup to another, when it takes the counters off
 the CPU and puts them back. This work was not measured. It does not explain why
 v3.3, which opens sampled events for the cgroup, changes the misses so little.
+*Completed by D46:* it also depends on the state of the host. After a restart, the
+samples of v3.3 add a third of misses, and v2.1 takes few away.
 
 The programs that v3.3 runs for each packet do not add misses: with them, the
 load has 3 % fewer (4 to 3), and completes 3 % fewer operations.
@@ -2671,3 +2673,79 @@ The SBAC-PAD data have v3 only in the overhead runs, whose result is the cost an
 not a metric. The profiles of v3 and v3.1 are only in the exploratory runs behind
 some figures of the dissertation (`bench/plot/dissertation/`). They took one
 sample per second, so the interval of the scripts of v3.1 does not matter there.
+
+## D46 - The network load again: both variants change its cache misses, and the state of the host decides how much (2026-12-24)
+
+D40 says that the gap in cache misses between the two variants on the network
+load (app11) comes from v2.1, and that v3.3 adds none. That holds only for the
+state that the host was in. It was restarted some hours later, and there the same
+test gave another picture. The kernel, the load, the CPUs and the profilers
+(v0.2.8) are the same. Bare metal, with the reference of the harness; the changes
+are against the load alone in the same round, in three rounds, and in seven for
+v3.3 after the restart:
+
+| | Misses, D40 | after the restart | Operations, D40 | after the restart |
+| --- | ---: | ---: | ---: | ---: |
+| the load alone | 313 M/s | 136 M/s | 15.1 k/s | 16.9 k/s |
+| v2.1 | -22 % | -6 % (-13 to +2) | +10 % | +7 % (+4 to +10) |
+| the cache counters of v2.1 alone | -21 % | -3 % (-8 to +1) | +9 % | +8 % (+4 to +13) |
+| v3.3 | -9 % | +30 % (+26 to +33) | +1 % | -2 % (-3 to -1) |
+| v3.3 without its sampled events | -3 % | -6 % (-14 to +3) | -3 % | -4 % (-5 to -3) |
+| v3.3 without its network programs | -5 % | +30 % (+21 to +39) | +4 % | +1 % (-1 to +3) |
+
+- **After the restart, the gap comes from the samples of v3.3.** v3.3 of v0.2.8
+  runs a program at one cache event in 1,000. Without these samples, the load has
+  no more misses than alone.
+- **The counters of v2.1 speed the load up in both states**, by 7 to 10 %. They
+  lowered its misses by a fifth in D40, and hardly do after the restart.
+- **The programs that v3.3 runs for each packet add no misses**, in either state.
+
+**The memory that other programs have used is part of this state.** In the hours
+after the restart, the load alone kept its level, 133 to 143 M/s. Then
+`memory-use.sh` had another program use the free memory of the node of the load, and
+give it back, before each round. The level was another one almost each time, and it
+decided how many misses v3.3 of v0.2.8 added. The other two columns have the
+corrections of D45, with which v3.3 counts the events as v2.1 does:
+
+| Round, and what used the memory | The load alone | v2.1 | v3.3 | v3.3 of v0.2.8 |
+| --- | ---: | ---: | ---: | ---: |
+| 1, the cache of a file | 143 M/s | -3 % | -10 % | +27 % |
+| 2, the same, then pipes | 410 M/s | -7 % | -19 % | 0 % |
+| 3, the same, then pipes | 124 M/s | -4 % | -19 % | +31 % |
+| 4, the cache of a file | 249 M/s | -17 % | -26 % | +17 % |
+| 5, the cache of a file | 251 M/s | -19 % | -26 % | +14 % |
+| 6, the same, then pipes | 364 M/s | -8 % | -14 % | +8 % |
+| 13, the cache of a file | 173 M/s | | -12 % | |
+| 14, the same, then pipes | 405 M/s | | -13 % | |
+| **misses, all rounds** | | -10 % (-17 to -3) | -18 % (-23 to -12) | +16 % (+4 to +28) |
+| **operations, all rounds** | | +9 % (+7 to +11) | +3 % (+2 to +5) | -3 % (-5 to -1) |
+
+**Why.** Rounds 7 to 12 of `memory-use.tsv` have the load alone. There, 78 to 90 % of
+its misses are in two places of the kernel: where it clears a block of memory that it
+has just allocated for data of the network, and where it copies the data to the
+receiver. After the file, the load had 175 and 185 M/s, and clearing a block of 32 KiB
+took 51 or 52 misses. After the pipes, it had 368 to 445 M/s, and 88 to 134 misses per
+block, although it allocated fewer blocks. So more of the memory that the kernel then
+hands out has left the cache.
+
+The likely reason is the lists of free blocks of the kernel: after the pipes they hold
+11 GB, and after the file 0.4 to 1.2 GB, so a block waits longer before its next use.
+This is not proven. Of the eight rounds after the pipes, two do not fit. Round 3 had as
+many free blocks as the others, and few misses. In round 14 the load had 405 M/s right
+after the pipes, and 238 M/s two runs later, so the level can also change without
+another program. What the lists of the host were like in D40 is not known.
+
+So v3.3 no longer adds misses, but no variant leaves the load as it is. A `note:` of
+the profilers says so.
+
+*What follows.* The campaign has no run of this load without a profiler, and does
+not say in which state its host was. So it is not known how much of its gap comes
+from each variant. The gap does not come from a change of that state: v2.1 ran before
+and after v3.3 there, and counted the same misses to within 4 %. C31 decided not to
+sample the packets, and that stays right, since the programs for the packets add
+nothing. The cache misses of a network load should be compared only between runs under
+the same profiler, on a host in the same state.
+
+The readings are `cache-misses-after-restart.tsv`,
+`cache-misses-after-memory-use.tsv` and `memory-use.tsv` in
+`bench/cause-tests/readings/`.

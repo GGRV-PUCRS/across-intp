@@ -1,0 +1,15 @@
+round	memory_used_by	free_mb	cache_misses_per_s	blocks_allocated_per_s	clearing_blocks_pct	copying_to_receiver_pct
+1	file	410	--	--	--	--
+2	pipes	11356	--	--	--	--
+3	pipes	11356	--	--	--	--
+4	file	1249	--	--	--	--
+5	file	999	--	--	--	--
+6	pipes	11335	--	--	--	--
+7	file	543	174915273	1018999	29.7	48.0
+8	pipes	11419	416286977	906292	24.7	63.7
+9	file	557	185308218	1022845	28.7	49.3
+10	pipes	11362	389890548	895097	24.8	62.7
+11	pipes	11368	445460912	813699	24.5	65.0
+12	pipes	11492	367815040	941538	22.6	64.9
+13	file	530	169009582	1011730	28.9	49.4
+14	pipes	11503	237951256	982756	31.2	49.5

@@ -1,5 +1,6 @@
 """bench/cause-tests: the archived readings give the numbers that the texts
-quote (DECISIONS.md D40, D43 and D44), and the helper reads what the tools write."""
+quote (DECISIONS.md D40, D43, D44 and D46), and the helper reads what the tools
+write."""
 from __future__ import annotations
 
 import importlib.util
@@ -140,6 +141,58 @@ def test_the_two_variants_on_the_network_load(tables):
     switches = [_difference(_table(tables, f"Network load, {q} the reference: context switches")[f"{v}, against no profiler"])[0]
                 for q in ("with", "without") for v in ("v2.1", "v3.3")]
     assert switches == [-28, -49, -17, -43]
+
+
+@pytest.mark.parametrize("case, rounds, misses, operations", [
+    ("v2.1", 3, (-6, -13, 2), (7, 4, 10)),
+    ("cache counters of v2.1 alone", 3, (-3, -8, 1), (7, 5, 9)),
+    ("v3.3", 7, (30, 26, 33), (-2, -3, -1)),
+    ("v3.3 without sampling", 3, (-6, -14, 3), (-4, -5, -3)),
+    ("v3.3 without network programs", 3, (30, 21, 39), (1, -1, 3)),
+])
+def test_the_network_load_after_a_restart(tables, case, rounds, misses, operations):
+    for what, expected in (("cache misses", misses), ("operations", operations)):
+        cells = _table(tables, f"Network load, after restart, with the reference: {what}")[f"{case}, against no profiler"]
+        assert cells[0] == str(rounds) and _difference(cells) == expected
+
+
+def test_the_samples_add_misses_only_where_the_load_has_few(tables):
+    """The network programs add none in either state of the host."""
+    before, after = (_table(tables, f"Network load{state}, with the reference: cache misses") for state in ("", ", after restart"))
+    assert _difference(before["sampled cache events, on against off"]) == (-3, -6, 1)
+    assert _difference(after["sampled cache events, on against off"]) == (34, 31, 37)
+    assert _difference(after["network programs, on against off"]) == (-3, -8, 2)
+    assert (_difference(before["v3.3, against v2.1"])[0], _difference(after["v3.3, against v2.1"])[0]) == (21, 38)
+    alone = [_table(tables, f"Network load{state}: median")["with / bare / none"][1].split()[0] for state in ("", ", after restart")]
+    assert alone == ["312.7", "135.7"]
+
+
+def test_the_memory_that_others_used_changes_the_load(tables):
+    """The load alone, the two variants since D45, and v3.3 of v0.2.8, whose samples add misses in some states only."""
+    rounds = _table(tables, "Network load, after memory use, each round")
+    assert [rounds[f"bare / {n}"][::2] for n in (13, 14)] == [["173", "-12 %"], ["405", "-13 %"]]
+    found = [[int(x.rstrip(" %")) for x in rounds[f"bare / {n}"]] for n in range(1, 7)]
+    assert found == [[143, -3, -10, 27], [410, -7, -19, 0], [124, -4, -19, 31],
+                     [249, -17, -26, 17], [251, -19, -26, 14], [364, -8, -14, 8]]
+    of = {what: _table(tables, f"Network load, after memory use, with the reference: {what}") for what in ("cache misses", "operations")}
+    every = {v: tuple(_difference(of[what][f"{v}, against no profiler"]) for what in of) for v in ("v2.1", "v3.3", "v3.3 of v0.2.8")}
+    assert every == {"v2.1": ((-10, -17, -3), (9, 7, 11)), "v3.3": ((-18, -23, -12), (3, 2, 5)),
+                     "v3.3 of v0.2.8": ((16, 4, 28), (-3, -5, -1))}
+
+
+def test_a_new_block_of_memory_then_costs_more_misses(tables):
+    rounds = _table(tables, "Memory of the host used by another program")
+    later = {int(n): [float(x.replace(",", "")) for x in rounds[str(n)][1:]] for n in range(7, 13)}
+    after_file = {n: later.pop(n) for n in (7, 9)}
+    assert [c[3] for c in after_file.values()] == [51, 52] and [c[1] for c in after_file.values()] == [175, 185]
+    assert (min(c[3] for c in later.values()), max(c[3] for c in later.values())) == (88, 134)     # misses to clear a block
+    assert (min(c[1] for c in later.values()), max(c[1] for c in later.values())) == (368, 445)    # M/s
+    assert max(c[2] for c in later.values()) < min(c[2] for c in after_file.values())              # blocks allocated
+    shares = [c[4] for c in (*after_file.values(), *later.values())]
+    assert (min(shares), max(shares)) == (78, 90)
+    assert rounds["14"][2] == "238"                                    # and 405 M/s two runs before
+    free = {program: [float(r[1]) for n, r in rounds.items() if n.isdigit() and r[0] == program] for program in ("file", "pipes")}
+    assert (min(free["file"]), max(free["file"])) == (0.4, 1.2) and min(free["pipes"]) >= 11
 
 
 def test_the_network_load_on_32_cpus(tables):
