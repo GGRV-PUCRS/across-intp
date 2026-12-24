@@ -1,9 +1,11 @@
 #!/bin/bash
 # test-metrics-equivalence.sh -- V2.1 vs V3.3 head-to-head numeric check.
 #
-# Runs both profilers back-to-back over the same workload (stress-ng
-# --vm 4 --vm-bytes 1G, 30s) in a cgroup of its own, with that cgroup as their
-# target, and verifies the per-cgroup metrics agree.
+# Runs both profilers back-to-back over the same workload (stress-ng --stream 4
+# with random indices, 30s) in a cgroup of its own, with that cgroup as their
+# target, and verifies the per-cgroup metrics agree. The workload has to do the
+# same all the time: the vm stressor goes from one method to another, and then
+# the two runs differ.
 #
 # WHAT IS GATED (must agree within tolerance):
 #   cpu, blk, llcmr        -- the per-cgroup cross-check the paper relies on.
@@ -44,6 +46,7 @@ DUR=${DUR:-30}
 REL_TOL=${REL_TOL:-0.15}    # 15% fractional tolerance
 ABS_TOL=${ABS_TOL:-5}       # 5 percentage points when median is near zero
 NEAR_ZERO=${NEAR_ZERO:-2}   # below this, switch from REL to ABS tolerance
+LOAD=(--stream 4 --stream-index 1 --stream-l3-size 32M)
 
 # nets is divergent by design (C2); list any other expected-divergent metric
 # here to exempt it from the pass/fail gate while still reporting it.
@@ -80,9 +83,9 @@ mkdir "$CG"
 #   columns). V2.1 has no diagnostic columns and no such flag.
 run_once() {
     local label="$1"; local bin="$2"; local out="$3"; shift 3
-    echo "[$label] starting stress-ng --vm 4 --vm-bytes 1G --timeout $((DUR+10))s"
+    echo "[$label] starting stress-ng ${LOAD[*]} --timeout $((DUR+10))s"
     ( echo "$BASHPID" > "$CG/cgroup.procs"
-      exec stress-ng --vm 4 --vm-bytes 1G --timeout $((DUR + 10))s ) \
+      exec stress-ng "${LOAD[@]}" --timeout $((DUR + 10))s ) \
         > "$STRESS_LOG" 2>&1 &
     sp=$!
     sleep 3

@@ -2,10 +2,12 @@
 # test-metrics-equivalence.sh -- V3 vs V3.2 head-to-head numeric check.
 #
 # Runs both profilers back-to-back over the same workload (stress-ng
-# --vm 4 --vm-bytes 1G, 30s) and verifies each of the 7 canonical
+# --stream 4 with random indices, 30s) and verifies each of the 7 canonical
 # metrics (netp/nets/blk/mbw/llcmr/llcocc/cpu) agrees within ABS_TOL
 # absolute percentage points when both medians are below NEAR_ZERO,
-# OR within REL_TOL fractional tolerance when above.
+# OR within REL_TOL fractional tolerance when above. The workload has to
+# do the same all the time: the vm stressor goes from one method to
+# another, and then the two runs differ.
 #
 # This is a smoke check, not a measurement: the two profilers see
 # slightly different sample windows and probe sites, so we accept
@@ -22,6 +24,7 @@ DUR=${DUR:-30}
 REL_TOL=${REL_TOL:-0.15}    # 15% fractional tolerance
 ABS_TOL=${ABS_TOL:-5}       # 5 percentage points when median is near zero
 NEAR_ZERO=${NEAR_ZERO:-2}   # below this, switch from REL to ABS tolerance
+LOAD=(--stream 4 --stream-index 1 --stream-l3-size 32M)
 
 if [ ! -x "$V32_BIN" ]; then
     echo "ERROR: $V32_BIN not built"
@@ -47,8 +50,8 @@ trap 'rm -f "$V3_OUT" "$V32_OUT" "$STRESS_LOG"' EXIT
 
 run_once() {
     local label="$1"; local bin="$2"; local out="$3"
-    echo "[$label] starting stress-ng --vm 4 --vm-bytes 1G --timeout $((DUR+10))s"
-    stress-ng --vm 4 --vm-bytes 1G --timeout $((DUR + 10))s \
+    echo "[$label] starting stress-ng ${LOAD[*]} --timeout $((DUR+10))s"
+    stress-ng "${LOAD[@]}" --timeout $((DUR + 10))s \
         > "$STRESS_LOG" 2>&1 &
     local sp=$!
     sleep 3
