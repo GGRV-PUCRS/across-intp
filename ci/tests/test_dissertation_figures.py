@@ -30,7 +30,8 @@ def stand_in(root: Path) -> Path:
     article.mkdir(parents=True)
 
     def rows(table: Path, stage: str | None = None) -> list[str]:
-        lines = [line.split("\t") for line in table.read_text().splitlines()]
+        text = table.read_text().replace("app15_query_inerge", "app15_query_merge")
+        lines = [line.split("\t") for line in text.splitlines()]
         variant, column = lines[0].index("variant"), lines[0].index("stage")
         for line in lines[1:]:
             line[variant] = names.get(line[variant], line[variant])
@@ -58,6 +59,17 @@ def test_the_first_study_figures_draw(tmp_path):
         (f"{name}.pdf" for name in ("sample-loss-all-variants", "ctxsw-amplification", "variant-correlation",
                                     "hibench-llcocc", "profiles-nonmeasured", "traces-nonmeasured",
                                     "hibench-nonmeasured")), b"%PDF-")
+
+
+def test_the_correlations_compute(tmp_path):
+    """Their values need the real archive. The rows and the columns do not."""
+    out = run("tool-vs-system.py", stand_in(tmp_path / "published"))
+    assert out.returncode == 0, out.stderr
+    table = [line.split("\t") for line in (HERE / "tool-vs-system.tsv").read_text().splitlines()]
+    again = [line.split("\t") for line in out.stdout.splitlines()]
+    assert again[0] == table[0]
+    assert [line[0] for line in again] == [line[0] for line in table]
+    assert all(-1 <= float(r) <= 1 for line in again[1:] for r in line[1:])
 
 
 def test_the_labels_fit(tmp_path):

@@ -3,10 +3,10 @@
 The Master's dissertation behind this repository reports two studies: the one
 published at SBAC-PAD 2026, on bare metal, and the one written for the Journal of
 Systems Architecture, on containers and virtual machines. Nine of its figures
-were computed only for it, by the two scripts of this directory. The others are
-figures of the two articles, drawn again with the names that the dissertation
-gives to the variants. An appendix of the dissertation lists the script and the
-data of every figure.
+were computed only for it, and two scripts of this directory draw them. The
+others are figures of the two articles, drawn again with the names that the
+dissertation gives to the variants. An appendix of the dissertation lists the
+script and the data of every figure.
 
 ## Figures computed for the dissertation
 
@@ -38,8 +38,9 @@ python3 bench/plot/dissertation/plot-first-study.py PUBLISHED OUTDIR
 
 ### The exploratory runs
 
-`exploratory/` holds what the figures read from these runs: 47 text files,
-copied without changes. The runs are from the host of the first study and follow
+`exploratory/` holds what the figures read from these runs. The 47 files in its
+directories are copies without changes, and `v2-kernel-5.15.tsv` has means
+computed from 204 runs. The runs are from the host of the first study and follow
 its design, but the variants were not final yet. The rest of their data is not
 public.
 
@@ -49,6 +50,7 @@ public.
 | `bench-full/fragility-summary.tsv` | samples lost in each of these runs | v1.1, v2, v3, v3.1 | May 8 to 11 |
 | `bench-full/bare/` | the 600-second trace, one line per second | v3, v3.1 | May 9 |
 | `hibench-merged/` | means of each HiBench run, one table per antagonist profile | v1.1, v2, v3, v3.1 | May 9 to 12 |
+| `v2-kernel-5.15.tsv` | means of the 12 runs of each synthetic workload, on kernel 5.15 | v2 | May 13 and 14 |
 | `intp-aux-rerun-*/` | output of `vmstat` during three loads, with and without the profiler | v3, v3.2 | May 17 and 18 |
 
 They support the results of the first study and do not replace them. Some of
@@ -57,14 +59,15 @@ their readings are known to be wrong:
 - `mbw` of v3 reads 99 % in 16 of the 17 synthetic workloads, whatever they do.
   The bandwidth that counts as 100 % was a million times too low
   (`DECISIONS.md`, D35, item 5). HiBench is not affected.
-- `mbw` of v2 came from `resctrl` and stays at or below 0.011 % in the synthetic
-  workloads. In the first study it comes from the memory controllers.
+- `mbw` of v2 came from `resctrl` and stays below 0.03 % in the synthetic
+  workloads, on both kernels. In the first study it comes from the memory
+  controllers.
 - `cpu` of v3.1 is about 16 % below that of v2 in the synthetic workloads,
   because updates were lost (`DECISIONS.md`, D27, item 10).
 - v1.1 loses 15 % of its samples on average, and all of them in the worst run.
   On HiBench its `llcocc` reads almost zero, because it looks for the processes
   of the target by name.
-- `app15_query_inerge` is `app15_query_merge`, as in the published archives.
+- `app15_query_inerge` is `app15_query_merge`, which the harness misspelled.
 
 ### The two tables
 
@@ -73,10 +76,17 @@ profiles. A profile is the mean of 12 repetitions of one synthetic workload,
 alone, on bare metal; there are 17 workloads. In the first row, v0.2 is compared
 with v2, both on kernel 5.15. In the second, v2 on kernel 5.15 is compared with
 v2 on kernel 6.8. The runs of v0.2, and of v2 on kernel 6.8, are those of
-release v0.1.0; the runs of v2 on kernel 5.15, of May 13 and 14, 2026, are not
-public. The `netp` of these last runs is multiplied by 10 and limited to 100
-before both comparisons: v2 divided it by the speed of a 10 Gbit/s interface on
-kernel 5.15, and of a 1 Gbit/s interface on kernel 6.8.
+release v0.1.0; the profiles of v2 on kernel 5.15 are in
+`exploratory/v2-kernel-5.15.tsv`. Their `netp` is multiplied by 10 and limited to
+100 before both comparisons: v2 divided it by the speed of a 10 Gbit/s interface
+on kernel 5.15, and of a 1 Gbit/s interface on kernel 6.8. The two values of
+`mbw` say little, because v2 reads almost zero on kernel 5.15: they only show
+that the two streaming workloads stand out in every set. This command computes
+the table again, with `PUBLISHED` as above:
+
+```bash
+python3 bench/plot/dissertation/tool-vs-system.py PUBLISHED
+```
 
 **`victim-speed.tsv`** holds the operations per second of each victim next to
 `app05_streaming`, divided by those of the victim alone, on bare metal. Both are
