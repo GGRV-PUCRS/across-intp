@@ -62,6 +62,8 @@ their readings are known to be wrong:
 - `mbw` of v2 came from `resctrl` and stays below 0.03 % in the synthetic
   workloads, on both kernels. In the first study it comes from the memory
   controllers.
+- `blk` of v2 reads 99 % on `app15_query_merge` with kernel 5.15, however busy the
+  disk is, because that kernel counts whole clock ticks (`DECISIONS.md`, D43).
 - `cpu` of v3.1 is about 16 % below that of v2 in the synthetic workloads,
   because updates were lost (`DECISIONS.md`, D27, item 10).
 - v1.1 loses 15 % of its samples on average, and all of them in the worst run.

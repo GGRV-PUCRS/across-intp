@@ -1,5 +1,5 @@
 """bench/cause-tests: the archived readings give the numbers that the texts
-quote (DECISIONS.md D40), and the helper reads what the tools write."""
+quote (DECISIONS.md D40 and D43), and the helper reads what the tools write."""
 from __future__ import annotations
 
 import importlib.util
@@ -69,6 +69,19 @@ def test_a_cookie_elsewhere_changes_the_network_load(tables):
     assert max(psp["host-cookie"] + psp["netns-cookie"]) < 0.4 * min(alone)
     # the containers of the Incus test have cookies, and next to them the rate is as low
     assert max(_per_run(_table(tables, "Incus")["app11 / host"][0])) < 0.5 * min(alone)
+
+
+def test_kernel_5_15_counts_whole_ticks(tables):
+    """There, a disk that small reads hardly use is busy all the time."""
+    t = _table(tables, "Busy time of the disk")
+    old, new = ({load: [_per_run(x) for x in t[f"{load} / {kernel}"][:2]] for load in ("mixed", "paced")}
+                for kernel in ("5.15.0-217-generic", "6.8.0-163-generic"))
+    assert {len(x) for k in (old, new) for load in k.values() for x in load} == {3}
+    assert min(old["mixed"][0] + old["paced"][0]) > 99
+    # a disk cannot be busy for longer than its requests take
+    assert max(old["paced"][1]) < 25
+    assert all(busy < requests + 1 for load in new.values() for busy, requests in zip(*load))
+    assert max(new["mixed"][0]) < 65
 
 
 def test_reference_preempts_at_every_sample(tables):

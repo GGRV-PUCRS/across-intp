@@ -6,7 +6,8 @@ Usage:
 
 DIR has the tables that the tests write, one or more of them. Without it, the
 script reads bench/cause-tests/readings/, the runs behind DECISIONS.md D40 and
-the supplement of the JSA article (Section S2, item xvii, and Section S3).
+the supplement of the JSA article (Section S2, item xvii, and Section S3), and
+those behind D43 and Section 5.7 of the dissertation (disk-busy-time).
 
 The cache misses have several rounds, on bare metal and in Docker, and each round
 has one run of every case. Two cases are compared within the round, because the
@@ -116,6 +117,13 @@ def reference(rows):
         print(f"| {load} | {variant} | {ms} ms | {ref} | {each(rs, 'psp')} | {each(rs, 'psp_mean')} | {each(rs, 'membw_est')} |")
 
 
+def disk(rows):
+    header("Busy time of the disk, in % of the time, one value per run", "load", "kernel", "busy, as the kernel counts it",
+           "all requests together", "requests/s")
+    for (load, kernel), rs in sorted(groups(rows, "load", "kernel").items()):
+        print(f"| {load} | {kernel} | {each(rs, 'busy_pct', 1)} | {each(rs, 'request_time_pct', 1)} | {each(rs, 'requests_per_s')} |")
+
+
 def compare(rounds, key, one, other):
     """Environment -> the log of the ratio of two groups of runs, in each round that has them all."""
     logs = {}
@@ -177,7 +185,8 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("dir", nargs="?", default=os.path.join(HERE, "cause-tests", "readings"))
     args = ap.parse_args()
-    shows = {"incus-preemptions": incus, "network-preemptions": network, "reference-preemptions": reference}
+    shows = {"incus-preemptions": incus, "network-preemptions": network, "reference-preemptions": reference,
+             "disk-busy-time": disk}
     tables = {name: rows for name in shows if (rows := table(args.dir, name))}
     misses = {name: rows for name in sorted(x[:-4] for x in os.listdir(args.dir) if x.startswith("cache-misses") and x.endswith(".tsv"))
               if (rows := table(args.dir, name))}

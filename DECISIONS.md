@@ -2337,3 +2337,37 @@ as without it (limit 1.10).
   these metrics.
 - **Loopback.** D27 items 4 and 6 have the runs concerned and why no class
   count changes. The archived `nets` of v3.3 stays as it is.
+
+## D43 - `blk` of v2 on kernel 5.15: the kernel counts whole clock ticks (2026-12-24)
+
+v2 reads `blk` from the time that the kernel counts as busy for the disk
+(`io_ticks`, field 13 of `/proc/diskstats`). In the exploratory runs of the first
+study, it reads 99 % in every second of app15 on kernel 5.15. On kernel 6.8, in
+the published runs too, it reads 44 %. The dissertation gave this difference
+without a cause.
+
+*Cause.* The kernel. On 5.15, a request that starts adds the whole clock tick,
+4 ms on Ubuntu, unless the tick was counted before (`update_io_ticks()` in
+`block/blk-core.c`). It does not matter how long the request takes. A load that
+starts one request in every tick therefore reads as a disk that is always busy.
+Linux 6.10 adds the time since the last event instead, and at a start only if
+another request is in flight (commit 99dc422335d8). The 6.8 kernel of Ubuntu
+24.04 has this change. The audit of intp 0.12.0 found the defect.
+
+*Test.* `bench/cause-tests/disk-busy-time.sh`, in one virtual machine with the
+kernels of Ubuntu 22.04 and 24.04, three runs each, in % of the time. A disk
+cannot be busy for longer than its requests take together:
+
+| Load | Kernel | Busy, as the kernel counts it | All requests together |
+| --- | --- | ---: | ---: |
+| app15 | 5.15.0-217 | 100 | 96 to 101 |
+| app15 | 6.8.0-163 | 61 to 62 | 92 to 98 |
+| one read of 4 KiB at a time | 5.15.0-217 | 100 | 17 to 18 |
+| one read of 4 KiB at a time | 6.8.0-163 | 16 to 18 | 16 to 18 |
+
+*Effect on the archives: no published value changes.* The published runs of v2
+are all on kernel 6.8. The runs on 5.15 are only in Section 5.7 of the
+dissertation (`bench/plot/dissertation/`). v2.1 reads `blk` of a cgroup from
+`io.stat`, which has no busy time. On a kernel that counts whole ticks, `blk` of
+v2, and of v2.1 for the whole host, can be far too high with short requests. The
+port of intp 0.12.0 will limit it to the time that the requests took.

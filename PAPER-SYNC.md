@@ -211,6 +211,7 @@ No figure and no table of results changes. To do after the release:
 
 - [ ] Its version DOI in Data availability, the reference list, the supplement and the cover letter (they cite v0.2.8).
 - [ ] The dissertation: the table of figure sources in its appendix can then name the scripts of `bench/plot/dissertation/` and the exploratory runs next to them, which no release has yet.
+- [ ] The dissertation, Section 5.7: it quotes `disk-busy-time` of `bench/cause-tests/` (D43), and can then say where the test is.
 
 ## Not requiring any `.tex` change
 
