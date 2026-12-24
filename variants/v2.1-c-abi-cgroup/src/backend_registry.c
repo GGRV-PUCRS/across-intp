@@ -18,7 +18,6 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
-#include <time.h>
 #include <unistd.h>
 
 static intp_target_t g_target;
@@ -49,25 +48,6 @@ int metric_select_backend(metric_t *m)
     return -1;
 }
 
-double intp_now(void)
-{
-    struct timespec ts;
-
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    return (double)ts.tv_sec + (double)ts.tv_nsec / 1e9;
-}
-
-int intp_count(unsigned long long *prev, unsigned long long now,
-               unsigned long long *count)
-{
-    unsigned long long before = *prev;
-
-    *prev = now;
-    if (now < before) return METRIC_REBASED;
-    *count = now - before;
-    return 0;
-}
-
 int intp_cpus(double *cpus, bool of_cgroup)
 {
     const intp_target_t *t = intp_target_get();
@@ -77,16 +57,6 @@ int intp_cpus(double *cpus, bool of_cgroup)
                       : procutil_online_cpus();
     if (*cpus <= 0.0) return -1;
     return *cpus == before ? 0 : METRIC_REBASED;
-}
-
-double intp_share(double used, double all, double most, double *left)
-{
-    double sum = used + *left;
-    double fits = sum < 0.0 ? 0.0 : sum < all ? sum : all;
-    double rest = sum - fits;
-
-    *left = rest > most ? most : rest < -most ? -most : rest;
-    return all > 0.0 ? fits / all * 100.0 : 0.0;
 }
 
 ino_t intp_target_cgroup(void)

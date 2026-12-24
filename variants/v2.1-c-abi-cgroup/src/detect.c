@@ -8,7 +8,6 @@
  */
 
 #include "detect.h"
-#include "intp.h"
 #include "procutil.h"
 
 #include <ctype.h>
@@ -1200,10 +1199,11 @@ static const char *env_name(exec_env_t e)
     }
 }
 
-void print_capabilities(const system_capabilities_t *c, FILE *out)
+void print_capabilities(const system_capabilities_t *c, const char *version,
+                        FILE *out)
 {
     if (!c || !out) return;
-    fprintf(out, "# IntP V2.1 (%s) capability report\n", INTP_VERSION);
+    fprintf(out, "# IntP %s capability report\n", version);
     fprintf(out, "  vendor          %s\n", vendor_name(c->vendor));
     fprintf(out, "  model           %s\n", c->cpu_model);
     fprintf(out, "  sockets/cores   %d / %d\n", c->num_sockets, c->num_cores);

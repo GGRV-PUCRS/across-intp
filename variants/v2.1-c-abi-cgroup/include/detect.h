@@ -136,7 +136,8 @@ typedef struct {
 } system_capabilities_t;
 
 void detect_all(system_capabilities_t *caps);
-void print_capabilities(const system_capabilities_t *caps, FILE *out);
+void print_capabilities(const system_capabilities_t *caps, const char *version,
+                        FILE *out);
 
 /* Cached after first detect_all() so backends can read without re-detecting. */
 const system_capabilities_t *detect_cached(void);

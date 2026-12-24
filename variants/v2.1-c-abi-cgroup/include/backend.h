@@ -23,12 +23,12 @@
 #ifndef INTP_BACKEND_H
 #define INTP_BACKEND_H
 
+#include "count.h"
 #include "intp.h"
 
 #include <stdbool.h>
 
-#define METRIC_REBASED 1
-#define METRIC_REOPEN  2
+#define METRIC_REOPEN 2     /* next to METRIC_REBASED of count.h */
 
 typedef struct backend {
     const char *backend_id;             /* short identifier in output         */
@@ -43,30 +43,11 @@ typedef struct backend {
     void (*cleanup)(void);
 } backend_t;
 
-/* What a counter counted since *prev, which becomes now. Returns 0, or
- * METRIC_REBASED when it is lower than before: it started over, and what it had
- * counted since the last reading is lost. */
-int intp_count(unsigned long long *prev, unsigned long long now,
-               unsigned long long *count);
-
 /* The CPUs that the CPU time is compared with: the online ones, or what the
  * target cgroup may use. Returns 0, METRIC_REBASED when *cpus was another
  * number, as none is right for both parts of that interval, or -1 when nobody
  * knows. */
 int intp_cpus(double *cpus, bool of_cgroup);
-
-/* The longest clock tick of a kernel, that of CONFIG_HZ_100, in seconds. */
-#define INTP_CLOCK_TICK 0.01
-
-/* The CPU time `used` as a percentage of `all` that there is in the sample.
- * The kernel brings the time of what runs up to date only at its clock tick,
- * so a short sample can get more than all, and in what is left of all after
- * the idle time it can get less than none. *left keeps that, up to `most`,
- * for the next one. */
-double intp_share(double used, double all, double most, double *left);
-
-/* CLOCK_MONOTONIC, in seconds. */
-double intp_now(void);
 
 /* Which cgroup the target is now: the inode number of its directory, which
  * the kernel does not use twice, or 0 when it is not there. */

@@ -16,6 +16,7 @@ SRCS = \
 	src/detect.c \
 	src/resctrl.c \
 	src/perfev.c \
+	src/count.c \
 	src/procutil.c \
 	src/backend_registry.c \
 	src/cpu.c \

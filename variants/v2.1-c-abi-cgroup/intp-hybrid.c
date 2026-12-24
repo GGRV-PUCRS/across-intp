@@ -595,7 +595,7 @@ int main(int argc, char *argv[])
     choose_all(all, n_metrics, &choices);
 
     if (list_backends) {
-        print_capabilities(&caps, stdout);
+        print_capabilities(&caps, "V2.1 (" INTP_VERSION ")", stdout);
         printf("\n# selected backends:\n");
         for (int i = 0; i < n_metrics; i++) {
             metric_t *m = all[i];
