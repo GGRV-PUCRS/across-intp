@@ -244,6 +244,10 @@ Table 1 (comparison with prior systems) is drawn from the literature and has no
 data source here. [PAPER-SYNC.md](PAPER-SYNC.md) records how each figure and
 number reached the manuscript.
 
+The figures of the Master's dissertation, which reports both studies, have
+their scripts and commands in
+[bench/plot/dissertation/](bench/plot/dissertation/README.md).
+
 ### Regenerate the figures without a testbed
 
 Needs Python 3 with `pip install -r bench/plot/requirements.txt`; no root, no
@@ -648,6 +652,7 @@ fingerprint above and its on-disk schema are left untouched. Design + status:
 |   |-- run-os-campaign.sh     Per-OS leg orchestration
 |   |-- publish-sbac-results.sh  Merge a campaign tree into sbac-results/ layout
 |   |-- plot/                  Full plotting pipeline + camera-ready figure gate
+|   |   |-- dissertation/      Figures of the dissertation
 |   |-- hibench/               HiBench Spark subset provisioning and sweep
 |   |-- setup/                 Testbed provisioning, REPRODUCTION.md
 |   |-- findings/              Per-campaign empirical notes

@@ -1,0 +1,102 @@
+# Figures of the dissertation
+
+The Master's dissertation behind this repository reports two studies: the one
+published at SBAC-PAD 2026, on bare metal, and the one written for the Journal of
+Systems Architecture, on containers and virtual machines. Nine of its figures
+were computed only for it, by the two scripts of this directory. The others are
+figures of the two articles, drawn again with the names that the dissertation
+gives to the variants. An appendix of the dissertation lists the script and the
+data of every figure.
+
+## Figures computed for the dissertation
+
+| Script | File | What it shows |
+|---|---|---|
+| `plot-first-study.py` | `sample-loss-all-variants.pdf` | samples lost per run, in every variant that ran |
+| | `ctxsw-amplification.pdf` | context switches with v3 and v3.2, relative to the load alone |
+| | `variant-correlation.pdf` | correlation between the solo profiles of every variant that ran |
+| | `hibench-llcocc.pdf` | cache occupancy that each variant reports on HiBench |
+| | `profiles-nonmeasured.pdf` | solo profiles of the variants that the article leaves out |
+| | `traces-nonmeasured.pdf` | the 600-second trace with a changing load, in four variants |
+| | `hibench-nonmeasured.pdf` | HiBench under each antagonist profile, in the variants that the article leaves out |
+| `plot-causes.py` | `tool-vs-system.pdf` | agreement of two sets of profiles when only the tool changes, and when only the kernel changes |
+| | `victim-speed.pdf` | speed of each victim next to the memory-bandwidth aggressor |
+
+`plot-causes.py` reads the two tables of this directory and nothing else:
+
+```bash
+python3 bench/plot/dissertation/plot-causes.py OUTDIR
+```
+
+`plot-first-study.py` cannot be run on public data alone. It compares the first
+study with earlier runs on the same host, from May 8 to 18, 2026, which no
+release holds. The script is here to show how the figures were computed.
+
+### The two tables
+
+**`tool-vs-system.tsv`** holds Pearson correlations between two sets of
+profiles. A profile is the mean of 12 repetitions of one synthetic workload,
+alone, on bare metal; there are 17 workloads. In the first row, v0.2 is compared
+with v2, both on kernel 5.15. In the second, v2 on kernel 5.15 is compared with
+v2 on kernel 6.8. The runs of v0.2, and of v2 on kernel 6.8, are those of
+release v0.1.0; the runs of v2 on kernel 5.15, of May 13 and 14, 2026, are in no
+release. The `netp` of these last runs is multiplied by 10 and limited to 100
+before both comparisons: v2 divided it by the speed of a 10 Gbit/s interface on
+kernel 5.15, and of a 1 Gbit/s interface on kernel 6.8.
+
+**`victim-speed.tsv`** holds the operations per second of each victim next to
+`app05_streaming`, divided by those of the victim alone, on bare metal. Both are
+medians of what stress-ng reports. Columns that end in `_c` are v2.1, the ones
+in the figure; those that end in `_ebpf` are v3.3.
+
+- `first_host`: 12 repetitions of the archived campaign.
+  `bench/analyze-article-text.py` prints the same values from the archive.
+- `one_socket` and `two_sockets`: three repetitions on a 2x Xeon Silver 4514Y
+  host, with victim and aggressor on one socket or on separate sockets.
+
+## Figures taken from the two studies
+
+`labels.py` changes the printed names in a copy of the plotting scripts. The
+data, the axes and the colors stay as they are. From the root of the repository:
+
+```bash
+mkdir tree && git archive HEAD | tar -x -C tree
+python3 bench/plot/dissertation/labels.py tree
+cd tree
+```
+
+The commands below run in `tree`, with the packages of
+`bench/plot/requirements.txt`. `OUT1` to `OUT3` are new directories.
+
+**First study.** `DATA1` is `sbac_results-publish/`, from
+`across-intp-sbac-results-v0.1.0.tar.gz` (release v0.1.0).
+
+```bash
+python3 bench/plot/render-paper-figures.py DATA1 --out OUT1
+```
+
+Of the files in `OUT1/figures/`, the dissertation uses `fig01b`, `fig02`,
+`fig04`, `fig04b`, `fig04c`, `fig07`, `fig10`, `fig11` and `fig13`.
+
+**Second study.** `DATA2` is `IntP-JSA-consolidated-data/`, from
+`IntP-JSA-complete-data-20260918.tar.xz` (release v0.2.1).
+
+```bash
+bash bench/render-jsa-paper-figures.sh DATA2 OUT2
+```
+
+The script ends by checking what the figures print. It reports the headers of
+the two fingerprint figures as missing, because `labels.py` changes them.
+
+**Scheduling analysis.** The simulation results are in the repository. The
+command above draws the comparison with the known classes
+(`fig_truthscore.pdf`), and this one the degradation index per set of metrics:
+
+```bash
+R=bench/iada/results/sim-experiments-20260916
+python3 bench/plot/plot-iada-sim.py $R/gate-T1-A-n10.tsv \
+    --tier-b-tsv $R/gate-B-psp-n20.tsv --out OUT3
+```
+
+The architecture of the first study and the decision procedure are drawn in
+LaTeX and have no script here.

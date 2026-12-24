@@ -1,0 +1,6 @@
+victim	workload	first_host_cgroup_c	first_host_ebpf	one_socket_c	one_socket_ebpf	two_sockets_c	two_sockets_ebpf
+cache	app01_ml_llc	0.38	0.37	0.18	0.14	0.97	1.01
+network	app11_sort_net	0.56	0.60	0.59	0.59	1.00	1.02
+CPU	app10_search	0.63	0.63	0.99	0.99	1.00	1.00
+memory	app07_ordering	0.75	0.74	0.56	0.56	0.99	0.99
+disk	app13_query_scan	1.01	1.18	0.96	0.95	0.95	0.97
