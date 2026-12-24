@@ -30,9 +30,11 @@ RDT=/sys/fs/resctrl
 out=$(mktemp)
 
 started=()
+loop=
 cleanup()
 {
     { kill "${started[@]}"; wait; } 2> /dev/null
+    [ -z "$loop" ] || losetup --detach "$loop"
     find "$CG" -depth -type d -exec rmdir {} \;
     rm -f "$out"
 }
@@ -44,7 +46,7 @@ printf 'llc_occupancy\nmbm_total_bytes\nmbm_local_bytes\n' > $RDT/info/L3_MON/mo
 echo 3000000 > $RDT/mon_data/mon_L3_00/llc_occupancy
 : > $RDT/mon_data/mon_L3_00/mbm_total_bytes
 : > $RDT/tasks
-mkdir -p "$CG"/{busy,idle}/x "$CG/empty" || exit 1
+mkdir -p "$CG"/{busy,idle}/x "$CG"/{empty,disk} || exit 1
 trap cleanup EXIT
 # v3.3 measures by cgroup, v3 and v3.2 by process.
 by_pid=1
@@ -78,7 +80,7 @@ run()
         --llc-size-bytes 10000000 "$@" > "$out"
 }
 
-# between COLUMN MIN MAX: every sample of $out has it there
+# between COLUMN MIN MAX: every sample of $out has it there (3 is blk)
 between()
 {
     awk -v c="$1" -v min="$2" -v max="$3" '
@@ -149,6 +151,23 @@ $(cat "$out")"
 $(cat "$out")"
 }
 
+# The requests of a loop device show up again at the disk below it. They are the
+# work of who sent them, but the host has them twice. Here the file of the device
+# is in memory, so that no disk is busy.
+test_loop_device()
+{
+    truncate --size 64M /sys/fs/file
+    loop=$(losetup --find --show /sys/fs/file) || { fail "no loop device"; return; }
+    start "$CG/disk" bash -c \
+        "while :; do dd if=$loop of=/dev/null bs=1M iflag=direct status=none; done"
+    run --no-resctrl --cgroup "$CG/disk"
+    between 3 50 100 || fail "blk of a cgroup that reads from a loop device:
+$(cat "$out")"
+    run --no-resctrl
+    between 3 0 40 || fail "blk of the host, with the requests of a loop device:
+$(cat "$out")"
+}
+
 # A service that restarts has another cgroup with the same path. It was never
 # measured: the programs and the counters were those of the cgroup before.
 test_made_again()
@@ -215,6 +234,7 @@ test_bandwidth_from_the_start
 test_slow_start
 test_bad_targets
 test_every_process
+test_loop_device
 [ $by_pid = 1 ] || { test_made_again && test_vm_tap; }
 
 [ "$fails" -eq 0 ] || exit 1
