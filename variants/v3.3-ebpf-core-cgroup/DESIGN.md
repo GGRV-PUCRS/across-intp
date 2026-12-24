@@ -140,6 +140,9 @@ Two ingredients:
    nets(cgroup) = nets_systemwide * bytes(cgroup) / bytes_total
    ```
 
+   `bytes_total` is what all network devices of the host send and receive,
+   loopback included (D42).
+
    This is an explicit, validatable approximation (per-packet cost is roughly
    uniform within an interval at steady state). The alternative -- bracketing
    each skb's processing and charging time by `bpf_skb_cgroup_id` -- is exact

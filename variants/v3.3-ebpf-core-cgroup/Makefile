@@ -103,6 +103,7 @@ skeleton: $(BPF_SKEL)
 
 # Step 4: userspace objects depend on the skeleton.
 $(SRC_DIR)/intp_agg.o: $(SRC_DIR)/intp_agg.c $(BPF_SKEL) $(SRC_DIR)/intp_agg.bpf.h \
+                       $(SRC_DIR)/nets_share.h \
                        $(SRC_DIR)/intp_agg_args.h $(SRC_DIR)/cache_counters.h $(SRC_DIR)/tap.h \
                        $(RESCTRL_DIR)/resctrl.h $(DETECT_DIR)/detect.h
 	@echo "  CC       $@"
@@ -148,6 +149,7 @@ $(SIM): tests/integration/simresctrl.c
 test: $(BINARY) $(SIM)
 	@bash tests/integration/test-load-attach.sh
 	@BIN=./$(BINARY) bash tests/integration/test-simulated.sh
+	@BIN=./$(BINARY) bash tests/integration/test-nets-share.sh
 
 test-amplification: $(BINARY)
 	@bash tests/integration/test-no-ctxsw-amplification.sh
@@ -175,6 +177,8 @@ test-unit:
 	@./tests/unit/test-cache-counters
 	@$(UNIT_CC) -o tests/unit/test-tap tests/unit/test-tap.c $(SRC_DIR)/tap.c
 	@./tests/unit/test-tap
+	@$(UNIT_CC) -o tests/unit/test-nets-share tests/unit/test-nets-share.c
+	@./tests/unit/test-nets-share
 
 test-full: test-unit test
 	@bash tests/integration/test-no-ctxsw-amplification.sh

@@ -51,6 +51,7 @@
 #include "cache_counters.h"
 #include "cgroup_cap.h"
 #include "intp_agg_args.h"
+#include "nets_share.h"
 #include "tap.h"
 
 #include "../detect/detect.h"
@@ -238,9 +239,9 @@ static void accumulate_percpu(struct intp_counters *out,
         out->netp_dev_tx_bytes  += per_cpu[i].netp_dev_tx_bytes;
         out->netp_dev_rx_bytes  += per_cpu[i].netp_dev_rx_bytes;
         out->nets_tx_lat_ns_sum += per_cpu[i].nets_tx_lat_ns_sum;
-        out->nets_tx_lat_n      += per_cpu[i].nets_tx_lat_n;
+        out->netp_lo_tx_bytes   += per_cpu[i].netp_lo_tx_bytes;
         out->nets_rx_lat_ns_sum += per_cpu[i].nets_rx_lat_ns_sum;
-        out->nets_rx_lat_n      += per_cpu[i].nets_rx_lat_n;
+        out->netp_lo_rx_bytes   += per_cpu[i].netp_lo_rx_bytes;
         out->blk_svctm_ns_sum   += per_cpu[i].blk_svctm_ns_sum;
         out->blk_ops            += per_cpu[i].blk_ops;
         out->blk_bytes          += per_cpu[i].blk_bytes;
@@ -255,7 +256,7 @@ static void accumulate_percpu(struct intp_counters *out,
 
 /* Read agg_global (PERCPU_ARRAY[key=0]) across all CPUs and sum into out.
  * agg_global carries host-wide totals: system-wide softirq nets (nets_sys),
- * device-level netp_dev, and bytes_total (netp_tx/rx). */
+ * the bytes of the devices, and those of the target (netp_tx/rx). */
 static int read_global_aggregate(struct intp_agg_bpf *skel,
                                  struct intp_counters *out)
 {
@@ -306,9 +307,9 @@ static void counters_diff(const struct intp_counters *cur,
     SUB(netp_dev_tx_bytes);
     SUB(netp_dev_rx_bytes);
     SUB(nets_tx_lat_ns_sum);
-    SUB(nets_tx_lat_n);
+    SUB(netp_lo_tx_bytes);
     SUB(nets_rx_lat_ns_sum);
-    SUB(nets_rx_lat_n);
+    SUB(netp_lo_rx_bytes);
     SUB(blk_svctm_ns_sum);
     SUB(blk_ops);
     SUB(blk_bytes);
@@ -380,7 +381,7 @@ static double port_pct(unsigned long long cur, unsigned long long prev,
 }
 
 /* compute_sample -- d_cg is the per-cgroup delta (canonical netp/blk/llcmr/cpu),
- * d_glob is the host-wide delta (nets_sys numerator, bytes_total denominator,
+ * d_glob is the host-wide delta (nets_sys, the bytes for the share in nets, the
  * netp_dev diagnostic). The caller puts the traffic of the tap in netp for a VM
  * (DESIGN §8.1 / C1). */
 static void compute_sample(const struct intp_counters *d_cg,
@@ -410,25 +411,19 @@ static void compute_sample(const struct intp_counters *d_cg,
      * cgroup's share of host-wide bytes. This is an explicit PROXY that MIXES
      * byte LEVELS: the numerator is per-cgroup SOCKET bytes (cgroup_skb tx+rx,
      * d_cg->netp_*), while the denominator is host-wide DEVICE bytes
-     * (netp_dev tx+rx from net_dev_xmit/netif_receive_skb, d_glob->netp_dev_*).
+     * (tx+rx from net_dev_xmit/netif_receive_skb, d_glob->netp_dev_* and, for
+     * loopback, netp_lo_*; see nets_share.h).
      * The cgroup_skb programs are attached ONLY to the target cgroup, so
      * d_glob->netp_* equals the target's socket bytes (share would be ~1.0 and
      * misattribute all system softirq to one cgroup); the host-wide device
      * counters are the correct denominator. Validated on the remote against a
-     * two-cgroup iperf3 ground truth (W3). Falls back to 0 when no device
-     * bytes were observed host-wide this interval. */
+     * two-cgroup iperf3 ground truth (W3). */
     double net_lat_total =
         (double)(d_glob->nets_tx_lat_ns_sum + d_glob->nets_rx_lat_ns_sum);
     double nets_sys_pct = safe_pct(net_lat_total, interval_ns);
     out->nets_sys = nets_sys_pct;
 
-    double bytes_cg    = (double)(d_glob->netp_tx_bytes + d_glob->netp_rx_bytes);
-    double bytes_total =
-        (double)(d_glob->netp_dev_tx_bytes + d_glob->netp_dev_rx_bytes);
-    double share = (bytes_total > 0.0) ? (bytes_cg / bytes_total) : 0.0;
-    if (share < 0.0) share = 0.0;
-    if (share > 1.0) share = 1.0;
-    out->nets = nets_sys_pct * share;
+    out->nets = nets_sys_pct * nets_share(d_glob);
 
     /* --- canonical blk: %-of-interval svctm (C7), per-cgroup. --- */
     out->blk = safe_pct((double)d_cg->blk_svctm_ns_sum, interval_ns);

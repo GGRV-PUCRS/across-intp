@@ -35,9 +35,9 @@ static void counters_diff(const struct intp_counters *cur,
     SUB(netp_dev_tx_bytes);   /* V3.3 diagnostic (C1) */
     SUB(netp_dev_rx_bytes);   /* V3.3 diagnostic (C1) */
     SUB(nets_tx_lat_ns_sum);
-    SUB(nets_tx_lat_n);
+    SUB(netp_lo_tx_bytes);    /* D42 */
     SUB(nets_rx_lat_ns_sum);
-    SUB(nets_rx_lat_n);
+    SUB(netp_lo_rx_bytes);    /* D42 */
     SUB(blk_svctm_ns_sum);
     SUB(blk_ops);
     SUB(blk_bytes);
@@ -64,7 +64,7 @@ int main(void)
     cur.netp_dev_tx_bytes  = 3000;
     cur.netp_dev_rx_bytes  = 4000;
     cur.nets_tx_lat_ns_sum = 5000;
-    cur.nets_tx_lat_n      = 10;
+    cur.netp_lo_tx_bytes   = 10;
     cur.blk_ops            = 7;
     cur.blk_bytes          = 65536;
     cur.cpu_on_ns_sum      = 999999;
@@ -76,7 +76,7 @@ int main(void)
     OK(delta.netp_dev_tx_bytes  == 3000,   "netp_dev_tx delta");
     OK(delta.netp_dev_rx_bytes  == 4000,   "netp_dev_rx delta");
     OK(delta.nets_tx_lat_ns_sum == 5000,   "nets_tx delta");
-    OK(delta.nets_tx_lat_n      == 10,     "nets_tx_n delta");
+    OK(delta.netp_lo_tx_bytes   == 10,     "netp_lo_tx delta");
     OK(delta.blk_ops            == 7,      "blk_ops delta");
     OK(delta.blk_bytes          == 65536,  "blk_bytes delta (blk_MBps source)");
     OK(delta.cpu_on_ns_sum      == 999999, "cpu delta");

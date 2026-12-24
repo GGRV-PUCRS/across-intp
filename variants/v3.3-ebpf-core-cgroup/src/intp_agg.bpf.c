@@ -53,10 +53,11 @@ struct {
 
 /* Global counter map: one struct intp_counters per CPU at key=0. Carries the
  * host-wide totals the loader needs -- system-wide softirq nets (C2), the
- * diagnostic device-level netp_dev (C1), and bytes_total (the netp_tx/rx
- * fields, the cost-model denominator). Userspace sums slots across all CPUs
- * at sampling time. iprof pattern (Goege thesis ch. 3.3, Becker et al. UCC
- * Companion 2024); this is what eliminates the ring-buffer consumer. */
+ * diagnostic device-level netp_dev (C1), and the bytes of the target and of
+ * all devices for its share in nets (nets_share.h). Userspace sums slots
+ * across all CPUs at sampling time. iprof pattern (Goege thesis ch. 3.3,
+ * Becker et al. UCC Companion 2024); this is what eliminates the ring-buffer
+ * consumer. */
 struct {
     __uint(type, BPF_MAP_TYPE_PERCPU_ARRAY);
     __uint(max_entries, 1);
@@ -240,9 +241,7 @@ int cg_skb_egress(struct __sk_buff *skb)
 
     __u32 len = skb->len;
 
-    /* bytes_total numerator host-wide (the cost-model denominator lives in
-     * agg_global). For a single-target attach this equals the cgroup bytes,
-     * but the loader uses agg_global.netp_* as bytes_total regardless. */
+    /* The bytes of the target: netp, and its share in nets (nets_share.h). */
     struct intp_counters *g = agg_global_slot();
     if (g) __sync_fetch_and_add(&g->netp_tx_bytes, len);
 
@@ -270,7 +269,8 @@ int cg_skb_ingress(struct __sk_buff *skb)
 }
 
 /* Device-level diagnostic (netp_dev). lo excluded to avoid the single-host
- * xmit+recv 2x double-count, exactly as V3.2's device-level netp. */
+ * xmit+recv 2x double-count, exactly as V3.2's device-level netp. It has
+ * counters of its own, for nets (D42). */
 static __always_inline int tp_dev_is_lo(void *ctx, unsigned int data_loc)
 {
     unsigned int offset = data_loc & 0xFFFFu;
@@ -282,26 +282,28 @@ static __always_inline int tp_dev_is_lo(void *ctx, unsigned int data_loc)
 SEC("tracepoint/net/net_dev_xmit")
 int tp_net_dev_xmit(struct trace_event_raw_net_dev_xmit *ctx)
 {
-    if (tp_dev_is_lo(ctx, ctx->__data_loc_name)) return 0;
-
     struct intp_counters *g = agg_global_slot();
     if (!g) return 0;
 
     __u32 len = BPF_CORE_READ(ctx, len);
-    __sync_fetch_and_add(&g->netp_dev_tx_bytes, len);
+    if (tp_dev_is_lo(ctx, ctx->__data_loc_name))
+        __sync_fetch_and_add(&g->netp_lo_tx_bytes, len);
+    else
+        __sync_fetch_and_add(&g->netp_dev_tx_bytes, len);
     return 0;
 }
 
 SEC("tracepoint/net/netif_receive_skb")
 int tp_netif_receive_skb(struct trace_event_raw_net_dev_template *ctx)
 {
-    if (tp_dev_is_lo(ctx, ctx->__data_loc_name)) return 0;
-
     struct intp_counters *g = agg_global_slot();
     if (!g) return 0;
 
     __u32 len = BPF_CORE_READ(ctx, len);
-    __sync_fetch_and_add(&g->netp_dev_rx_bytes, len);
+    if (tp_dev_is_lo(ctx, ctx->__data_loc_name))
+        __sync_fetch_and_add(&g->netp_lo_rx_bytes, len);
+    else
+        __sync_fetch_and_add(&g->netp_dev_rx_bytes, len);
     return 0;
 }
 
@@ -717,13 +719,10 @@ int tp_softirq_exit(struct trace_event_raw_softirq *ctx)
     /* System-wide ONLY (C2). agg_global, never per-cgroup. */
     struct intp_counters *g = agg_global_slot();
     if (!g) return 0;
-    if (vec == 2) {
+    if (vec == 2)
         __sync_fetch_and_add(&g->nets_tx_lat_ns_sum, delta);
-        __sync_fetch_and_add(&g->nets_tx_lat_n, 1);
-    } else {
+    else
         __sync_fetch_and_add(&g->nets_rx_lat_ns_sum, delta);
-        __sync_fetch_and_add(&g->nets_rx_lat_n, 1);
-    }
     return 0;
 }
 

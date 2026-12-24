@@ -68,6 +68,9 @@ the basis in a `# cpu normalization:` line. The algorithm matches v2.1
 - `nets` — **canonical = per-cgroup estimate** via an skb byte-share cost model
   (an explicit approximation, marked `PROXY`); system-wide softirq retained as the
   diagnostic `nets_sys` column. v2.1 keeps `nets` system-wide (no per-cgroup ABI).
+  A packet counts at each network device that it passes, so behind a bridge the
+  estimate is up to four times too low (D27). Up to v0.2.8, loopback was left out:
+  a target that only uses it read 0 or the value of the whole host (D42).
 
 ## VM-guest path
 
