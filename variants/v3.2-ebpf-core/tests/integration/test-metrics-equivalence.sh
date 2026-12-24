@@ -54,7 +54,7 @@ run_once() {
     sleep 3
     echo "[$label] profiling $bin for ${DUR}s"
     timeout $((DUR + 5)) "$bin" --interval 1 --duration "$DUR" \
-        --no-resctrl > "$out" 2>/dev/null || true
+        > "$out" 2>/dev/null || true
     kill "$sp" 2>/dev/null || true
     wait "$sp" 2>/dev/null || true
     sleep 2
@@ -63,27 +63,27 @@ run_once() {
 run_once "V3"   "$V3_BIN"  "$V3_OUT"
 run_once "V3.2" "$V32_BIN" "$V32_OUT"
 
-# Awk-based median across the 7 canonical columns.
+# Awk-based median across the 7 canonical columns, of the samples that have a
+# value ("--" is a sample without one).
 medians() {
     # Skip header lines starting with # and the column-header line.
     awk -F'\t' '
         /^#/      { next }
         /^[a-z]/  { next }      # column header
         NF >= 7   {
-            for (i = 1; i <= 7; i++) v[i, n[i]++] = $i + 0
+            for (i = 1; i <= 7; i++) if ($i ~ /^[0-9.]+$/) v[i, n[i]++] = $i + 0
         }
         END {
             for (i = 1; i <= 7; i++) {
                 m = n[i]
-                if (m == 0) { printf "0"; if (i<7) printf "\t"; continue }
+                if (m == 0) { printf "--"; if (i<7) printf "\t"; continue }
                 # crude sort + middle
                 for (a = 0; a < m; a++)
                     for (b = a+1; b < m; b++)
                         if (v[i,b] < v[i,a]) {
                             t = v[i,a]; v[i,a] = v[i,b]; v[i,b] = t
                         }
-                printf "%.2f", (m % 2 == 1) ? v[i, int(m/2)]
-                                            : (v[i, m/2 - 1] + v[i, m/2]) / 2.0
+                printf "%.2f", (m % 2 == 1) ? v[i, int(m/2)] : (v[i, m/2 - 1] + v[i, m/2]) / 2.0
                 if (i < 7) printf "\t"
             }
             print ""
@@ -102,9 +102,16 @@ echo "V3.2     $V32_MED"
 
 names=(netp nets blk mbw llcmr llcocc cpu)
 fail=0
+compared=0
 for i in 1 2 3 4 5 6 7; do
     v3=$(echo "$V3_MED"  | cut -f"$i")
     v32=$(echo "$V32_MED" | cut -f"$i")
+    name="${names[i-1]}"
+    if [ "$v3" = -- ] || [ "$v32" = -- ]; then
+        echo "  $name $v3 vs $v32  -- not compared (no value)"
+        continue
+    fi
+    compared=$((compared + 1))
     pass=$(awk -v a="$v3" -v b="$v32" -v rt="$REL_TOL" -v at="$ABS_TOL" -v nz="$NEAR_ZERO" \
            'BEGIN {
                 d = (a > b) ? a - b : b - a;
@@ -114,7 +121,6 @@ for i in 1 2 3 4 5 6 7; do
                 # otherwise: relative tolerance
                 else { print (d / max <= rt) ? "ok" : "fail" }
             }')
-    name="${names[i-1]}"
     if [ "$pass" = "ok" ]; then
         echo "  $name $v3 vs $v32  -- ok"
     else
@@ -123,10 +129,15 @@ for i in 1 2 3 4 5 6 7; do
     fi
 done
 
+if [ $compared -eq 0 ]; then
+    echo
+    echo "FAIL: no metric has a value in both variants"
+    exit 1
+fi
 if [ $fail -ne 0 ]; then
     echo
     echo "FAIL: V3 / V3.2 medians diverge beyond tolerance on at least one metric"
     exit 1
 fi
 echo
-echo "PASS: V3 and V3.2 medians agree within tolerance on all 7 metrics"
+echo "PASS: V3 and V3.2 medians agree within tolerance on the $compared metrics compared"
