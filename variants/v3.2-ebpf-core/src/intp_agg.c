@@ -8,229 +8,41 @@
  * That structural change is what is supposed to eliminate the
  * 194-416x context-switch amplification V3 incurs (paper §V-B).
  *
- * Lifecycle:
- *   1.  Parse CLI flags (intp_agg_args.c).
- *   2.  Detect hardware/environment capabilities (detect.c).
- *   3.  Open the BPF skeleton, push config, load.
- *   4.  Attach tracepoints (and, in C05+, kprobes / perf_event probes).
- *   5.  For mbw / llcocc: create a resctrl mon_group, assign PIDs.
- *   6.  Main loop: clock_nanosleep --interval, snapshot agg_global,
- *       diff against previous, emit one row.
- *   7.  On SIGINT/SIGTERM: tear everything down cleanly.
+ * The target is a set of processes, and what they start from then on (D34,
+ * D35): those of --pids with what they had started before, or those that the
+ * cgroup of --cgroup has at the start. Every metric that is of the target is of
+ * these (D45). blk and cpu come from the BPF programs (programs.c), llcmr and
+ * membw_est from perf counters that count every event, and mbw and llcocc from
+ * resctrl, as in V2 (common/hardware.c). netp, nets and the PSI columns are of
+ * the whole host.
  *
  * Output format mirrors V3 (TSV column order netp/nets/blk/mbw/llcmr/
- * llcocc/cpu) so downstream consumers (IADA) need no changes. C07
- * adds the trailing mbw_raw_mbps column.
+ * llcocc/cpu) so downstream consumers (IADA) need no changes, with the
+ * trailing mbw_raw_mbps column.
  */
 
-#include <bpf/bpf.h>
-#include <bpf/libbpf.h>
 #include <errno.h>
 #include <math.h>
 #include <signal.h>
 #include <stdio.h>
-#include <stdlib.h>
 #include <string.h>
-#include <sys/types.h>
 #include <time.h>
-#include <unistd.h>
 
-#include "intp_agg.bpf.h"
-#include "intp_agg.skel.h"
-#include "cache_counters.h"
+#include "count.h"
+#include "detect.h"
+#include "hardware.h"
 #include "intp_agg_args.h"
+#include "notes.h"
+#include "procutil.h"
+#include "programs.h"
+#include "sample.h"
+#include "stall.h"
 #include "target.h"
 
-#include "../detect/detect.h"
-#include "../resctrl/resctrl.h"
-
-#define GROUP_NAME "intp-v3.2"
+#define VERSION "V3.2"
 
 static volatile sig_atomic_t g_running = 1;
 static void on_signal(int sig) { (void)sig; g_running = 0; }
-
-/* ------------------------------------------------------------------ aggregate snapshot */
-
-/* Read agg_global across all CPUs and sum into out. The PERCPU_ARRAY
- * lookup returns one struct intp_counters per possible CPU; we never
- * zero those slots (probes are atomic; clearing under them is racy and
- * unnecessary because userspace tracks the previous snapshot). */
-static int read_global_aggregate(struct intp_agg_bpf *skel,
-                                 struct intp_counters *out)
-{
-    int n_cpus = libbpf_num_possible_cpus();
-    if (n_cpus <= 0) return -1;
-
-    struct intp_counters *per_cpu = calloc((size_t)n_cpus, sizeof(*per_cpu));
-    if (!per_cpu) return -1;
-
-    __u32 key = 0;
-    int fd = bpf_map__fd(skel->maps.agg_global);
-    if (bpf_map_lookup_elem(fd, &key, per_cpu) != 0) {
-        free(per_cpu);
-        return -1;
-    }
-
-    memset(out, 0, sizeof(*out));
-    for (int i = 0; i < n_cpus; i++) {
-        out->netp_tx_bytes      += per_cpu[i].netp_tx_bytes;
-        out->netp_rx_bytes      += per_cpu[i].netp_rx_bytes;
-        out->nets_tx_lat_ns_sum += per_cpu[i].nets_tx_lat_ns_sum;
-        out->nets_tx_lat_n      += per_cpu[i].nets_tx_lat_n;
-        out->nets_rx_lat_ns_sum += per_cpu[i].nets_rx_lat_ns_sum;
-        out->nets_rx_lat_n      += per_cpu[i].nets_rx_lat_n;
-        out->blk_svctm_ns_sum   += per_cpu[i].blk_svctm_ns_sum;
-        out->blk_ops            += per_cpu[i].blk_ops;
-        out->blk_bytes          += per_cpu[i].blk_bytes;
-        out->cpu_on_ns_sum      += per_cpu[i].cpu_on_ns_sum;
-        out->llc_refs           += per_cpu[i].llc_refs;
-        out->llc_misses         += per_cpu[i].llc_misses;
-    }
-    free(per_cpu);
-    return 0;
-}
-
-/* delta = cur - prev, field-by-field, saturating on underflow (can
- * happen if cur was read while a probe was mid-add on another CPU --
- * extremely rare in practice; saturate to 0 instead of negative). */
-static void counters_diff(const struct intp_counters *cur,
-                          const struct intp_counters *prev,
-                          struct intp_counters *delta)
-{
-#define SUB(field) \
-    delta->field = (cur->field >= prev->field) ? (cur->field - prev->field) : 0
-    SUB(netp_tx_bytes);
-    SUB(netp_rx_bytes);
-    SUB(nets_tx_lat_ns_sum);
-    SUB(nets_tx_lat_n);
-    SUB(nets_rx_lat_ns_sum);
-    SUB(nets_rx_lat_n);
-    SUB(blk_svctm_ns_sum);
-    SUB(blk_ops);
-    SUB(blk_bytes);
-    SUB(cpu_on_ns_sum);
-    SUB(llc_refs);
-    SUB(llc_misses);
-#undef SUB
-}
-
-/* ------------------------------------------------------------------ metric math */
-
-typedef struct {
-    double netp;
-    double nets;
-    double blk;
-    double mbw;          /* % normalized */
-    double llcmr;
-    double llcocc;
-    double cpu;
-    double mbw_raw_mbps; /* paralleled in C07 -- 0.0 until then */
-    /* ---- VM-portable block (--portable-metrics, C26 / DESIGN §10; F7 v3.2
-     * backport). SEPARATE flag-gated benchmark; the canonical 7 + mbw_raw_mbps
-     * above are untouched. SYSTEM-WIDE (v3.2 is not cgroup-scoped): schedlat from
-     * /proc/pressure/cpu, psi_* from /proc/pressure/{cpu,memory,io}, steal from /proc/stat,
-     * membw_est from the existing llc_misses counter. NaN -> emitted "--". ---- */
-    double schedlat;     /* /proc/pressure/cpu 'some' % (PSI, not cored)      */
-    double psi_mem;      /* /proc/pressure/memory 'some' %                    */
-    double membw_est;    /* llc_misses*64B/interval, MB/s (mbw complement)    */
-    double psi_io;       /* /proc/pressure/io 'some' %                        */
-    double schedthr;     /* CFS throttling -- no system analogue -> NaN/'--'  */
-    double steal;        /* /proc/stat field 8 %, VM-global                   */
-} intp_sample_t;
-
-static double safe_pct(double num, double den)
-{
-    if (den <= 0.0) return 0.0;
-    double p = num / den * 100.0;
-    if (p < 0.0)   p = 0.0;
-    if (p > 100.0) p = 100.0;
-    return p;
-}
-
-/* ---- VM-portable metric file reads (C26 / F7 v3.2 backport). Pure /proc reads
- * computed by the guest's own kernel, so they survive inside a stock KVM guest
- * where resctrl (mbw/llcocc) and the LL-read PMU (llcmr) do not. SYSTEM-WIDE:
- * v3.2 has no cgroup target. They feed --portable-metrics only; the canonical 7
- * never touch them. membw_est is computed from llc_misses in the main loop. ---- */
-
-/* PSI 'some' cumulative stall time (us) from the 'some' line's total= field. */
-static int read_psi_some_total_us(const char *path, unsigned long long *out)
-{
-    FILE *f = fopen(path, "r");
-    if (!f) return -1;
-    char line[256];
-    int rc = -1;
-    while (fgets(line, sizeof(line), f)) {
-        if (strncmp(line, "some", 4) != 0) continue;
-        char *p = strstr(line, "total=");
-        if (p && sscanf(p + 6, "%llu", out) == 1) rc = 0;
-        break;
-    }
-    fclose(f);
-    return rc;
-}
-
-/* /proc/stat aggregate cpu line: *steal = field 8 (hypervisor-stolen jiffies),
- * *total = sum of all fields. VM-global; 0 on bare/container. 0 on success. */
-static int read_proc_stat_steal(unsigned long long *steal,
-                                unsigned long long *total)
-{
-    FILE *f = fopen("/proc/stat", "r");
-    if (!f) return -1;
-    char line[512];
-    int rc = -1;
-    if (fgets(line, sizeof(line), f) && strncmp(line, "cpu ", 4) == 0) {
-        unsigned long long v[10] = {0};
-        int n = sscanf(line + 4,
-                       "%llu %llu %llu %llu %llu %llu %llu %llu %llu %llu",
-                       &v[0],&v[1],&v[2],&v[3],&v[4],&v[5],&v[6],&v[7],&v[8],&v[9]);
-        if (n >= 8) {
-            unsigned long long t = 0;
-            for (int i = 0; i < n; i++) t += v[i];
-            *steal = v[7];
-            *total = t;
-            rc = 0;
-        }
-    }
-    fclose(f);
-    return rc;
-}
-
-/* Portable %-of-interval delta: (cur-prev) us over interval us, 0-100. */
-static double port_pct(unsigned long long cur, unsigned long long prev,
-                       double interval_us)
-{
-    double d = (cur >= prev) ? (double)(cur - prev) : 0.0;
-    return safe_pct(d, interval_us);
-}
-
-static void compute_sample(const struct intp_counters *d,
-                           const system_capabilities_t *caps,
-                           double interval_sec,
-                           int num_cores,
-                           intp_sample_t *out)
-{
-    memset(out, 0, sizeof(*out));
-
-    long max_nic = caps->nic_speed_bps > 0 ? caps->nic_speed_bps : 125000000L;
-    double bytes_per_sec =
-        (double)(d->netp_tx_bytes + d->netp_rx_bytes) / interval_sec;
-    out->netp = safe_pct(bytes_per_sec, (double)max_nic);
-
-    double net_lat_total =
-        (double)(d->nets_tx_lat_ns_sum + d->nets_rx_lat_ns_sum);
-    double interval_ns   = interval_sec * 1e9;
-    out->nets = safe_pct(net_lat_total, interval_ns);
-
-    out->blk = safe_pct((double)d->blk_svctm_ns_sum, interval_ns);
-
-    double cpu_ns_available = interval_ns * (num_cores > 0 ? num_cores : 1);
-    out->cpu = safe_pct((double)d->cpu_on_ns_sum, cpu_ns_available);
-
-    out->llcmr = safe_pct((double)d->llc_misses, (double)d->llc_refs);
-
-    /* mbw / llcocc filled by caller (resctrl handle). */
-}
 
 /* ------------------------------------------------------------------ output */
 
@@ -260,9 +72,10 @@ static void emit_tsv_header(FILE *out,
                      "DESIGN §10; SEPARATE benchmark, canonical 7 untouched, "
                      "SYSTEM-WIDE): schedlat (/proc/pressure/cpu some %%, PSI not "
                      "cored), psi_mem (memory.pressure some %%), membw_est (MB/s = "
-                     "llc_misses*64B/interval), psi_io (io.pressure some %%), "
-                     "schedthr ('--', no system CFS-throttle), steal (/proc/stat "
-                     "field 8 %%) -- '--' where the source is unavailable\n");
+                     "LLC misses*64B/interval, of the target), psi_io (io.pressure "
+                     "some %%), schedthr ('--', no system CFS-throttle), steal "
+                     "(/proc/stat field 8 %%) -- '--' where the source is "
+                     "unavailable\n");
     fprintf(out, "netp\tnets\tblk\tmbw\tllcmr\tllcocc\tcpu");
     if (!no_raw_mbw)
         fprintf(out, "\tmbw_raw_mbps");
@@ -342,6 +155,22 @@ static void emit_tsv(FILE *out, const intp_sample_t *s, int no_raw_mbw,
     fflush(out);
 }
 
+/* The columns after the canonical 7, in JSON and in Prometheus. */
+static void emit_rest(void (*one)(FILE *, const char *, double), FILE *out,
+                      const intp_sample_t *s, int no_raw_mbw, int portable)
+{
+    if (!no_raw_mbw)
+        one(out, "mbw_raw_mbps", s->mbw_raw_mbps);
+    if (portable) {
+        one(out, "schedlat",  s->schedlat);
+        one(out, "psi_mem",   s->psi_mem);
+        one(out, "membw_est", s->membw_est);
+        one(out, "psi_io",    s->psi_io);
+        one(out, "schedthr",  s->schedthr);
+        one(out, "steal",     s->steal);
+    }
+}
+
 static void emit_json(FILE *out, const intp_sample_t *s, double t_sec,
                       int no_raw_mbw, int portable)
 {
@@ -353,14 +182,7 @@ static void emit_json(FILE *out, const intp_sample_t *s, double t_sec,
     json_metric(out, "llcmr",  s->llcmr);
     json_metric(out, "llcocc", s->llcocc);
     json_metric(out, "cpu",    s->cpu);
-    if (!no_raw_mbw)
-        json_metric(out, "mbw_raw_mbps", s->mbw_raw_mbps);
-    if (portable) {
-        const char *pn[6] = {"schedlat","psi_mem","membw_est","psi_io","schedthr","steal"};
-        double pv[6] = {s->schedlat, s->psi_mem, s->membw_est,
-                        s->psi_io, s->schedthr, s->steal};
-        for (int i = 0; i < 6; i++) json_metric(out, pn[i], pv[i]);
-    }
+    emit_rest(json_metric, out, s, no_raw_mbw, portable);
     fprintf(out, "}\n");
     fflush(out);
 }
@@ -375,280 +197,211 @@ static void emit_prometheus(FILE *out, const intp_sample_t *s, int no_raw_mbw,
     prom_metric(out, "llcmr",  s->llcmr);
     prom_metric(out, "llcocc", s->llcocc);
     prom_metric(out, "cpu",    s->cpu);
-    if (!no_raw_mbw)
-        prom_metric(out, "mbw_raw_mbps", s->mbw_raw_mbps);
-    if (portable) {
-        const char *pn[6] = {"schedlat","psi_mem","membw_est","psi_io","schedthr","steal"};
-        double pv[6] = {s->schedlat, s->psi_mem, s->membw_est,
-                        s->psi_io, s->schedthr, s->steal};
-        for (int i = 0; i < 6; i++) prom_metric(out, pn[i], pv[i]);
-    }
+    emit_rest(prom_metric, out, s, no_raw_mbw, portable);
     fflush(out);
+}
+
+/* ------------------------------------------------------------------ sampling */
+
+/* A profiler that runs, and what is open for its target. */
+struct run {
+    intp_args_t args;
+    system_capabilities_t caps;     /* with the limits that the user gave */
+    target_t target;
+
+    struct programs programs;
+    struct hw hw;
+    struct stall psi_cpu, psi_mem, psi_io, steal;
+
+    struct sample_basis basis;
+    double cores;                   /* at the last sample */
+    double start;
+};
+
+/* The CPUs that cpu is a share of, as they are now. */
+static void look_at_cpus(struct run *r)
+{
+    const double cores = procutil_online_cpus();
+    r->basis.cores = cores == r->cores ? cores : 0.0;
+    r->cores = cores;
+}
+
+/* mbw, as the share of the ceiling and in MB/s. More than 100 % means that
+ * mem_bw_max_bps is wrong, or that the traffic really is above the ceiling: the
+ * value goes out as it is, and the analyst is told to recheck it. */
+static void set_bandwidth(struct run *r, double bps, intp_sample_t *s)
+{
+    static int told;
+    const double pct = r->caps.mem_bw_max_bps > 0
+                           ? bps / (double)r->caps.mem_bw_max_bps * 100.0 : NAN;
+    s->mbw          = r->args.clip_mbw && pct > 99.0 ? 99.0 : pct;
+    s->mbw_raw_mbps = bps / 1e6;
+    if (r->args.clip_mbw || !(pct > 100.0) || told) return;
+    fprintf(stderr, "warn: mbw exceeded ceiling at t=%.2fs (raw=%.0f MB/s, "
+                    "ceiling=%ld MB/s) -- recheck --mem-bw-max-bps\n",
+            intp_now() - r->start, s->mbw_raw_mbps,
+            r->caps.mem_bw_max_bps / 1000000L);
+    told = 1;
+}
+
+static void take_sample(struct run *r, intp_sample_t *s)
+{
+    struct counted c;
+    struct hw_sample h;
+
+    sample_clear(s);
+    look_at_cpus(r);
+    if (programs_read(&r->programs, &c) == 0) sample_counted(s, &c, &r->basis);
+
+    hw_read(&r->hw, &h);
+    s->llcmr     = h.miss_ratio;
+    s->membw_est = h.miss_bps / 1e6;
+    s->llcocc    = r->caps.llc_size_bytes > 0
+                       ? safe_pct(h.occupancy, (double)r->caps.llc_size_bytes) : NAN;
+    set_bandwidth(r, h.mbm_bps, s);
+
+    s->schedlat = stall_read(&r->psi_cpu);
+    s->psi_mem  = stall_read(&r->psi_mem);
+    s->psi_io   = stall_read(&r->psi_io);
+    s->steal    = stall_read(&r->steal);
 }
 
 /* ------------------------------------------------------------------ main */
 
-static int libbpf_quiet(enum libbpf_print_level lvl, const char *fmt, va_list ap)
+/* Returns 0 to go on, or 1 when the program has done what it was asked for, and
+ * -1 when it cannot. */
+static int prepare(struct run *r, int argc, char **argv)
 {
-    if (lvl == LIBBPF_WARN) return vfprintf(stderr, fmt, ap);
+    intp_args_t *a = &r->args;
+    const int rc = intp_args_parse(argc, argv, a);
+    if (rc != 0) return rc;
+
+    detect_all(&r->caps);
+    if (a->nic_speed_bps_override > 0)
+        r->caps.nic_speed_bps = a->nic_speed_bps_override;
+    if (a->mem_bw_max_bps_override > 0)
+        r->caps.mem_bw_max_bps = a->mem_bw_max_bps_override;
+    if (a->llc_size_bytes_override > 0)
+        r->caps.llc_size_bytes = a->llc_size_bytes_override;
+    if (a->list_capabilities) {
+        print_capabilities(&r->caps, VERSION, stdout);
+        return 1;
+    }
+    r->basis.nic_bps = r->caps.nic_speed_bps > 0
+                           ? (double)r->caps.nic_speed_bps : 125e6;
+    return target_set(&r->target, a->pid_list, a->cgroup);
+}
+
+#define OPEN_TRIES 5
+
+/* A counter of a process counts what it starts from then on. What it started
+ * after the list was made, and before its counter was there, has none: then
+ * open them again with the new list (D45). */
+static int open_hardware(struct run *r)
+{
+    const intp_args_t *a = &r->args;
+    for (int i = 0; i < OPEN_TRIES; i++) {
+        const struct hw_target t = {
+            .pids = r->target.pids, .n_pids = r->target.n,
+            .listed_at = r->target.listed_at,
+        };
+        hw_open(&r->hw, &t,
+                (a->no_perf_events ? 0 : HW_CACHE) |
+                (a->portable_metrics ? HW_MISS_TRAFFIC : 0) |
+                (a->no_resctrl ? 0 : HW_RESCTRL));
+        const int later = t.n_pids > 0 ? programs_follow(&r->programs, &r->target) : 0;
+        if (later <= 0) return later;
+    }
+    if (r->hw.cache == CACHE_OPEN)
+        fprintf(stderr, "warning: the target kept starting processes while IntP "
+                        "opened their counters; llcmr and membw_est can leave some "
+                        "of them out\n");
     return 0;
+}
+
+static int open_all(struct run *r)
+{
+    struct programs *p = &r->programs;
+    struct hw_sample h;
+    struct counted c;
+
+    if (programs_load(p, r->args.verbose) != 0 ||
+        programs_set_target(p, &r->target) != 0 || programs_attach(p) != 0 ||
+        (r->target.n > 0 && programs_follow(p, &r->target) < 0) ||
+        open_hardware(r) != 0)
+        return -1;
+    stall_open(&r->psi_cpu, "/proc/pressure", "cpu",    "some");
+    stall_open(&r->psi_mem, "/proc/pressure", "memory", "some");
+    stall_open(&r->psi_io,  "/proc/pressure", "io",     "some");
+    stall_open(&r->steal,   "/proc",          "stat",   "cpu ");
+
+    /* The first interval starts with everything open (D34). The first reading
+     * is only what the next one is compared with. */
+    hw_read(&r->hw, &h);
+    look_at_cpus(r);
+    r->start = intp_now();
+    if (programs_read(p, &c) == 0) return 0;
+    fprintf(stderr, "cannot read what the BPF programs count: %s\n",
+            strerror(errno));
+    return -1;
+}
+
+static void close_all(struct run *r)
+{
+    hw_close(&r->hw);
+    programs_unload(&r->programs);
+    target_free(&r->target);
+}
+
+static void wait_for(double sec)
+{
+    struct timespec left = {
+        .tv_sec  = (time_t)sec,
+        .tv_nsec = (long)((sec - (double)(time_t)sec) * 1e9),
+    };
+    if (left.tv_sec == 0 && left.tv_nsec == 0) left.tv_nsec = 1000000;
+    while (g_running && nanosleep(&left, &left) < 0 && errno == EINTR) continue;
+}
+
+static void emit(const intp_args_t *a, const intp_sample_t *s, double t)
+{
+    if (strcmp(a->output_fmt, "tsv") == 0)
+        emit_tsv(stdout, s, a->no_raw_mbw, a->portable_metrics);
+    else if (strcmp(a->output_fmt, "json") == 0)
+        emit_json(stdout, s, t, a->no_raw_mbw, a->portable_metrics);
+    else
+        emit_prometheus(stdout, s, a->no_raw_mbw, a->portable_metrics);
 }
 
 int main(int argc, char **argv)
 {
-    intp_args_t args;
-    int r = intp_args_parse(argc, argv, &args);
-    if (r == 1) return 0;
-    if (r < 0)  return 1;
-
-    system_capabilities_t caps;
-    detect_all(&caps);
-
-    if (args.nic_speed_bps_override > 0)
-        caps.nic_speed_bps = args.nic_speed_bps_override;
-    if (args.mem_bw_max_bps_override > 0)
-        caps.mem_bw_max_bps = args.mem_bw_max_bps_override;
-    if (args.llc_size_bytes_override > 0)
-        caps.llc_size_bytes = args.llc_size_bytes_override;
-
-    if (args.list_capabilities) {
-        print_capabilities(&caps, stdout);
-        return 0;
-    }
-
-    if (!args.verbose) libbpf_set_print(libbpf_quiet);
-
-    target_t target;
-    if (target_set(&target, args.pid_list, args.cgroup) != 0) return 1;
-
-    /* ------- open + load BPF skeleton ------- */
-    struct intp_agg_bpf *skel = intp_agg_bpf__open();
-    if (!skel) {
-        fprintf(stderr, "failed to open BPF skeleton: %s\n", strerror(errno));
-        return 1;
-    }
-
-    if (args.no_perf_events) {
-        bpf_program__set_autoload(skel->progs.perf_llc_refs,   false);
-        bpf_program__set_autoload(skel->progs.perf_llc_misses, false);
-    }
-
-    if (intp_agg_bpf__load(skel)) {
-        fprintf(stderr, "failed to load BPF: %s\n", strerror(errno));
-        intp_agg_bpf__destroy(skel);
-        return 1;
-    }
-
-    /* ------- push config into the BPF map ------- */
-    struct intp_config cfg;
-    memset(&cfg, 0, sizeof(cfg));
-    cfg.system_wide      = target.n == 0 ? 1 : 0;
-    /* The rest of a longer list is in descendant_tgids only. */
-    cfg.num_target_pids  = target.n < INTP_MAX_PIDS ? target.n : INTP_MAX_PIDS;
-    for (int i = 0; i < (int)cfg.num_target_pids; i++)
-        cfg.target_pids[i] = (unsigned int)target.pids[i];
-
-    unsigned int cfg_key = 0;
-    if (bpf_map__update_elem(skel->maps.intp_cfg_map, &cfg_key, sizeof(cfg_key),
-                             &cfg, sizeof(cfg), BPF_ANY) != 0) {
-        fprintf(stderr, "failed to write intp_config: %s\n", strerror(errno));
-        intp_agg_bpf__destroy(skel);
-        return 1;
-    }
-
-    /* ------- attach tracepoints ------- */
-    if (intp_agg_bpf__attach(skel)) {
-        fprintf(stderr, "failed to attach BPF programs: %s\n", strerror(errno));
-        intp_agg_bpf__destroy(skel);
-        return 1;
-    }
-
-    /* ------- the processes of the target, in descendant_tgids ------- */
-    if (target.n > 0 &&
-        target_track(&target, bpf_map__fd(skel->maps.descendant_tgids)) != 0) {
-        intp_agg_bpf__destroy(skel);
-        return 1;
-    }
-
-    /* ------- perf_event programs for llcmr ------- */
-    cache_counters_t llc = {0};
-    if (!args.no_perf_events
-        && cache_counters_open(&llc, skel->progs.perf_llc_refs,
-                               skel->progs.perf_llc_misses, -1,
-                               args.verbose ? CACHE_COUNTERS_VERBOSE : 0) != 0
-        && args.verbose)
-        fprintf(stderr, "warn: no cache counters; llcmr will read '--'\n");
-
-    /* ------- resctrl for mbw / llcocc -------
-     * Same selection logic as V3: targeted -> own mon_group, system-wide
-     * -> root group. */
-    resctrl_group_t *rg = NULL;
-    if (!args.no_resctrl && caps.resctrl_usable) {
-        if (target.n > 0) {
-            rg = resctrl_target_group(GROUP_NAME, target.cgroup, target.pids,
-                                      (size_t)target.n);
-        } else {
-            rg = resctrl_use_root_group();
-            if (!rg && args.verbose)
-                fprintf(stderr, "warn: resctrl root group not readable; "
-                                "mbw/llcocc will read '--'\n");
-        }
-    }
-
-    /* ------- output header ------- */
-    int is_tsv  = strcmp(args.output_fmt, "tsv") == 0;
-    int is_json = strcmp(args.output_fmt, "json") == 0;
-    int is_prom = strcmp(args.output_fmt, "prometheus") == 0;
-    if (is_tsv && args.want_header)
-        emit_tsv_header(stdout, &caps, args.no_perf_events, args.no_resctrl,
-                        args.no_raw_mbw, args.clip_mbw, args.portable_metrics);
+    static struct run r;
+    const intp_args_t *a = &r.args;
+    int rc = prepare(&r, argc, argv);
+    if (rc != 0) return rc < 0;
 
     signal(SIGINT,  on_signal);
     signal(SIGTERM, on_signal);
     setvbuf(stdout, NULL, _IOLBF, 0);
 
-    /* ------- main polling loop ------- */
-    int mbw_warned = 0, full_warned = 0;
-    struct intp_counters prev = {0}, cur = {0};
-    /* The first interval starts here, with everything open (D34). The sources
-     * are read in the order of the loop, each the first value of its delta. */
-    struct timespec start, prev_t, now_t;
-    if (read_global_aggregate(skel, &prev) != 0) {
-        fprintf(stderr, "failed to read agg_global: %s\n", strerror(errno));
-        resctrl_destroy_group(rg);
-        intp_agg_bpf__destroy(skel);
+    if (open_all(&r) != 0) {
+        close_all(&r);
         return 1;
     }
-    clock_gettime(CLOCK_MONOTONIC, &start);
-    prev_t = start;
+    print_notes(&r.caps, &r.hw, a->mem_bw_max_bps_override > 0);
+    if (strcmp(a->output_fmt, "tsv") == 0 && a->want_header)
+        emit_tsv_header(stdout, &r.caps, a->no_perf_events, a->no_resctrl,
+                        a->no_raw_mbw, a->clip_mbw, a->portable_metrics);
 
-    /* ---- VM-portable init (--portable-metrics, C26 / F7 v3.2). SYSTEM-WIDE PSI
-     * paths; seed prev so the first sample yields a real delta. ---- */
-    unsigned long long p_psi_cpu = 0, p_psi_mem = 0, p_psi_io = 0,
-                       p_steal = 0, p_cputot = 0;
-    int psi_cpu_ok = 0, psi_mem_ok = 0, psi_io_ok = 0, steal_ok = 0;
-    if (args.portable_metrics) {
-        psi_cpu_ok = (read_psi_some_total_us("/proc/pressure/cpu",    &p_psi_cpu) == 0);
-        psi_mem_ok = (read_psi_some_total_us("/proc/pressure/memory", &p_psi_mem) == 0);
-        psi_io_ok  = (read_psi_some_total_us("/proc/pressure/io",     &p_psi_io)  == 0);
-        steal_ok   = (read_proc_stat_steal(&p_steal, &p_cputot) == 0);
-        if (args.verbose && !psi_cpu_ok)
-            fprintf(stderr, "warn: /proc/pressure/cpu unreadable (CONFIG_PSI=n?) "
-                            "-- schedlat will read '--'\n");
-    }
-
-    if (rg) (void)resctrl_read_mbm_delta(rg, &caps, args.interval_sec);
-
-    while (g_running) {
-        struct timespec wait = {
-            .tv_sec  = (time_t)args.interval_sec,
-            .tv_nsec = (long)((args.interval_sec
-                              - (double)(time_t)args.interval_sec) * 1e9)
-        };
-        if (wait.tv_sec == 0 && wait.tv_nsec == 0) wait.tv_nsec = 1000000;
-        while (nanosleep(&wait, &wait) < 0 && errno == EINTR && g_running)
-            continue;
+    for (;;) {
+        intp_sample_t s;
+        wait_for(a->interval_sec);
         if (!g_running) break;
-
-        if (read_global_aggregate(skel, &cur) != 0) break;
-        clock_gettime(CLOCK_MONOTONIC, &now_t);
-
-        double interval_real = (double)(now_t.tv_sec  - prev_t.tv_sec)
-                             + (double)(now_t.tv_nsec - prev_t.tv_nsec) * 1e-9;
-        if (interval_real <= 0.0) interval_real = args.interval_sec;
-
-        struct intp_counters delta;
-        counters_diff(&cur, &prev, &delta);
-
-        intp_sample_t sample;
-        compute_sample(&delta, &caps, interval_real, caps.num_cores, &sample);
-        if (llc.n == 0) sample.llcmr = NAN;     /* not a ratio of 0 (D34) */
-
-        /* ---- VM-portable block (C26 / F7 v3.2). System-wide; NaN -> "--". ---- */
-        if (args.portable_metrics) {
-            double interval_us = interval_real * 1e6;
-            unsigned long long cur, cs, ct;
-            sample.schedlat = sample.psi_mem = sample.psi_io = NAN;
-            sample.schedthr = sample.steal   = NAN;   /* schedthr: no system analogue */
-            if (psi_cpu_ok && read_psi_some_total_us("/proc/pressure/cpu", &cur) == 0) {
-                sample.schedlat = port_pct(cur, p_psi_cpu, interval_us); p_psi_cpu = cur;
-            }
-            if (psi_mem_ok && read_psi_some_total_us("/proc/pressure/memory", &cur) == 0) {
-                sample.psi_mem = port_pct(cur, p_psi_mem, interval_us); p_psi_mem = cur;
-            }
-            if (psi_io_ok && read_psi_some_total_us("/proc/pressure/io", &cur) == 0) {
-                sample.psi_io = port_pct(cur, p_psi_io, interval_us); p_psi_io = cur;
-            }
-            if (steal_ok && read_proc_stat_steal(&cs, &ct) == 0) {
-                unsigned long long ds = (cs >= p_steal)  ? cs - p_steal  : 0;
-                unsigned long long dt = (ct >= p_cputot) ? ct - p_cputot : 0;
-                sample.steal = (dt > 0) ? ((double)ds / (double)dt * 100.0) : 0.0;
-                p_steal = cs; p_cputot = ct;
-            }
-            /* membw_est: llc_misses * 64B / interval -> MB/s. NaN when the
-             * counters never opened (--no-perf-events / perf_event_open failed). */
-            sample.membw_est = (llc.n > 0 && interval_real > 0.0)
-                ? ((double)delta.llc_misses * 64.0 / interval_real) / 1e6 : NAN;
-        }
-
-        if (rg) {
-            double pct = 0.0, raw = 0.0;
-            resctrl_read_mbm_pct_and_raw(rg, &caps, interval_real,
-                                         args.clip_mbw, &pct, &raw);
-            sample.mbw          = pct;
-            sample.mbw_raw_mbps = raw;
-            sample.llcocc       = resctrl_read_llcocc(rg, &caps);
-
-            /* Warn-once when the unclipped percent exceeds 100. Either
-             * mem_bw_max_bps is misconfigured (the systematic V3 bug
-             * documented in docs/V3-OVERHEAD-FINDINGS.md §3) or sustained DDR throughput is
-             * genuinely above the configured ceiling. Either way the
-             * analyst needs to recheck --mem-bw-max-bps; we keep
-             * emitting the raw value so they can. */
-            if (!args.clip_mbw && pct > 100.0 && !mbw_warned) {
-                fprintf(stderr,
-                    "warn: mbw exceeded ceiling at t=%.2fs "
-                    "(raw=%.0f MB/s, ceiling=%ld MB/s) "
-                    "-- recheck --mem-bw-max-bps\n",
-                    (double)(now_t.tv_sec - start.tv_sec) +
-                    (double)(now_t.tv_nsec - start.tv_nsec) / 1e9,
-                    raw,
-                    caps.mem_bw_max_bps / 1000000L);
-                mbw_warned = 1;
-            }
-        } else {
-            sample.mbw = sample.mbw_raw_mbps = sample.llcocc = NAN;
-        }
-
-        if (is_tsv)  emit_tsv(stdout, &sample, args.no_raw_mbw, args.portable_metrics);
-        if (is_json) {
-            double t = (double)(now_t.tv_sec  - start.tv_sec)
-                     + (double)(now_t.tv_nsec - start.tv_nsec) / 1e9;
-            emit_json(stdout, &sample, t, args.no_raw_mbw, args.portable_metrics);
-        }
-        if (is_prom) emit_prometheus(stdout, &sample, args.no_raw_mbw, args.portable_metrics);
-
-        if (skel->bss->untracked > 0 && !full_warned) {
-            fprintf(stderr, "warning: the target has more than %u processes; "
-                            "some of them do not count\n",
-                    bpf_map__max_entries(skel->maps.descendant_tgids));
-            full_warned = 1;
-        }
-
-        prev   = cur;
-        prev_t = now_t;
-
-        if (args.duration_sec > 0.0) {
-            double run = (double)(now_t.tv_sec  - start.tv_sec)
-                       + (double)(now_t.tv_nsec - start.tv_nsec) / 1e9;
-            if (run >= args.duration_sec) break;
-        }
+        const double t = intp_now() - r.start;
+        take_sample(&r, &s);
+        emit(a, &s, t);
+        if (a->duration_sec > 0.0 && t >= a->duration_sec) break;
     }
-
-    /* ------- cleanup ------- */
-    cache_counters_close(&llc);
-    resctrl_destroy_group(rg);
-    intp_agg_bpf__destroy(skel);
-    target_free(&target);
+    close_all(&r);
     return 0;
 }

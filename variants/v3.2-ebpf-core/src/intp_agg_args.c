@@ -28,7 +28,7 @@ void intp_args_usage(const char *prog, FILE *out)
         "  --no-header             suppress TSV column header\n"
         "\n"
         "eBPF configuration:\n"
-        "  --no-perf-events        disable llcmr perf_event programs\n"
+        "  --no-perf-events        disable the cache counters (skip llcmr, membw_est)\n"
         "  --no-resctrl            disable resctrl (skip mbw, llcocc)\n"
         "  --list-capabilities     print detected capabilities and exit\n"
         "\n"

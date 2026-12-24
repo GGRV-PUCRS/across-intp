@@ -10,8 +10,9 @@
  * maps once per --interval and emits one TSV row -- no ring-buffer
  * draining, no `ring_buffer__poll`, no consumer-wakeup feedback loop.
  *
- * This commit (C02) defines the counter maps and shared helpers. Probes
- * land in C03 (netp), C05 (blk/cpu/llcmr), and C06 (nets via softirq).
+ * It counts netp, nets, blk and cpu. The cache events of llcmr and membw_est
+ * need no program: until D45 one ran at one event in so many, see
+ * common/hardware.h.
  */
 
 #include "vmlinux.h"
@@ -83,10 +84,15 @@ struct {
 #define RQ_ISSUED    2
 #define RQ_REQUEUED  3
 
+/* Of `above`: the device is above others (above_bits). */
+#define RQ_LOOP      1
+#define RQ_DM        2
+
 struct rq_issue {
     __u64 ts;
     __u32 tgid;      /* submitter */
-    __u16 match;     /* 1 = submitter passes the PID filter */
+    __u8  match;     /* 1 = submitter passes the PID filter */
+    __u8  above;
     __u16 state;
 };
 
@@ -287,7 +293,37 @@ int tp_netif_receive_skb(struct trace_event_raw_net_dev_template *ctx)
  * Writeback is submitted by a kernel worker and stays unattributed per PID,
  * as is the per-queue flush request issued from kblockd. System-wide runs
  * count every completed request, as before. DECISIONS.md D25.
+ *
+ * A loop device and a multipath one have requests of their own, and the disks
+ * below them have others for the same I/O: those above are left out of the
+ * whole host. The target has those of a loop device, since a kernel worker
+ * submits the ones below, and those of a multipath device apart, since it
+ * submits some of the ones below itself (D45).
  * ===================================================================== */
+
+/* struct request of the kernels without request_queue.disk (before 5.15). */
+struct request___old {
+    struct gendisk *rq_disk;
+} __attribute__((preserve_access_index));
+
+#define INTP_LOOP_MAJOR 7
+
+/* A loop device or a multipath one (dm-0): the disks below it show requests
+ * for the same I/O. Volumes and arrays have none of their own. */
+static __always_inline __u8 above_bits(struct request *rq)
+{
+    struct gendisk *disk;
+    char name[4] = {};
+
+    if (bpf_core_field_exists(rq->q->disk))
+        disk = BPF_CORE_READ(rq, q, disk);
+    else
+        disk = BPF_CORE_READ((struct request___old *)rq, rq_disk);
+    if (!disk) return 0;
+    if (BPF_CORE_READ(disk, major) == INTP_LOOP_MAJOR) return RQ_LOOP;
+    bpf_core_read(name, sizeof(name) - 1, &disk->disk_name);
+    return name[0] == 'd' && name[1] == 'm' && name[2] == '-' ? RQ_DM : 0;
+}
 
 static __always_inline void stamp_submitter(struct rq_issue *v)
 {
@@ -335,6 +371,7 @@ int BPF_PROG(tp_block_rq_issue, struct request *rq)
             stamp_submitter(&v);   /* bypassed insert: direct issue */
         }
     }
+    v.above = above_bits(rq);
     bpf_map_update_elem(&rq_start, &key, &v, BPF_ANY);
     return 0;
 }
@@ -367,7 +404,7 @@ int BPF_PROG(tp_block_rq_complete, struct request *rq, blk_status_t error,
     __u64 key = (__u64)rq;
     __u64 now = bpf_ktime_get_ns();
     __u64 svctm = 0;
-    __u32 tgid = 0, match = 0;
+    __u32 tgid = 0, match = 0, above = 0;
     struct rq_issue *v = bpf_map_lookup_elem(&rq_start, &key);
     if (v) {
         /* Only an issued request has a start time; one inserted and ended
@@ -376,15 +413,20 @@ int BPF_PROG(tp_block_rq_complete, struct request *rq, blk_status_t error,
             svctm = now - v->ts;
             tgid = v->tgid;
             match = v->match;
+            above = v->above;
         }
         bpf_map_delete_elem(&rq_start, &key);
     }
 
     int sw = is_system_wide();
-    if (!sw && !match) return 0;
+    if (sw ? above : !match) return 0;
 
     struct intp_counters *g = agg_global_slot();
     if (!g) return 0;
+    if (above == RQ_DM) {
+        __sync_fetch_and_add(&g->blk_above_ns_sum, svctm);
+        return 0;
+    }
     __sync_fetch_and_add(&g->blk_svctm_ns_sum, svctm);
     __sync_fetch_and_add(&g->blk_ops, 1);
     __sync_fetch_and_add(&g->blk_bytes, nr_bytes);
@@ -514,54 +556,6 @@ int tp_softirq_exit(struct trace_event_raw_softirq *ctx)
     } else {
         __sync_fetch_and_add(&g->nets_rx_lat_ns_sum, delta);
         __sync_fetch_and_add(&g->nets_rx_lat_n, 1);
-    }
-    return 0;
-}
-
-/* =====================================================================
- * llcmr -- LLC miss ratio via perf_event BPF programs
- *
- * Userspace opens two perf_event counters (HW_CACHE_L3 references and
- * misses) per CPU with a sample period and attaches these programs to
- * each. Each overflow increments llc_refs (or llc_misses) by
- * sample_period, so the ratio stays correct regardless of the period.
- *
- * NOTE on reading sample_period from ctx: BPF_CORE_READ() on
- * bpf_perf_event_data hits the wrong offset and returns 0 (verified
- * on V3 / Sapphire Rapids / kernel 6.8). Direct field access is the
- * verifier-blessed path.
- * ===================================================================== */
-
-SEC("perf_event")
-int perf_llc_refs(struct bpf_perf_event_data *ctx)
-{
-    if (!should_monitor_current()) return 0;
-
-    struct intp_counters *g = agg_global_slot();
-    if (!g) return 0;
-    __sync_fetch_and_add(&g->llc_refs, ctx->sample_period);
-
-    if (!is_system_wide()) {
-        __u32 tgid = bpf_get_current_pid_tgid() >> 32;
-        struct intp_counters *p = agg_per_pid_slot(tgid);
-        if (p) __sync_fetch_and_add(&p->llc_refs, ctx->sample_period);
-    }
-    return 0;
-}
-
-SEC("perf_event")
-int perf_llc_misses(struct bpf_perf_event_data *ctx)
-{
-    if (!should_monitor_current()) return 0;
-
-    struct intp_counters *g = agg_global_slot();
-    if (!g) return 0;
-    __sync_fetch_and_add(&g->llc_misses, ctx->sample_period);
-
-    if (!is_system_wide()) {
-        __u32 tgid = bpf_get_current_pid_tgid() >> 32;
-        struct intp_counters *p = agg_per_pid_slot(tgid);
-        if (p) __sync_fetch_and_add(&p->llc_misses, ctx->sample_period);
     }
     return 0;
 }

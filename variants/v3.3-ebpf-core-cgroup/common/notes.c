@@ -27,8 +27,19 @@ static bool has_pmem(void)
 void print_notes(const system_capabilities_t *caps, const struct hw *hw,
                  bool mem_bw_given)
 {
-    const bool target = hw->target.cgroup_path || hw->target.n_pids > 0;
+    const bool processes = hw->target.n_pids > 0;
+    const bool target = processes || hw->target.cgroup_path;
 
+    if (hw->target.listed_at)
+        fprintf(stderr, "note: only the processes that the cgroup has now, and "
+                        "what they start, are the target (v3.3 follows the "
+                        "cgroup)\n");
+    if (processes)
+        fprintf(stderr, "note: netp, nets%s: of the whole host, not only of the "
+                        "target\n"
+                        "note: blk: without what the kernel writes back later\n",
+                hw->what & HW_MISS_TRAFFIC
+                    ? ", schedlat, psi_mem, psi_io, steal" : "");
     if (caps->nic_speed_bps <= 0)
         fprintf(stderr,
                 "note: netp: 100 %% is a guess, 1 Gbit/s: the speed of %s is not "
