@@ -314,6 +314,14 @@ void perfev_set_watch_cpus(struct perfev_set *s, bool steady)
     free(online);
 }
 
+/* Whether the times of a counter go on, by a second reading. */
+static bool goes_on(const struct perfev_counter *c)
+{
+    struct perfev_count later;
+
+    return read_count(c->fd, &later) && later.enabled > c->now.enabled;
+}
+
 static bool cpus_changed(const struct perfev_set *s)
 {
     char *online = online_list();
@@ -324,13 +332,17 @@ static bool cpus_changed(const struct perfev_set *s)
     if (other || slept_sec() - s->slept > 0.1) return true;
     /* A CPU can be back before the next sample. It takes some
      * milliseconds to go and to come, and the clocks of the kernel do not
-     * run at quite the same rate. */
+     * run at quite the same rate. Its counters stand still from then on.
+     * Those of a CPU that is there can fall behind too, but go on: when a
+     * program counts a cgroup, the kernel stops them for a moment at each
+     * change from one cgroup to another. */
     for (int i = 0; s->steady && i < s->n; i++) {
         const struct perfev_counter *c = &s->v[i];
 
         if (c->fd >= 0 &&
             (c->now.value < c->base.value || /* it was set to 0 */
-             c->stood > 0.002 + 0.002 * passed(c->base_at, c->now_at)))
+             (c->stood > 0.002 + 0.002 * passed(c->base_at, c->now_at) &&
+              !goes_on(c))))
             return true;
     }
     return false;

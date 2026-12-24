@@ -2590,6 +2590,20 @@ read `/proc` and resctrl (`count`, `detect`, `perfev`, `procutil`, `resctrl`) ar
 the same in v2.1 and in `common/` of v3, v3.2 and v3.3. A correction is made in
 v2.1 and copied. `ci/tests/test_shared_modules.py` fails when they differ.
 
+**One correction that intp 0.12.0 does not have.** To notice a CPU that went off
+line and came back between two samples (13), the counters of the whole host were
+opened again when the time of one of them fell behind. But the kernel also stops
+these times for a moment at each change from one cgroup to another, as soon as any
+program counts a cgroup. So `llcmr` and `membw_est` of the whole host could have no
+value for as long as another profiler measured a cgroup. Now a counter that fell
+behind is read once more, and only one that stands still is opened again. On a
+laptop with kernel 7.0, with v3.3 on a service that sleeps and a load that sleeps
+and wakes on one CPU, `llcmr` of the whole host had a value in none of five samples
+in all five variants, and has one in all of them now. The 2x Xeon Silver 4514Y host
+gives the same result. There v2.1 and v3.3 read 9 where `perf stat` has 9.5 %. In
+virtual machines with kernels 5.15, 6.8 and 7.0, a CPU that went and came back is
+still noticed, in 12 of 12 cases.
+
 **Earlier entries.** Two statements of D39 no longer hold. `perf_raw` of `llcmr`
 is for Intel only now. And where the kernel has no last-level cache events, v2
 takes the generic ones as v2.1 does, with the status `degraded` and a `note:`, and
@@ -2626,14 +2640,16 @@ as their target: `cpu` 12.5, `mbw` 2.9, `llcmr` 93.7 to 93.9, `llcocc` 48.8 to
 49.7 and `membw_est` 4,064 to 4,070 MB/s. intp has the same. v3.1 reads 13, 3, 93
 and 49, since it has no decimals.
 
-Two readings need a word. v3 reads 13.5 for the `cpu` of the host where
-`/proc/stat` has 13.1. It takes every event out of its ring buffer and so uses
-CPU time itself, in short pieces that `/proc/stat`, which goes by the clock tick,
-sees only in part; v3.2 next to it reads the same as v3. And the kernel gives the
-counters of a CPU to those who count the whole CPU before those who count a
-process. So next to a program that takes all of them, v2, v3 and v3.2 have no
-value for `llcmr` and `membw_est`, where v2.1 and v3.3, which count a cgroup on
-every CPU, go on.
+Two readings need a word. v3 reads 13.5 for the `cpu` of the host where `/proc/stat`
+has 13.1. It takes every event out of its ring buffer and so uses CPU time itself,
+in short pieces that `/proc/stat`, which goes by the clock tick, sees only in part;
+v3.2 next to it reads the same as v3. On an idle host this work also makes most of
+the cache events, so `llcmr` of the host can read 64 to 79 in v3 where the others
+read 5. Next to a load that uses the memory, v3 and v3.2 read 72, as `perf stat`
+does. And the kernel gives the counters of a CPU to those who count the whole CPU
+before those who count a process. So next to a program that takes all of them, v2,
+v3 and v3.2 have no value for `llcmr` and `membw_est`, where v2.1 and v3.3, which
+count a cgroup on every CPU, go on.
 
 All tests of the six variants pass on this host, those that need root and those
 of C38 and D42 too, the C code built with gcc and with clang. v3.2 and v3.3
@@ -2649,8 +2665,9 @@ With `--target-vm`, a virtual machine on a laptop with kernel 7.0, which got 20 
 over a link of 1 Gbit/s and had one busy CPU: v2.1 and v3.3 read `netp` 16.0 and
 `cpu` 6.5, as the counters of its interface and of its cgroup have them.
 
-*Not checked:* AMD and ARM hosts, which were only simulated (D39); a CPU that goes
-off line, and a suspend; I/O on an array or on a multipath device.
+*Not checked:* AMD and ARM hosts, which were only simulated (D39); a suspend; a CPU
+that goes off line, except in a virtual machine and with events that need no PMU;
+I/O on an array or on a multipath device.
 
 What the counters of v3.3 do to the network load of D40 is in D46.
 

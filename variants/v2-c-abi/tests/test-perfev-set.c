@@ -532,6 +532,17 @@ static void put_online(const char *list)
     }
 }
 
+/* A counter whose readings are what the test writes to wr[0]. */
+static void read_from_test(struct perfev_counter *c)
+{
+    int p[2];
+
+    INTP_EXPECT_EQ(pipe2(p, O_NONBLOCK | O_CLOEXEC), 0);
+    perfev_close(c->fd);
+    c->fd = p[0];
+    wr[0] = p[1];
+}
+
 /* A counter for each CPU: the kernel removes that of a CPU that goes offline,
  * and does not put it back. */
 static void test_cpus_changed(void)
@@ -564,6 +575,15 @@ static void test_cpus_changed(void)
     INTP_EXPECT(!perfev_set_outdated(&s));
     s.v[1].stood = 0.05;
     INTP_EXPECT(perfev_set_outdated(&s));
+    /* It is there, and its time only fell behind: the kernel stops it for a
+     * moment at each change between cgroups that a program counts. */
+    read_from_test(&s.v[1]);
+    s.v[1].now.enabled = 5;
+    count(0, 0, 6, 6);
+    INTP_EXPECT(!perfev_set_outdated(&s));
+    count(0, 0, 5, 5);
+    INTP_EXPECT(perfev_set_outdated(&s));
+    close(wr[0]);
     s.v[1].stood = 0;
 
     /* The memory counters of AMD can start over. */
