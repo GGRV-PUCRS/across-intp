@@ -2,9 +2,10 @@
 
 > **Status: IMPLEMENTED (active variant).** The binary `intp-ebpf-core-cgroup` builds
 > and runs: cgroup-identity gating, the `agg_per_cgroup` map, per-cgroup `netp`
-> (`cgroup_skb`), `blk` (bio blkcg), `cpu`/`llcmr` (cgroup-mode perf), the
-> system-wide `nets` numerator with loader-side byte-share split, and the
-> `schedlat` VM-portable metric under `--portable-metrics`. It is the
+> (`cgroup_skb`), `blk` (bio blkcg), `cpu` (`sched_stat_runtime`), `llcmr`
+> (cgroup-mode perf), the system-wide `nets` numerator with loader-side
+> byte-share split, and the `schedlat` VM-portable metric under
+> `--portable-metrics`. It is the
 > eBPF-native sibling of v2.1 and the per-cgroup sibling of v3.2; the bench
 > harness accepts `v3.3` (`containerun24.sh`, the `container-lxc` env). Sections
 > below give the full specification; where this document still reads as forward
@@ -38,10 +39,13 @@ no cgroup-v2 file or resctrl group exposes per-cgroup.
 - The counter-map aggregation pattern (`agg_global` PERCPU_ARRAY, `agg_zero`
   template) and the once-per-interval userspace poll loop.
 - The probe sites: `net:net_dev_xmit` / `net:netif_receive_skb` (netp),
-  `block:block_rq_issue` / `block_rq_complete` (blk), `sched:sched_switch`
-  (cpu), `irq:softirq_entry` / `softirq_exit` vec 2,3 (nets), two
-  `perf_event` LLC counters (llcmr). mbw/llcocc stay the userspace resctrl
-  hybrid.
+  `block:block_rq_issue` / `block_rq_complete` (blk), `sched:sched_stat_runtime`
+  (cpu), `irq:softirq_entry` / `softirq_exit` vec 2,3 (nets). mbw/llcocc stay
+  the userspace resctrl hybrid.
+- What is not eBPF: `common/` has the cache counters (llcmr), resctrl, the
+  detection of the hardware and the files of `/proc` and of the cgroups. The
+  files are the same in v3, v3.2 and v3.3, and most of them in v2.1 (D45;
+  `ci/tests/test_shared_modules.py` checks it).
 
 **Changed from v3.2:**
 - The filter. v3.2 gates on PID identity --
@@ -66,26 +70,35 @@ its directory in the unified hierarchy. Two halves:
 
 **Userspace -> config map.** Resolve the `--cgroup PATH` to its id with
 `stat(PATH, &st); target_cgid = st.st_ino;` (the kernfs id
-`bpf_get_current_cgroup_id()` returns equals that inode). Also record the
-target's **depth** in the hierarchy (count path components under
-`/sys/fs/cgroup`) for ancestor matching. Push `{target_cgid, target_level}`
-into the `intp_cfg_map`.
+`bpf_get_current_cgroup_id()` returns equals that inode). Push it into the
+`intp_cfg_map`.
 
-**BPF -> gate.** In task context:
+**BPF -> gate.** Take the cgroup that the work belongs to, of a task or of a
+request, and climb from it to the root:
 
 ```c
-/* exact: this task's leaf cgroup IS the target */
-if (bpf_get_current_cgroup_id() == cfg->target_cgid) ...
+/* exact: this leaf cgroup IS the target */
+if (cg->kn->id == cfg->target_cgid) ...
 
 /* hierarchical: the target OR any descendant (whole-container, incl. sub-scopes
- * LXD/systemd create). Compare the ancestor at the target's level. */
-if (bpf_get_current_ancestor_cgroup_id(cfg->target_level) == cfg->target_cgid) ...
+ * LXD/systemd create). */
+for (; cg; cg = parent(cg))
+    if (cg->kn->id == cfg->target_cgid) ...
 ```
+
+`bpf_get_current_ancestor_cgroup_id(level)` would do the same for the current
+task without a loop, and v3.3 used it until D45. But it needs the depth of the
+target in the tree of the kernel, and the path does not tell that depth: inside
+a cgroup namespace, with cgroup v1 next to v2, or below another mount point, the
+two differ, and nothing was measured.
 
 v3.3 uses the **ancestor form** by default so a container's payload cgroup and
 any sub-cgroups it spawns are all attributed -- the continuous, child-inclusive
 property v2.1 gets from `cpu.stat` being hierarchical. The exact form is
-available behind a flag for leaf-only studies.
+available behind a flag for leaf-only studies. It holds for `cpu`, `blk` and
+the metrics from `sched_switch`; the kernel attaches `cgroup_skb` and opens the
+cache counters for a cgroup with all those below it, and the resctrl groups have
+their threads too.
 
 This works directly for the **task-context** probes (cpu via `sched_stat_runtime`, read from the typed task,
 process-context blk submission). The **deferred-context** probes (softirq nets,
@@ -93,22 +106,31 @@ writeback blk) need a different handle -- see §4 and §5, because in softirq
 `bpf_get_current_cgroup_id()` returns the *interrupted* task's cgroup, not the
 work's owner. That asymmetry is the whole story of v3.3.
 
+**A cgroup that is made again.** A service that restarts gets a new cgroup with
+the same path and another id. At each sample the loader looks up the id of the
+path. While there is none, the metrics of the target have no value; when it is
+another one, the loader changes the config map, attaches `cgroup_skb` and opens
+the counters for it, and the next sample is the first with values. Before D45
+the metrics stayed at 0 for the rest of the run.
+
 ## 4. Per-metric attribution
 
 | metric | mechanism in v3.3 | context | continuous? |
 |--------|-------------------|---------|-------------|
 | cpu    | runtime ns at `sched_stat_runtime` (the kernel's own accounting, D27 item 5), keyed by ancestor-cgroup-id of the task | task | yes |
-| blk    | svctm from `block_rq_issue`->`complete`; cgroup from the **bio's blkcg** (`bio->bi_blkg`, read at issue) so writeback is attributed to the owning cgroup, not the flusher kworker; when the target has no io css of its own, the submitter stamped at `block_rq_insert` decides (D25) | mixed | yes |
-| llcmr  | LL$ loads/misses; per-cgroup via `perf_event_open` **cgroup mode** fds (one pair per CPU, as v2.1) OR BPF perf-overflow tagged by current-cgroup-id | task/PMU | yes |
-| netp   | physical NIC bytes; **DECISION (§8.1)** -- keep device-level (as v3.2) or attribute per-cgroup via `cgroup/skb` | softirq | n/a |
+| blk    | svctm from `block_rq_issue`->`complete`; cgroup from the **bio's blkcg** (`bio->bi_blkg`, read at issue) so writeback is attributed to the owning cgroup, not the flusher kworker; when the target has no io css of its own, the submitter stamped at `block_rq_insert` decides (D25). Requests of a loop or multipath device show up again at the disks below: they are summed apart, and the larger sum is `blk` (D45) | mixed | yes |
+| llcmr  | LL$ loads/misses, every one of them; per-cgroup via `perf_event_open` **cgroup mode** fds (one pair per CPU, the code of v2.1) | PMU, no BPF | yes |
+| netp   | bytes of the cgroup's sockets via `cgroup/skb`, without those over loopback, which no link carries (D45); device-level kept as `netp_dev` (§8.1) | softirq | yes |
 | nets   | softirq CPU time in NET_TX/NET_RX; **per-cgroup via skb cgroup id + a cost model (§5)** -- the headline capability | softirq | yes |
 | mbw    | resctrl MBM mon_group (RDT hardware; *not* eBPF) -- same as v2.1 | userspace | re-scanned* |
 | llcocc | resctrl LLC-occupancy mon_group (RDT hardware; *not* eBPF) -- same as v2.1 | userspace | re-scanned* |
 
-\* At every sample `resctrl_rescan_cgroup`, as in v2.1, makes the mon_group hold
-the threads that `cgroup.threads` lists for the cgroup and the ones below it,
-and no others (D34). True hardware continuity would need RDT features unrelated
-to eBPF.
+\* At every sample `resctrl_target_group_rescan()`, the code of v2.1, makes the
+mon_groups hold the threads that `cgroup.threads` lists for the cgroup and the
+ones below it, and no others (D34). There is one group in each control group
+that has such a thread, so that the limits of that control group stay (D45), and
+a sample in which a thread was out of them has no value. True hardware
+continuity would need RDT features unrelated to eBPF.
 
 **Reading:** cpu/blk/llcmr reach **parity** with v2.1's continuity (eBPF adds
 sub-interval resolution and, for blk, a real svctm/queue-depth signal that
@@ -141,7 +163,9 @@ Two ingredients:
    ```
 
    `bytes_total` is what all network devices of the host send and receive,
-   loopback included (D42).
+   loopback included (D42). `nets_systemwide` is the time of all CPUs together
+   here, so it can be more than the interval; only the product ends at 100 %
+   (D45).
 
    This is an explicit, validatable approximation (per-packet cost is roughly
    uniform within an interval at steady state). The alternative -- bracketing
@@ -156,7 +180,7 @@ share is known by construction.
 ## 6. Aggregation maps
 
 ```c
-struct intp_counters { /* unchanged from v3.2: netp/nets/blk/llcmr/cpu fields */ };
+struct intp_counters { /* as in v3.2, plus loopback, schedlat and blk_above fields */ };
 
 struct { __uint(type, BPF_MAP_TYPE_PERCPU_ARRAY);  __uint(max_entries, 1);
          __type(key, __u32);  __type(value, struct intp_counters); } agg_global;   /* host-wide totals (nets_systemwide, bytes_total) */
@@ -168,8 +192,8 @@ struct { __uint(type, BPF_MAP_TYPE_HASH);  __uint(max_entries, 1024);
 Single-target runs (`--cgroup` once) only need `target_cgid` + `agg_global`;
 `agg_per_cgroup` generalizes to "attribute every cgroup at once" (the IADA
 whole-node view) without a probe rewrite -- the gate becomes "look up / create
-the slot for `bpf_get_current_ancestor_cgroup_id(level)`" instead of comparing
-to one id. Lazy slot creation seeds from `agg_zero`, exactly as v3.2's
+the slot for the cgroup or one above it" instead of comparing to one id. Lazy
+slot creation seeds from `agg_zero`, exactly as v3.2's
 `agg_per_pid_slot()`.
 
 ## 7. v2.1 vs v3.3 -- honest comparison
@@ -178,7 +202,7 @@ to one id. Lazy slot creation seeds from `agg_zero`, exactly as v3.2's
 |--------|-------------------------------------------|-----------------------------------|----------------|
 | cpu    | per-cgroup continuous (`cpu.stat`)        | per-cgroup continuous             | parity (+ sub-interval) |
 | blk    | per-cgroup continuous (`io.stat` bytes)   | per-cgroup (bio blkcg -> svctm)   | + queue-depth/svctm signal |
-| llcmr  | per-cgroup (`perf` cgroup mode)           | per-cgroup (same / BPF sampled)   | parity |
+| llcmr  | per-cgroup (`perf` cgroup mode)           | per-cgroup (same code)            | parity |
 | mbw    | per-cgroup, re-scanned (resctrl mon_group)| per-cgroup, re-scanned (resctrl)  | parity (RDT, not eBPF) |
 | llcocc | per-cgroup, re-scanned (resctrl mon_group)| per-cgroup, re-scanned (resctrl)  | parity (RDT) |
 | netp   | per-container via **netns** (`/proc/<pid>/net/dev`); host-net/shared-netns -> system-wide | per-cgroup via `cgroup/skb` (socket-exact; shared-netns/host-net too) | generalizes v2.1's netns path |
@@ -255,10 +279,10 @@ gives the ground-truth `nets` share by construction). Real multi-container
 nodes are the same machinery with the node as the "machine".
 
 ### 8.3 continuous mbw/llcocc
-v2.1 and v3.3 bring the resctrl mon_group up to date from `cgroup.threads` at
-every sample (`resctrl_rescan_cgroup`; D27 item 9, D34). What a member starts
-in between inherits its RMID. The only residual gap is a task that enters the
-cgroup from outside and exits before the next sample.
+v2.1 and v3.3 bring the resctrl mon_groups up to date from `cgroup.threads` at
+every sample (`resctrl_target_group_rescan()`; D27 item 9, D34, D45). What a
+member starts in between inherits its RMID. The only residual gap is a task that
+enters the cgroup from outside and exits before the next sample.
 
 ## 9. Harness wiring (thin -- already stubbed)
 
@@ -275,9 +299,9 @@ cgroup from outside and exits before the next sample.
 
 ## 10. Kernel and privilege requirements
 
-- **Kernel >= 5.8**: `bpf_get_current_cgroup_id` (4.18) and
-  `bpf_get_current_ancestor_cgroup_id` (5.6) predate it, but cgroup-mode perf
-  and stable cgroup-v2 unified semantics align v3.3 with v2.1's floor.
+- **Kernel >= 5.8**: `bpf_get_current_cgroup_id` (4.18) predates it, but
+  cgroup-mode perf and stable cgroup-v2 unified semantics align v3.3 with v2.1's
+  floor.
   `cgroup/skb` is old (4.10); `bpf_sk_storage` is 5.2.
 - **BTF** (`/sys/kernel/btf/vmlinux`) for CO-RE, as v3 / v3.2.
 - **Privilege**: `CAP_BPF` + `CAP_PERFMON` (or root); attaching `cgroup/skb`
@@ -294,11 +318,11 @@ by a code path:
   `availability.tsv` as structurally unsupported -- never a faked 0 the cross-env
   layer could read as measured-zero ("do not fake it").
 - **`llcmr` architectural fallback.** The model-specific LL-read perf events are
-  not virtualized under the guest vPMU even with `pmu=on`. v3.3 probes the LL
-  event on cpu 0 and, if it cannot open, switches all CPUs to the **architectural**
-  `PERF_COUNT_HW_CACHE_REFERENCES`/`_MISSES` events (virtualized, and matched
-  against the W4 ground-truth); the BPF side scales by the raised `sample_period`
-  so counts stay correct. bare/host keeps the LL events, where the probe succeeds.
+  not virtualized under the guest vPMU even with `pmu=on`. Where they cannot be
+  opened, v3.3 uses the **architectural** `PERF_COUNT_HW_CACHE_REFERENCES`/`_MISSES`
+  events on all CPUs (virtualized, and matched against the W4 ground-truth).
+  bare/host keeps the LL events. Without a vPMU these counters can be there and
+  stand still, so `llcmr` has no value then (D45).
 
 The canonical 7-metric contract is held intact across every environment. The
 dimensions RDT cannot fill in the guest are instead covered by a separate,
@@ -342,5 +366,5 @@ canonical columns, so the ABI the IADA classifier consumes is unchanged.
 - v2.1 c-abi-cgroup (stable-ABI sibling): `variants/v2.1-c-abi-cgroup/DESIGN.md`
 - Paper-#1 v2-vs-v3.2 system-wide comparison: `METRICS-ALIGNMENT.md`,
   `docs/V3-OVERHEAD-FINDINGS.md`
-- cgroup-skb / `bpf_skb_cgroup_id` / `bpf_get_current_ancestor_cgroup_id`:
-  kernel `Documentation/bpf/` and `bpf-helpers(7)`
+- cgroup-skb / `bpf_skb_cgroup_id`: kernel `Documentation/bpf/` and
+  `bpf-helpers(7)`
