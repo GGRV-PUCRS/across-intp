@@ -43,6 +43,7 @@
 
 static struct {
     int      open;          /* this descriptor is one of our events */
+    int      clock;         /* it counts nothing: perfev.c has its time */
     int      misses;        /* else references or loads */
     pid_t    pid;
     int      cpu;
@@ -57,8 +58,8 @@ static int is_miss(const struct perf_event_attr *a)
     switch (a->type) {
     case PERF_TYPE_HW_CACHE:
         return (int)(a->config >> 16) == PERF_COUNT_HW_CACHE_RESULT_MISS;
-    case PERF_TYPE_RAW:         /* Intel, ARM: raw_table in llcmr.c */
-        return a->config == 0x412E || a->config == 0x37;
+    case PERF_TYPE_RAW:         /* RAW_MISSES in llcmr.c */
+        return a->config == 0x412E;
     default:
         return a->config == PERF_COUNT_HW_CACHE_MISSES;
     }
@@ -89,6 +90,7 @@ long syscall(long number, ...)
     int fd = open("/dev/null", O_RDONLY | O_CLOEXEC);
     if (fd < 0 || fd >= MAX_FD) { errno = EMFILE; return -1; }
     ev[fd].open   = 1;
+    ev[fd].clock  = a->type == PERF_TYPE_SOFTWARE;
     ev[fd].misses = is_miss(a);
     ev[fd].pid    = pid;
     ev[fd].cpu    = cpu;
@@ -130,7 +132,14 @@ ssize_t read(int fd, void *buf, size_t n)
 static int n_open(void)
 {
     int n = 0;
-    for (int i = 0; i < MAX_FD; i++) n += ev[i].open;
+    for (int i = 0; i < MAX_FD; i++) n += ev[i].open && !ev[i].clock;
+    return n;
+}
+
+static int n_clocks(void)
+{
+    int n = 0;
+    for (int i = 0; i < MAX_FD; i++) n += ev[i].open && ev[i].clock;
     return n;
 }
 
@@ -238,20 +247,24 @@ static metric_t *start(metric_t *m, const char *id)
     return strcmp(m->active->backend_id, id) == 0 ? m : NULL;
 }
 
-/* Whether starting `m` with `backend` puts a warning about it on stderr, the
- * only place where a reader of the TSV can see it. */
-static int warns(metric_t *m, const char *backend)
+/* Whether the profiler has a note about `m` with `backend` when it starts. On
+ * stderr is the only place where a reader of the TSV can see it. */
+static int notes(metric_t *m, const char *backend, const char *what)
 {
-    char  line[256] = "", want[64];
-    int   saved = dup(2);
-    FILE *f = freopen("/tmp/stderr", "w+", stderr);
+    char  text[1024] = "", want[64];
     int   ok = start(m, backend) != NULL;
-    if (f) { rewind(f); (void)!fgets(line, sizeof(line), f); }
-    dup2(saved, 2);
+    FILE *f = fmemopen(text, sizeof(text), "w");
+    if (!f) return 0;
+    intp_print_caveats(f, &m, 1, NULL, 0);
+    fclose(f);
     metric_cleanup(m);
-    snprintf(want, sizeof(want), "warning: %s: ", m->metric_name);
-    return ok && strstr(line, want) != NULL;
+    snprintf(want, sizeof(want), "note: %s: %s", m->metric_name, what);
+    return ok && strstr(text, want) != NULL;
 }
+
+#define A_GUESS    "100 % is a guess"
+#define LOWER      "not of the last-level cache"
+#define GENERIC    "from the generic cache events"
 
 static int test_target_threads(void)
 {
@@ -283,8 +296,9 @@ static int check_process(const char *llcmr_backend)
     count(tids[5], -1, 1000, 250);
     count(tids[69], -1, 1000, 250);
     ASSERT(fabs(sample(mr) - 25.0) < 0.01);
+    ASSERT(n_clocks() == N_THREADS + 1);
     metric_cleanup(mr);
-    ASSERT(n_open() == 0);
+    ASSERT(n_open() == 0 && n_clocks() == 0);
 
     metric_t *bw = start(metric_membw_est(), "perf_hwcache");
     ASSERT(bw != NULL);
@@ -364,11 +378,13 @@ static int check_cpus(const char *llcmr_backend, const char *membw_backend)
     count(0, 3, 1000, 250);
     ASSERT(fabs(sample(mr) - 25.0) < 0.01);
 
-    /* A counter that cannot be read is left out, not taken as 0. */
+    /* With a counter that cannot be read there is no value: the others are
+     * not the target. The next sample has the time of both. */
     read_fails_on_cpu = 3;
     count(0, 0, 1000, 500);
-    ASSERT(fabs(sample(mr) - 50.0) < 0.01);
+    ASSERT(isnan(sample(mr)));
     read_fails_on_cpu = -1;
+    ASSERT(fabs(sample(mr) - 50.0) < 0.01);
     metric_cleanup(mr);
     ASSERT(start(bw, membw_backend) != NULL);
     ASSERT(n_open() == 3 && !on_cpu(2));
@@ -568,8 +584,8 @@ static int fake_dmidecode(int dimms)
     char line[128];
     sandbox_mkdir("/tmp/bin");
     snprintf(line, sizeof(line), "#!/bin/sh\nfor i in $(seq 1 %d); do "
-             "echo 'Size: 32 GB'; done\necho 'Configured Memory Speed: 3200 MT/s'\n",
-             dimms);
+             "echo 'Size: 32 GB'; echo 'Configured Memory Speed: 3200 MT/s'; "
+             "done\n", dimms);
     if (sandbox_write("/tmp/bin/dmidecode", line) != 0) return -1;
     setenv("PATH", "/tmp/bin:/usr/bin:/bin", 1);
     return chmod("/tmp/bin/dmidecode", 0755);
@@ -586,9 +602,9 @@ static int test_amd_ceiling(void)
     ASSERT(detect_memory_bandwidth_max_bps() == 16 * channel);
     ASSERT(fake_dmidecode(32) == 0);
     ASSERT(detect_memory_bandwidth_max_bps() == 16 * channel);
-    ASSERT(!warns(metric_mbw(), "perf_amd_df"));
+    ASSERT(!notes(metric_mbw(), "perf_amd_df", A_GUESS));
     ASSERT(fake_dmidecode(0) == 0);
-    ASSERT(warns(metric_mbw(), "perf_amd_df"));
+    ASSERT(notes(metric_mbw(), "perf_amd_df", A_GUESS));
     return 0;
 }
 
@@ -600,7 +616,7 @@ static int test_ryzen_ceiling(void)
     pmu("amd_df", "0\n", NULL, NULL);
     ASSERT(fake_dmidecode(4) == 0);
     ASSERT(detect_memory_bandwidth_max_bps() == 2 * 3200L * 1000 * 1000 * 8);
-    ASSERT(!warns(metric_mbw(), "perf_amd_df"));
+    ASSERT(!notes(metric_mbw(), "perf_amd_df", A_GUESS));
     return 0;
 }
 
@@ -613,10 +629,10 @@ static int test_arm_ceiling(void)
     sandbox_write(PMUS "/arm_cmn_0/format/type", "config:0-15\n");
     sandbox_write(PMUS "/arm_cmn_0/format/eventid", "config:16-26\n");
     ASSERT(fake_dmidecode(16) == 0);
-    ASSERT(warns(metric_mbw(), "perf_arm_cmn"));
+    ASSERT(notes(metric_mbw(), "perf_arm_cmn", A_GUESS));
     intp_target_t t = { .mem_bw_max_bps_override = 128000000 };
     intp_target_set(&t);
-    ASSERT(!warns(metric_mbw(), "perf_arm_cmn"));
+    ASSERT(!notes(metric_mbw(), "perf_arm_cmn", A_GUESS));
     return 0;
 }
 
@@ -689,29 +705,11 @@ static int test_amd_cache(void)
         intp_target_set(&t);
         ASSERT(cache_status("cgroup") == METRIC_STATUS_DEGRADED);
         ASSERT(!has_membw_est("membw_cgroup"));
-        ASSERT(warns(metric_llcmr(), "cgroup"));
+        ASSERT(notes(metric_llcmr(), "cgroup", LOWER));
         t.cgroup_path = NULL;
         intp_target_set(&t);
-        ASSERT(warns(metric_llcmr(), "perf_hwcache"));
+        ASSERT(notes(metric_llcmr(), "perf_hwcache", LOWER));
     }
-    return 0;
-}
-
-/* The kernel opens a raw event that an ARM CPU does not have, and it stays 0:
- * llcmr read 0. In sysfs are those that the CPU has. */
-static int check_arm_raw(metric_t *mr)
-{
-    intp_target_t t = { .n_pids = 0 };
-    intp_target_set(&t);
-    ASSERT(sandbox_dir(PMUS) == 0);
-    pmu("armv8_pmuv3_0", "0-3\n", "l1d_cache", "event=0x0004\n");
-    ASSERT(start(mr, "perf_raw") == NULL && n_open() == 0);
-    sandbox_write(PMUS "/armv8_pmuv3_0/events/ll_cache_rd", "event=0x0036\n");
-    ASSERT(start(mr, "perf_raw") == NULL && n_open() == 0);
-    sandbox_write(PMUS "/armv8_pmuv3_0/events/ll_cache_miss_rd", "event=0x0037\n");
-    ASSERT(start(mr, "perf_raw") != NULL);
-    ASSERT(with_config(0x36) == n_open() / 2 && with_config(0x37) == n_open() / 2);
-    metric_cleanup(mr);
     return 0;
 }
 
@@ -731,7 +729,11 @@ static int test_arm_cache(void)
         ASSERT(cache_status("cgroup") == status);
         ASSERT(has_membw_est("membw_cgroup") == !no_ll_events);
     }
-    return check_arm_raw(metric_llcmr());
+
+    /* The kernel opens a raw event that an ARM CPU does not have, and it stays
+     * 0: llcmr read 0. The first backend has those that the CPU has. */
+    ASSERT(cache_status("perf_raw") == -1);
+    return 0;
 }
 
 /* Those of a KVM guest on Intel are of the last level. */
@@ -742,7 +744,12 @@ static int test_intel_guest_cache(void)
     intp_target_set(&t);
     no_ll_events = 1;
     ASSERT(cache_status("perf_hwcache") == METRIC_STATUS_OK);
-    ASSERT(has_membw_est("perf_hwcache") && !warns(metric_llcmr(), "perf_hwcache"));
+    ASSERT(has_membw_est("perf_hwcache"));
+    ASSERT(!notes(metric_llcmr(), "perf_hwcache", LOWER));
+    ASSERT(notes(metric_llcmr(), "perf_hwcache", GENERIC));
+    no_ll_events = 0;
+    ASSERT(!notes(metric_llcmr(), "perf_hwcache", GENERIC));
+    ASSERT(notes(metric_llcmr(), "perf_raw", GENERIC));
     return 0;
 }
 

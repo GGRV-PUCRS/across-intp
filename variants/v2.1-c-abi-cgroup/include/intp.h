@@ -19,6 +19,11 @@
 #include <sys/types.h>
 
 #define INTP_MAX_BACKENDS_PER_METRIC 4
+/* Stands for a process that has ended, as another one can get its ID: the IDs
+ * of the kernel stay below. Not INT_MAX, of which clock_getcpuclockid() makes
+ * the clock of the caller. */
+#define INTP_NO_PID 4194305
+
 #define INTP_MAX_PIDS                4096    /* processes of a target (D34) */
 #define INTP_MAX_TIDS                16384   /* per-TID portable metrics (C38) */
 #define INTP_VERSION                 "v2.1-0.1"
@@ -45,7 +50,11 @@ typedef struct {
     struct backend   *backends[INTP_MAX_BACKENDS_PER_METRIC];   /* primary first */
     int               n_backends;
     struct backend   *active;                                   /* selected at probe time */
-    double            base_at;                                  /* when it took its baseline */
+    double            base_at;       /* when it took its baseline, ...        */
+    ino_t             base_cgroup;   /* ... and of which cgroup; 0 for one
+                                      * that does not measure the target's    */
+    int               closed;        /* it is to be opened at the next sample */
+    double            last;          /* what it read last; NAN for no value   */
 } metric_t;
 
 #endif /* INTP_H */

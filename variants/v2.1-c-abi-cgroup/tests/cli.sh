@@ -84,7 +84,7 @@ while :; do
 done > /dev/null &
 off=()
 for m in netp nets mbw llcmr llcocc; do off+=(--disable-metric $m); done
-"$1" --interval 0.5 --duration 0.5 --output json "${off[@]}" |
+"$1" --interval 0.5 --duration 0.5 --output json "${off[@]}" 2> /dev/null |
     sed -n 's/.*"blk":{"v":\([0-9]*\)\..*/\1/p;q'
 kill $(jobs -p)
 EOF

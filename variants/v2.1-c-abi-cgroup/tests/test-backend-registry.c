@@ -51,7 +51,7 @@ typedef struct {
 } expected_order_t;
 
 static const expected_order_t EXPECTED[] = {
-    { "netp",   4, { "tap", "cgroup", "sysfs", "procfs" } },
+    { "netp",   4, { "tap", "cgroup", "procfs", "sysfs" } },
     { "nets",   2, { "procfs_softirq", "procfs_throughput" } },
     { "blk",    3, { "cgroup", "diskstats", "sysfs" } },
     { "mbw",    4, { "perf_uncore_imc", "perf_amd_df",

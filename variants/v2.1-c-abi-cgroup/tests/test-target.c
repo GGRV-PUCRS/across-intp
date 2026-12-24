@@ -8,15 +8,15 @@
  *   - a target that does not exist, or that /proc hides, is refused (D34)
  *   - a process that a list names twice counts once (D34)
  *   - a cgroup is the processes of its whole subtree (D34)
- *   - the names of network interfaces and block devices (D34)
+ *   - the names of block devices (D34)
  */
 
 #include "backend.h"
 #include "intp.h"
+#include "netp.h"
 #include "sandbox.h"
 
 #include <errno.h>
-#include <net/if.h>
 #include <pthread.h>
 #include <stdio.h>
 #include <string.h>
@@ -218,12 +218,6 @@ static int test_hidden(void)
 
 static int test_names(void)
 {
-    char buf[IF_NAMESIZE];
-    ASSERT(intp_iface_name("lo", buf) == buf && strcmp(buf, "lo") == 0);
-    ASSERT(intp_iface_name("no-such-iface", buf) == NULL);
-    ASSERT(intp_iface_name("lo-with-a-name-too-long", buf) == NULL);
-    ASSERT(intp_iface_name("", buf) == NULL);
-
     ASSERT(sandbox_dir("/dev") == 0 && sandbox_dir("/sys/class") == 0);
     sandbox_mkdir("/sys/class/block/sda");
     sandbox_mkdir("/sys/class/block/dm-0");

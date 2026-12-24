@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# T2 (C38, D42): a value of v2.1's schedlat and psp is right, or it is not there.
+# T2 (C38, D42, D45): a value of v2.1's schedlat and psp is right, or it is not there.
 #
 # /proc has nothing of a thread that has ended, so a sample in which such
 # threads used more than 5 % of the CPU time of the target has no value. Four
@@ -73,7 +73,7 @@ def read(name, metric):
 for n, life in enumerate(lives):
     label = ("as long as the test", f"{life} ms", f"{life} ms")[n]
     for tgt in ("cg", "pid"):
-        said = open(f"{work}/{tgt}-{life}.err").read().count("threads that have ended")
+        said = open(f"{work}/{tgt}-{life}.err").read().count("threads of the target ended, joined or left")
         if said != (n > 0):
             fail(f"{tgt}, life {label}: {said} messages")
         for metric in ("schedlat", "psp"):
