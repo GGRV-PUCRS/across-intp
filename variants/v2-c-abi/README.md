@@ -35,6 +35,11 @@ Per-PID monitoring, JSON line-delimited output:
 
     sudo ./intp-c-abi --pids 1234,5678 --output json
 
+`--cgroup PATH` takes the processes that a cgroup and those below it have at
+that moment. It does not follow the cgroup (v2.1 does): a process that enters it
+later is not measured. What a process of the target starts later is in `llcmr`,
+`membw_est`, `mbw` and `llcocc`, and in no other metric.
+
 Prometheus exposition (intended for `textfile_collector`):
 
     sudo ./intp-c-abi --output prometheus --duration 1
@@ -52,13 +57,19 @@ banner declares which backend each column came from.
 `--output prometheus` writes the standard text exposition format with
 labels `metric`, `backend`, `status`.
 
+When it starts, the profiler says on stderr which values are not what their
+column seems to say, in lines that begin with `note:`: those of the whole host
+although there is a target, those whose 100 % is a guess, and those that go by
+the clock tick of the kernel (D45). The lines that begin with `warning:` are
+about something that went wrong, such as a target that has ended.
+
 ## Privileges
 
 | capability                               | what it unlocks                       |
 |------------------------------------------|---------------------------------------|
 | no privileges                            | netp, nets, blk, cpu (system-wide)    |
-| `CAP_PERFMON` (kernel 5.8+) or root      | llcmr per-PID via PERF_TYPE_HW_CACHE  |
-| root + `perf_event_paranoid <= -1`       | mbw via uncore IMC / AMD DF / ARM CMN |
+| `CAP_PERFMON` (kernel 5.8+) or root      | llcmr and membw_est (perf events)     |
+| the same, or `perf_event_paranoid <= -1` | mbw via uncore IMC / AMD DF / ARM CMN |
 | root (or CAP_SYS_ADMIN)                  | resctrl mon_groups (mbw + llcocc)     |
 
 The binary degrades gracefully: every metric whose backend cannot be
@@ -71,8 +82,8 @@ banner naming `none` for that column.
 |-----------------------------|------|------|------|--------------------------------|--------|----------|------|
 | Intel Xeon (RDT)            | full | dgrd | full | imc \* / resctrl               | full   | resctrl  | full |
 | Intel Consumer (no RDT)     | full | dgrd | full | imc \* / none                  | full   | proxy    | full |
-| AMD EPYC Rome+ (resctrl)    | full | dgrd | full | amd_df \* (to Zen 3) / resctrl | none   | resctrl  | full |
-| AMD EPYC pre-Rome           | full | dgrd | full | amd_df \* / none               | none   | none     | full |
+| AMD EPYC Rome+ (resctrl)    | full | dgrd | full | amd_df \* (to Zen 3) / resctrl | dgrd   | resctrl  | full |
+| AMD EPYC pre-Rome           | full | dgrd | full | amd_df \* / none               | dgrd   | proxy    | full |
 | ARM Neoverse + MPAM (6.19+) | full | dgrd | full | arm_cmn \* / resctrl           | full   | resctrl  | full |
 | ARM Neoverse (no MPAM)      | full | dgrd | full | arm_cmn \* / none              | full   | proxy    | full |
 | VM with PMU passthrough     | full | dgrd | full | varies                         | full   | varies   | full |
@@ -82,7 +93,7 @@ banner naming `none` for that column.
 
 `full` = primary backend; `dgrd` = degraded (always for nets, see
 DESIGN.md); `proxy` = llcocc derived from llcmr (directional only);
-`*` = needs CAP_SYS_ADMIN or `perf_event_paranoid <= -1`. `a / b` = of the
+`*` = needs CAP_PERFMON or `perf_event_paranoid <= -1`. `a / b` = of the
 whole host / of a process or cgroup.
 
 ## Forcing or disabling a backend (for experiments)
