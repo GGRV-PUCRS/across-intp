@@ -34,7 +34,8 @@ safety boundary and the toolchain weight.
   aggregation semantics become tangled. Per-metric scripts are
   independently testable and debuggable.
 - **Structured JSON output.** Each `.bt` script emits one record per
-  interval on stdout: `{"metric":"<name>", "ts":<ns>, <counters...>}`.
+  interval on stdout: `{"metric":"<name>", "total_ns":<ns>, <counters...>}`.
+  The rates go by `total_ns`, the time that the record covers.
   The counters are per-CPU aggregations (`sum()`, `count()`), printed
   with `print()` as `@<counter>: <N>` lines just before the JSON line,
   because bpftrace before 0.21 cannot read an aggregation in `printf`;
@@ -44,15 +45,29 @@ safety boundary and the toolchain weight.
   simple counters.
 - **Tracepoints preferred over kprobes.** Tracepoints are stable across
   kernel versions; kprobes on internal functions break on upgrade.
-- **`interval:s:1` for periodic emission.** Matches IntP's 1-second
-  reporting cadence without the aggregator needing to poll bpftrace.
+- **`interval:ms:$1` for periodic emission.** The scripts get `--interval`
+  as their first parameter, so each row has a record of its own, and the
+  aggregator does not need to poll bpftrace. Until D45 they always wrote one
+  record per second: with a longer interval the rates were too low, and with
+  a shorter one too high.
+- **Softirqs are paired by CPU.** Until D45 `nets.bt` paired the entry and the
+  exit of a softirq by thread. The idle task is thread 0 on every CPU, so
+  softirqs on several idle CPUs lost the starts of each other. With six UDP
+  flows spread over idle CPUs, `nets` read 13 to 17 % too low.
+- **Loop and multipath devices are left out of `blk`.** Their requests show
+  up again at the disks below.
 
 ## Orchestrator design
 
 - **Python, not C.** The orchestrator is I/O-bound (reading JSON
   streams, polling files). C would add complexity without perf benefit.
-- **Threaded.** One reader thread per bpftrace FIFO plus one resctrl
-  polling thread. The main loop only emits rows.
+- **Threaded.** One reader thread per bpftrace FIFO. The main loop takes the
+  records that came since the last row, each one once, reads resctrl and
+  emits the row.
+- **No value is not 0.** What was not measured is `--`, as in the other
+  variants. Until D45 it was 0.
+- **CPU ticks.** The kernel brings the CPU time of what runs up to date at its
+  clock tick. What an interval gets in excess is of the next one.
 - **Byte-compatible output.** Seven integer percentages, tab-separated,
   zero-padded to two digits -- same as V0/V1/V2 for IADA integration.
 
@@ -61,7 +76,7 @@ safety boundary and the toolchain weight.
 | Metric | V0 (SystemTap)                               | V3.1 (bpftrace)                                    | Fidelity               |
 |--------|----------------------------------------------|--------------------------------------------------|------------------------|
 | netp   | `tracepoint:net:*` accumulators              | `tracepoint:net:*` accumulators                  | Equivalent             |
-| nets   | `__dev_queue_xmit` / `napi_complete_done`    | `net:net_dev_start_xmit` / `napi:napi_poll.work` | Approximation          |
+| nets   | `__dev_queue_xmit` / `napi_complete_done`    | `irq:softirq_entry/_exit` of NET_TX and NET_RX   | Softirq time instead   |
 | blk    | `block:block_rq_issue/_complete`             | Same tracepoints                                 | Equivalent             |
 | cpu    | `timer.profile` samples of the tracked tids  | `sched:sched_stat_runtime` sum (D27 item 5)           | Same quantity          |
 | llcmr  | `perf_event` counters (exact)                | `hardware:cache-{refs,misses}:10000` (sampled)   | Sampled, converges     |
@@ -74,10 +89,8 @@ safety boundary and the toolchain weight.
   chosen as 10,000 here); the ratio cancels the period out but jitters
   more than V2's exact counting. Acceptable for interference detection;
   for exact ratios prefer V2/V3.
-- **nets service time:** `napi:napi_poll` exposes `args->work` as a
-  proxy for RX stack time, and `net:net_dev_start_xmit ->
-  net:net_dev_xmit` approximates TX service. Absolute values diverge
-  slightly from V0, but the *trend* (utilization shape) tracks closely.
+- **nets service time:** the time in the NET_TX and NET_RX softirqs, as in
+  V3 (`scripts/nets.bt` says why not the probes of V0).
 - **All other metrics:** event-driven and equivalent to V0.
 
 ## Overhead analysis
@@ -91,11 +104,11 @@ safety boundary and the toolchain weight.
 
 ## Per-PID vs system-wide
 
-- Default is system-wide: bpftrace scripts run without filter arguments.
-- Per-PID mode (`--pid 1234`): the orchestrator passes the PID to the
-  resctrl mon_group. Fine-grained per-PID guards inside bpftrace scripts
-  can be added via `if (pid == $1) { ... }` when needed; they are
-  omitted by default to keep overhead low.
+- Default is system-wide: bpftrace scripts run without filter arguments, and
+  `mbw`/`llcocc` add up every control group of resctrl.
+- Per-PID mode (`--pid 1234`): only `mbw` and `llcocc` follow the PID, through
+  a resctrl mon_group. The scripts have no filter, so the other metrics stay
+  system-wide, which a note says at the start.
 
 ### Pre-existing fork tree (resctrl mon_group setup)
 
@@ -107,21 +120,33 @@ startup) finish their fork tree before the profiler attaches, so writing
 only the parent PID into `tasks` leaves every stressor untracked and
 both `mbw` and `llcocc` read zero.
 
-`ResctrlReader.setup()` walks `/proc/<pid>/task/<tid>/children` for each
-target PID and assigns the entire transitive fork tree to the mon_group
-in one pass. New forks after this point inherit the group through the
-normal kernel path; the only window where a child can escape is one that
-forks *and* exits between profiler attach and the descendant walk
-completing -- a race we accept since by the time we sample, the
-short-lived child's metrics are already gone.
+`ResctrlReader` walks `/proc/<pid>/task/<tid>/children` from the target
+PID and assigns the entire transitive fork tree to the mon_group, with every
+thread of each process: until D45 only the main thread of each went in. New
+forks after this point inherit the group through the normal kernel path. The
+walk is repeated at each sample. When it finds a thread outside of the group,
+what that did there is not in the counters, and the sample has no `mbw` and no
+`llcocc`.
+
+### Several profilers and control groups
+
+A thread is in one mon_group at a time, and only in one of its own control
+group. The rules are those of the C variants (`src/resctrl.c` of v2.1), and so
+are the names of the groups:
+
+- each run has mon_groups of its own (`intp_v2_rdt_<pid>_ns<namespace>`), one in
+  each control group with a thread of the target, and holds a lock on them;
+- a thread that another running IntP measures stays there, and there is no
+  value meanwhile;
+- groups that ended runs left are removed at the start.
 
 ## Comparison with V2 (hybrid-procfs)
 
 - V2 polls kernel counters; V3.1 captures events.
 - V2 has lower 1-second overhead; V3.1 captures sub-second bursts.
 - V2 has no framework dependency; V3.1 depends on bpftrace.
-- Both reuse resctrl for hardware metrics, so they report identical
-  `mbw`/`llcocc` under the same workload.
+- Both reuse resctrl for hardware metrics, by the same rules, so they report
+  the same `mbw`/`llcocc` under the same workload.
 
 ## When to choose V3.1
 
