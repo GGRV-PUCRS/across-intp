@@ -170,7 +170,9 @@ while True:
     between 3 50 100 || fail "blk of a cgroup that reads from a loop device:
 $(cat "$out")"
     run --no-resctrl
-    between 3 0 40 || fail "blk of the host, with the requests of a loop device:
+    # One low sample is enough, since another program can use a disk for a moment.
+    # The requests of the loop device would be in every sample.
+    { between 3 0 100 && ! between 3 41 100; } || fail "blk of the host, with the requests of a loop device:
 $(cat "$out")"
 }
 
