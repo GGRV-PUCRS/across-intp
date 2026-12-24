@@ -70,7 +70,7 @@ static void usage(const char *p)
         "Target selection:\n"
         "  --pids PID[,PID...]     monitor specific PIDs (default: system-wide)\n"
         "  --comm NAME             monitor processes by command name\n"
-        "  --cgroup PATH           monitor a cgroup v0.1 path\n"
+        "  --cgroup PATH           monitor a cgroup v2 path\n"
         "  --target-container PATH cgroup path of a container tenant (alias of --cgroup)\n"
         "  --target-vm IFACE       VM target: host tap/vnet iface for netp; scope the\n"
         "                          other 6 metrics via --cgroup <qemu scope>\n"
