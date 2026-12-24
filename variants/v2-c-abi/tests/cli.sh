@@ -71,6 +71,8 @@ test_first_interval()
         return
     fi
     first=$(unshare -rm bash -s "$BIN" << 'EOF'
+# None of the disks of this host, one of which can have the name of ours.
+mount -t tmpfs none /sys/class/block || exit
 mount -t tmpfs none /mnt && mkfifo /mnt/disk /mnt/stat &&
     mount --bind /mnt/disk /proc/diskstats && mount --bind /mnt/stat /proc/stat || exit
 # A reader closes the FIFO before the next one is served.
