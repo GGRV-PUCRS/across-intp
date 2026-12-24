@@ -27,8 +27,9 @@ nanosleep once per interval.
 | Userspace loop            | `ring_buffer__poll` continuous              | `clock_nanosleep` 1 Hz + map read                 |
 | Per-event introspect      | yes (`--trace`)                             | no (removed)                                      |
 | Ordering                  | MPSC FIFO per producer                      | not applicable                                    |
-| Probe set                 | netp/nets/blk/cpu/llcmr                     | same                                              |
-| Resctrl integration       | resctrl mon_group, mbw/llcocc               | same + `mbw_raw_mbps` diagnostic column           |
+| Probe set                 | netp/nets/blk/cpu                           | same                                              |
+| Cache counters            | `perf_event`, llcmr                         | same + `membw_est` (`--portable-metrics`)         |
+| Resctrl integration       | resctrl mon_groups, mbw/llcocc              | same + `mbw_raw_mbps` diagnostic column           |
 | Min kernel                | 5.8 (BTF + CO-RE)                           | 5.8 (no change; same map types as ebpf-ring)      |
 | Per-PID attribution       | hash `descendant_tgids` + filter            | same machinery, plus per-TGID counter slot        |
 
@@ -39,6 +40,30 @@ Trade-offs accepted by design:
 
 These costs were judged worthwhile for the structural removal of the
 amplification mechanism, per paper §III-A.
+
+## Target
+
+`--pids` measures these processes, what they have started, and what they start
+from then on. `--cgroup` measures the processes that the cgroup and those below it
+have at the start, and what they start from then on; it does not follow the cgroup,
+which v2.1 and v3.3 do. Without either, the target is the whole host.
+
+`blk`, `mbw`, `llcmr`, `llcocc`, `cpu` and `membw_est` are of the target. `netp` and
+`nets` are always of the whole host, and so are `schedlat`, `psi_mem`, `psi_io` and
+`steal`. In a container of its own the profiler sees other process IDs than the
+kernel does, so it refuses a target there.
+
+## When there is no value
+
+The profiler measures as the eBPF engine of `intp` 0.12.0 does (D45). `llcmr` comes
+from `perf_event` counters that count every event; until D45 a BPF program ran at
+one event in so many, and a load with few misses read 0. `mbw` and `llcocc` are
+measured with the same code as in v2.1 (`common/`).
+
+A metric that could not be measured in a sample reads `--`, never 0: `mbw` and
+`llcocc` when a thread of the target was outside the resctrl groups, and `cpu` when a
+CPU went offline or came online. On stderr the profiler says at the start, in lines
+with `note:`, which values are a guess, of the whole host, or leave something out.
 
 ## Build requirements
 
@@ -123,25 +148,30 @@ eBPF-CORE ships two integration tests on top of the ebpf-ring smoke test:
   back-to-back over the same stress-ng workload and verifies each of
   the 7 canonical metric medians agrees within 15% relative tolerance.
 
-The host-side unit test `tests/unit/test-counter-snapshot.c` covers
-the saturating subtraction `counters_diff()` relies on.
+`make test-unit` checks the calculations and the modules of the loader, and needs
+neither root nor BPF. `sudo make test` runs the profiler on this kernel, with a
+simulated resctrl and with targets that start processes in many ways.
 
 ## Files
 
 - `Makefile` -- build pipeline (BTF dump -> BPF compile -> skeleton gen -> link).
 - `src/intp_agg.bpf.c` -- kernel-side eBPF programs + counter maps.
 - `src/intp_agg.bpf.h` -- shared types (struct intp_counters).
-- `src/intp_agg.c` -- userspace main (polling loop, per-CPU snapshot diff).
+- `src/intp_agg.c` -- userspace main (target, sampling, output).
+- `src/programs.{c,h}` -- the BPF programs and what they counted.
+- `src/sample.{c,h}` -- the metrics from that.
 - `src/intp_agg_args.{c,h}` -- CLI argument parser.
 - `src/vmlinux.h` -- generated from kernel BTF (git-ignored).
 - `src/intp_agg.skel.h` -- generated libbpf skeleton (git-ignored).
-- `resctrl/resctrl.{c,h}` -- resctrl mon_group helper (extended with
-  `resctrl_read_mbm_pct_and_raw()` for the dual-output reading).
-- `detect/detect.{c,h}` -- hardware / environment capability detection.
+- `common/` -- what the eBPF variants share: `target.c` (the processes, with
+  v3), `hardware.c` (cache counters and resctrl), `stall.c` (PSI and steal),
+  `notes.c`, and with v2.1, which has their unit tests, `count.c`, `detect.c`,
+  `perfev.c`, `procutil.c` and `resctrl.c`.
 - `scripts/gen-vmlinux.sh` -- manual BTF -> vmlinux.h dump.
 - `scripts/test-core-portability.sh` -- verify CO-RE load under current kernel.
-- `tests/unit/test-counter-snapshot.c` -- saturating subtraction test.
-- `tests/integration/test-*.sh` -- load/attach + amplification + equivalence.
+- `tests/unit/test-*.c` -- the calculations and the modules of the loader.
+- `tests/integration/test-*.sh` -- load/attach, simulated resctrl, process tree,
+  amplification and equivalence.
 
 ## When to pick V3.2 (eBPF-CORE) over V3 (ebpf-ring)
 

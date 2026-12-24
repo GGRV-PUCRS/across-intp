@@ -63,8 +63,8 @@ struct intp_counters {
     __u64 nets_rx_lat_ns_sum, nets_rx_lat_n;
     __u64 blk_svctm_ns_sum, blk_ops, blk_bytes;
     __u64 cpu_on_ns_sum;
-    __u64 llc_refs, llc_misses;
-    __u64 _pad[4];     /* cache-line align to 128 bytes */
+    __u64 blk_above_ns_sum;
+    __u64 _pad[5];     /* cache-line align to 128 bytes */
 };
 
 struct {
@@ -87,6 +87,16 @@ current-CPU slot of `agg_global`, and (when not in system-wide mode)
 on the per-TGID slot of `agg_per_pid`. Userspace polls
 `agg_global` once per `--interval`, sums slots across CPUs, diffs
 against the previous snapshot, normalizes, emits one TSV row.
+
+The cache events need no program: `perf_event` counters count them for the
+target, and userspace reads these once per interval too (`common/hardware.c`).
+Until D45 a BPF program ran at one event in so many and added that number, so a
+load with few misses read 0, and one with many was slowed down by the interrupts.
+
+A request on a loop or multipath device shows up again at the disks below it. For
+the whole host those above are left out. A target has the requests of a loop
+device, since a kernel worker submits the ones below; those of a multipath device
+go to `blk_above_ns_sum`, and `blk` is the larger of the two sums (D45).
 
 **Why this works**: the iprof technique (Gögge 2023, ch. 3.3; Becker
 et al. UCC Companion 2024) and PRISM (Landau et al. 2025) both rely
@@ -130,10 +140,9 @@ with three differences:
 - *Filter*: iprof is system-wide only; eBPF-CORE inherits ebpf-ring's
   `descendant_tgids` + static `target_pids` filter so per-process
   scoping carries across.
-- *Resctrl integration*: iprof has none; eBPF-CORE keeps ebpf-ring's
-  `resctrl_target_group` + `mbm_total_bytes` summing across
-  `mon_L3_*` domains, and adds the dual mbw output described in
-  section 6.
+- *Resctrl integration*: iprof has none; eBPF-CORE has the monitoring
+  groups of section 8, with `mbm_total_bytes` summed across `mon_L3_*`
+  domains, and adds the dual mbw output described in section 6.
 - *Probe set coverage*: iprof covers a subset of the IntP metrics
   (disk I/O, LLC). eBPF-CORE carries the full 7-metric IntP set.
 
@@ -152,8 +161,8 @@ binary detected, 281 600 bytes/s and not 281 600 MB/s (D35, item 5).
 
 eBPF-CORE fixes both halves:
 
-- A new helper `resctrl_read_mbm_pct_and_raw()` reads percent and
-  raw MB/s in one counter step. The clip-at-100 behavior is opt-in
+- Percent and raw MB/s come from one reading of the counters
+  (`set_bandwidth()`). The clip-at-100 behavior is opt-in
   (`--clip-mbw` restores ebpf-ring's hard cap).
 - The trailing column `mbw_raw_mbps` appears in TSV by default so
   analysts can cross-validate against direct resctrl readings without
@@ -170,11 +179,17 @@ the reasons):
 - `descendant_tgids` hash map populated by:
   - `sched_process_fork` (`tp_btf`): processes that start after the
     attach, not threads.
-  - Userspace `target_track()` right after the attach: every process of
-    the target (up to 4096) and, for `--pids`, their pre-existing fork
-    tree from `/proc`.
+  - Userspace `target_follow()` right after the attach: every process of
+    the target (up to 8192, the size of the map) and, for `--pids`, their
+    pre-existing fork tree from `/proc`.
 - `sched_process_free` (`tp_btf`) takes a TGID out when the kernel frees
   the process (D35).
+
+The same list goes to the cache counters and to resctrl, so that all metrics of
+the target are of the same processes (D45). A counter of a thread also counts
+what that thread starts from then on. What a process started after it was listed,
+and before its counter was there, has none: the loader looks for such processes
+once the counters are open, and opens them again with the new list.
 
 The added piece in eBPF-CORE: when a process is gone and we delete it from
 `descendant_tgids`, we also delete its slot from `agg_per_pid` so
@@ -209,11 +224,13 @@ samples.
 
 ## 8. Hybrid with resctrl
 
-Same operational model as ebpf-ring: one mon_group per run, every thread
-of the target written into the tasks file by `resctrl_target_group()`,
-counters summed across `mon_L3_*` domains. The only difference is the new
-`resctrl_read_mbm_pct_and_raw()` reader that surfaces both percent
-and raw MB/s in one counter step.
+Same operational model as ebpf-ring, with the code of v2.1
+(`common/resctrl.c`): one mon_group per run in each control group that has a
+thread of the target, so that the limits of that control group stay, and every
+thread of the target written into its tasks file, also the later ones, at each
+sample. Counters are summed across `mon_L3_*` domains. A sample in which a
+thread was out of the groups has no value (D45). Until D45 there was a single
+group, in the default control group.
 
 ## 9. Performance characteristics
 
@@ -226,7 +243,8 @@ axis. Concretely:
   ~10-30 ns on the same hardware, so per-probe cost is comparable.
 - *Userspace cost*: dominated by the once-per-interval
   `bpf_map_lookup_elem` on `agg_global` (~50 us for a 128-CPU box),
-  then 12 64-bit adds per CPU, then the resctrl reads. Total
+  then 11 64-bit adds per CPU, then the reads of the cache counters and
+  of resctrl. Total
   per-interval userspace work is well under 1 ms.
 - *Context switches*: ideally one per interval (the `nanosleep`
   wakeup). ebpf-ring incurs 194-416x amplification because every record in
@@ -239,9 +257,8 @@ context-switch ratio acceptance explicit (default: ratio <= 1.10).
 ## 10. Kernel version requirements
 
 Same as ebpf-ring: 5.8+ with `CONFIG_DEBUG_INFO_BTF=y`. The maps eBPF-CORE uses
-(`PERCPU_ARRAY`, `HASH`, `PERF_EVENT_ARRAY` for the perf programs)
-have been available since 4.6 - 4.15; the kernel floor is set by the
-BTF requirement.
+(`PERCPU_ARRAY`, `HASH`) have been available since 4.6; the kernel floor
+is set by the BTF requirement.
 
 No graceful-degradation paths exist for the BPF program set: all
 probes either attach or the load fails. This mirrors ebpf-ring.
@@ -253,14 +270,12 @@ in-guest). The `INTP_VMG_ALLOW_STAP=1` opt-in does not apply
 because eBPF-CORE is not stap-based. The same `CAP_BPF + CAP_PERFMON`
 capabilities ebpf-ring requires apply to eBPF-CORE.
 
-## 12. Drift candidates
+## 12. Shared files
 
-`detect/` and `resctrl/` are tracked copies of the ebpf-ring versions, with
-`resctrl/` carrying the new `resctrl_read_mbm_pct_and_raw()` helper.
-A future refactor should hoist both into `shared/` so ebpf-ring and eBPF-CORE
-draw from one source -- the current split keeps the variant tree
-encapsulated at the cost of one update site per variant for any
-detect/resctrl change.
+`common/` has the parts that are not eBPF: the detection of the hardware, the
+cache counters, resctrl, and the files of `/proc`. Each variant has its own copy,
+so that its folder can be used alone, but the files are the same in v3, v3.2 and
+v3.3, and most of them in v2.1 (D45). `ci/tests/test_shared_modules.py` checks it.
 
 ## 13. Comparison matrix (v3 (ebpf-ring) vs. v3.2 (eBPF-CORE))
 
@@ -274,8 +289,9 @@ detect/resctrl change.
 | mbw silent clip-at-100             | yes (legacy)      | no (opt-in via `--clip-mbw`) |
 | `mbw_raw_mbps` diagnostic column   | no                | yes (suppressible via `--no-raw-mbw`) |
 | Kernel floor                       | 5.8               | 5.8                |
-| Probe set                          | netp/nets/blk/cpu/llcmr | same         |
-| Resctrl integration                | mon_group + mbm   | mon_group + mbm + raw MB/s |
+| Probe set                          | netp/nets/blk/cpu | same               |
+| Cache counters                     | llcmr             | llcmr, `membw_est` |
+| Resctrl integration                | mon_groups + mbm  | mon_groups + mbm + raw MB/s |
 
 ## References
 
