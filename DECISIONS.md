@@ -2766,3 +2766,21 @@ the same profiler, on a host in the same state.
 The readings are `cache-misses-after-restart.tsv`,
 `cache-misses-after-memory-use.tsv` and `memory-use.tsv` in
 `bench/cause-tests/readings/`.
+
+## D47 - v0.3.0: the revised JSA manuscript's code release (2026-12-25)
+
+Supersedes D37. The manuscript now cites v0.3.0 for the code (version DOI
+10.5281/zenodo.25617184) instead of v0.2.8, because its supplement quotes readings
+of `bench/cause-tests/` (D40, D46), which no earlier release has. The data
+citation stays the v0.2.1 record, 10.5281/zenodo.23071202. The dissertation cites
+v0.3.0 too, for the same tests (D43, D44) and for the scripts and tables of
+`bench/plot/dissertation/`.
+
+No figure of the article changes: v0.2.8 and v0.3.0 render the same 21 figures
+from the archive, pixel by pixel, and the same derived tables. The profilers do
+change (D39, D42, D45), and the campaign was not repeated with them. The tag v0.2.0
+keeps the code that ran the campaigns.
+
+`CITATION.cff` takes the v0.3.0 DOI as its top-level `doi` and `0.3.0` as its
+version. The DOI of v0.2.8 stays among its identifiers. README.md and
+`PAPER-SYNC.md` say the same.

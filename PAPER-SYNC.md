@@ -170,7 +170,7 @@ do after the release that carries them:
 - [x] Replace `fig_cadence.pdf` (Figure 8, also `submission/figures/Figure_8.pdf`), `fig_anomaly.pdf` and `figA_anomaly_v33.pdf` (Figure S2) in the manuscript's `figs/` with the release's renders; the other figures do not change (DECISIONS.md D31 and D32).
 - [x] Recompile the Supplementary Material and replace `submission/Supplementary_Material.pdf`.
 
-## v0.2.8 (C38, D34 to D37): release referenced by the revised manuscript
+## v0.2.8 (C38, D34 to D37): release referenced by the revised manuscript until v0.3.0
 
 | Section | Manuscript text | Source |
 |---|---|---|
@@ -184,16 +184,16 @@ do after the release that carries them:
 Figures 9 (`fig_claimclass.pdf`), S2 (`fig_anomaly.pdf`) and S4
 (`fig_availability.pdf`) change; the others are pixel-identical to v0.2.7.
 
-## After v0.2.8 (D27, D38, D40, D46): causes found on the second host, and corrections of the text
+## v0.3.0 (D27, D38, D40, D46, D47): release referenced by the revised manuscript
 
 The manuscript changed after v0.2.8, and its supplement now quotes readings of
-`bench/cause-tests/`, which no release has yet. It must therefore cite the
-release that carries this section, and wait for it.
-`bench/analyze-article-text.py` prints the numbers whose source below is the
-archive.
+`bench/cause-tests/`, which v0.3.0 is the first release to have. So it cites
+v0.3.0. `bench/analyze-article-text.py` prints the numbers whose source below is
+the archive.
 
 | Section | Manuscript text | Source |
 |---|---|---|
+| Data availability, reference list | code: release v0.3.0, version DOI 10.5281/zenodo.25617184; data: unchanged, the v0.2.1 record | D47 |
 | Table 4; Sections 6.3.2, 7.2 and S5 | a third of the host has 16 CPUs, not 16 cores: victim and aggressor have CPUs of their own and, with the usual numbering of the CPUs, share eight cores | cpusets of `bench/run-intp-bench.sh` |
 | Section 5.3 | the earlier set has 864 runs, not 72: 72 combinations with 12 repetitions | `docs/reports/portable-faithfulness.md` |
 | Sections 6.2.3 and 6.4.1; Section S2, item (xvii); Table S1 | the network load itself behaves differently under the two variants: up to 1.5 times the misses and 1.6 times `membw_est` in v3.3. Both variants cause it. v2.1 raises the throughput and lowers the misses with the cache counters that it opens for the cgroup, and the samples that v3.3 takes of the cache events add misses. How much each does depends on the state of the host. The programs of v3.3 in the network path add none. Replaces the cause given in v0.2.8 | archive; D40 and D46, `cache-misses` |
@@ -208,12 +208,12 @@ archive.
 | Section S5; Section S2, items (xiv) and (xv); Table S1 | on the host, `netp` was relative to the 10 Gbit/s bridge, and in the VM its base changed between runs. Relative to 1 GbE only the count of web-search is close to a limit, and could be one class higher | archive; D27 items 4 and 6 |
 | Section S2, item (xv); Table S1 | `nets` of v3.3 takes its share of a network time that is cut at 100 %, so app19 and app22 read too low | archive; D45 |
 
-No figure and no table of results changes. To do after the release:
+No figure and no table of results changes. Done after the release:
 
-- [ ] Its version DOI in Data availability, the reference list, the supplement and the cover letter (they cite v0.2.8).
-- [ ] What it corrects, in both texts, without a change of the archived values: v3.3 counts every cache event (Sections 4.2 and 7.3, S2 item (xvi)), leaves loopback traffic out of `netp`, counts it in `nets`, and limits `nets` only at the end (S2 items (iv) and (xv)); a sample that misses threads has no value (S2 item (v)) (D42, D45).
-- [ ] The dissertation: the table of figure sources in its appendix can then name the scripts of `bench/plot/dissertation/` and the exploratory runs next to them, which no release has yet.
-- [ ] The dissertation, Section 5.7: it quotes `disk-busy-time` and `socket-load` of `bench/cause-tests/` (D43, D44), and can then say where the tests are.
+- [x] Its version DOI in Data availability, the reference list, the supplement and the cover letter.
+- [x] What it corrects, in both texts, without a change of the archived values: v3.3 counts every cache event (Sections 4.2 and 7.3, S2 item (xvi)), leaves loopback traffic out of `netp`, counts it in `nets`, and limits `nets` only at the end (S2 items (iv) and (xv)); a sample that misses threads has no value (S2 item (v)) (D42, D45).
+- [x] The dissertation: the table of figure sources in its appendix names the scripts of `bench/plot/dissertation/` and the exploratory runs next to them.
+- [x] The dissertation, Section 5.7: it quotes `disk-busy-time` and `socket-load` of `bench/cause-tests/` (D43, D44), and says where the tests are.
 
 ## Not requiring any `.tex` change
 
