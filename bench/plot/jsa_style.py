@@ -99,7 +99,7 @@ def resource_class_label(c: str) -> str:
     """Printed resource-class block name (fingerprint figures)."""
     return RESOURCE_CLASS_LABEL.get(c, c)
 
-# Deployment environments as the manuscript text and Table 2 name them
+# Deployment environments as the manuscript text and Table 3 name them
 # (DECISIONS.md D21). The internal ids stay in the data and the directory
 # layout; only the printed label changes. container-k8s ran on k3s.
 ENV_LABEL = {

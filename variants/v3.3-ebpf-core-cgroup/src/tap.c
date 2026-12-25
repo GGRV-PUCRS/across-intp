@@ -3,36 +3,39 @@
  *
  * netp used to read 0 while the counters could not be read, for good when that
  * was at the start, and the next sample had all that the interface carried in
- * between, or since it was made (ported from intp 0.11.0, D34).
+ * between, or since it was made (D34). They came from /sys/class/net until D45,
+ * which can be that of another network namespace than the one of the profiler,
+ * as after nsenter -n.
  */
 
 #include "tap.h"
 
 #include <math.h>
-#include <stdio.h>
-#include <time.h>
+#include <net/if.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "count.h"
+#include "procutil.h"
 
 /* Returns 0, or -1 and leaves *t as it is. */
 static int read_counters(tap_t *t)
 {
-    static const char *const file[] = { "ifindex", "statistics/tx_bytes",
-                                        "statistics/rx_bytes" };
-    unsigned long long v[3] = { 0 };
-    for (int i = 0; i < 3; i++) {
-        char p[128];
-        snprintf(p, sizeof(p), "/sys/class/net/%.63s/%s", t->name, file[i]);
-        FILE *f = fopen(p, "r");
-        if (!f) return -1;
-        int ok = fscanf(f, "%llu", &v[i]) == 1;
-        fclose(f);
-        if (!ok) return -1;
+    netdev_entry_t *e = NULL;
+    double at = intp_now();
+    int n = procutil_read_all_netdev("/proc/net/dev", &e);
+    int rc = -1;
+    for (int i = 0; i < n && rc != 0; i++) {
+        unsigned int index = strcmp(e[i].iface, t->name) == 0
+                                 ? if_nametoindex(t->name) : 0;
+        if (!index) continue;
+        t->index = index;
+        t->bytes = e[i].rx_bytes + e[i].tx_bytes;
+        t->at    = at;
+        rc = 0;
     }
-    struct timespec ts;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    t->index = (unsigned int)v[0];
-    t->bytes = v[1] + v[2];
-    t->at    = (double)ts.tv_sec + (double)ts.tv_nsec / 1e9;
-    return 0;
+    free(e);
+    return rc;
 }
 
 double tap_rate(tap_t *t)

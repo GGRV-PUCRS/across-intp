@@ -1,0 +1,30 @@
+A switch for cache-misses.sh, and not for a release: with INTP_TEST_NO_NETWORK
+set, v3.3 loads none of its programs in the path of the network, so netp and
+nets have no value. For the source of v0.2.8.
+
+--- a/variants/v3.3-ebpf-core-cgroup/src/intp_agg.c
++++ b/variants/v3.3-ebpf-core-cgroup/src/intp_agg.c
+@@ -743,6 +743,14 @@
+         bpf_program__set_autoload(skel->progs.perf_llc_refs,   false);
+         bpf_program__set_autoload(skel->progs.perf_llc_misses, false);
+     }
++    if (getenv("INTP_TEST_NO_NETWORK")) {   /* bench/cause-tests only */
++        bpf_program__set_autoload(skel->progs.cg_skb_egress,        false);
++        bpf_program__set_autoload(skel->progs.cg_skb_ingress,       false);
++        bpf_program__set_autoload(skel->progs.tp_net_dev_xmit,      false);
++        bpf_program__set_autoload(skel->progs.tp_netif_receive_skb, false);
++        bpf_program__set_autoload(skel->progs.tp_softirq_entry,     false);
++        bpf_program__set_autoload(skel->progs.tp_softirq_exit,      false);
++    }
+     /* cgroup_skb programs are attached manually to the cgroup fd; in VM mode
+      * (netp from the tap iface) or system-wide mode they are not used. The
+      * skeleton's auto-attach does not attach BPF_PROG_TYPE_CGROUP_SKB, so we
+@@ -792,7 +800,7 @@
+             fprintf(stderr, "warn: open cgroup dir '%s' failed: %s "
+                             "(per-cgroup netp / perf cgroup-mode disabled)\n",
+                     args.cgroup, strerror(errno));
+-        if (cgroup_fd >= 0 && !vm_mode) {
++        if (cgroup_fd >= 0 && !vm_mode && !getenv("INTP_TEST_NO_NETWORK")) {
+             skb_egress_link =
+                 bpf_program__attach_cgroup(skel->progs.cg_skb_egress, cgroup_fd);
+             skb_ingress_link =

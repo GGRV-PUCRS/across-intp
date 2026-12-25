@@ -18,9 +18,11 @@ static const char *const files[] = {
 };
 #define N_FILES (sizeof(files) / sizeof(files[0]))
 
+/* Of the default control group, which is "." for the profiler. */
 static int is_group(const char *path)
 {
-    return strncmp(path, "/sys/fs/resctrl/mon_groups/", 27) == 0;
+    const char *name = strstr(path, "/mon_groups/");
+    return strncmp(path, "/sys/fs/resctrl/", 16) == 0 && name && name[12];
 }
 
 static int ends_with(const char *s, const char *end)
@@ -35,16 +37,13 @@ FILE *fopen(const char *path, const char *mode)
     if (!next) *(void **)&next = dlsym(RTLD_NEXT, "fopen");
     if (ends_with(path, "/mbm_total_bytes") && mode[0] == 'r') {
         struct timespec t;
-        FILE *f = fmemopen(NULL, 32, "w+");
+        FILE *f = next(path, "r+");
+        if (!f) return NULL;
         clock_gettime(CLOCK_MONOTONIC, &t);
-        if (f) {
-            fprintf(f, "%lld\n", t.tv_sec * 5000000000LL + t.tv_nsec * 5LL);
-            rewind(f);
-        }
-        return f;
+        fprintf(f, "%lld\n", t.tv_sec * 5000000000LL + t.tv_nsec * 5LL);
+        fclose(f);
     }
-    /* What is written to "tasks" adds a thread. */
-    return next(path, ends_with(path, "/tasks") && mode[0] == 'w' ? "a" : mode);
+    return next(path, mode);
 }
 
 int mkdir(const char *path, mode_t mode)

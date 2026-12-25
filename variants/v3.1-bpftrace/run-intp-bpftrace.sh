@@ -19,11 +19,12 @@ PYTHON_BIN="${PYTHON:-python3}"
 
 PID=0
 INTERVAL=1
+INTERVAL_MS=1000
 DURATION=0
 OUTPUT="-"
 LIST_CAPS=0
 HEADER=0
-MON_GROUP="intp-v3.1"
+MON_GROUP=""
 NIC_SPEED_BPS=""
 MEM_BW_MAX_BPS=""
 LLC_SIZE_BYTES=""
@@ -37,12 +38,14 @@ usage() {
 Usage: sudo $0 [options]
 
 Options:
-  --pid PID               Monitor a specific PID (default: system-wide).
+  --pid PID               mbw and llcocc of a process and of all that it
+                          starts. The other metrics are always system-wide.
   --interval SECONDS      Sampling interval (default: 1).
   --duration SECONDS      Total duration (default: infinite).
   --output FILE           Output file (default: stdout).
   --header                Emit a header line describing the backends.
-  --mon-group NAME        Resctrl mon_group name (default: intp-v3.1).
+  --mon-group NAME        Resctrl mon_group name (default: one of this run,
+                          which other IntPs leave alone).
   --list-capabilities     Print detected capabilities and exit.
 
 Hardware overrides:
@@ -80,6 +83,10 @@ check_dependencies() {
     fi
     if ! command -v "$PYTHON_BIN" >/dev/null 2>&1; then
         echo "Error: python3 not found" >&2
+        exit 1
+    fi
+    if (( PID > 0 )) && [[ ! -d "/proc/$PID" ]]; then
+        echo "Error: there is no process $PID" >&2
         exit 1
     fi
     if [[ ! -f /sys/kernel/btf/vmlinux ]]; then
@@ -130,25 +137,23 @@ cleanup() {
     for pid in "${BT_PIDS[@]}"; do
         [[ -n "$pid" ]] && wait "$pid" 2>/dev/null || true
     done
-    if [[ -d "/sys/fs/resctrl/mon_groups/$MON_GROUP" ]]; then
-        rmdir "/sys/fs/resctrl/mon_groups/$MON_GROUP" 2>/dev/null || true
-    fi
     if [[ -n "$WORKDIR" && -d "$WORKDIR" ]]; then
         rm -rf "$WORKDIR"
     fi
 }
 
+# launch_bpftrace NAME [PARAMETER...] -- the parameters after the interval
 launch_bpftrace() {
     local name="$1"
-    local script="$2"
     local fifo="$WORKDIR/$name.jsonl"
+    shift
     mkfifo "$fifo"
-    (
-        # The FIFO must be opened for reading first, but the Python
-        # aggregator handles that. bpftrace writes JSON lines as they
-        # arrive. -q suppresses the built-in "Attaching N probes" banner.
-        "$BPFTRACE_BIN" -q "$script" >"$fifo" 2>"$WORKDIR/$name.err"
-    ) &
+    # The FIFO must be opened for reading first, but the Python aggregator
+    # handles that. bpftrace writes JSON lines as they arrive, and the
+    # aggregator shows its errors when it ends. -q suppresses the built-in
+    # "Attaching N probes" banner.
+    "$BPFTRACE_BIN" -q "$SCRIPT_DIR/scripts/$name.bt" "$INTERVAL_MS" "$@" \
+        >"$fifo" 2>"$WORKDIR/$name.err" &
     BT_PIDS+=("$!")
 }
 
@@ -160,29 +165,39 @@ main() {
         exit 0
     fi
 
+    # bpftrace takes whole milliseconds.
+    INTERVAL_MS="$(awk -v s="$INTERVAL" 'BEGIN { printf "%.0f", s * 1000 }')"
+    if (( INTERVAL_MS < 1 )); then
+        echo "Error: --interval must be 0.001 or more" >&2
+        exit 2
+    fi
     check_dependencies
 
     WORKDIR="$(mktemp -d /tmp/intp-bpftrace-XXXXXX)"
     trap cleanup EXIT INT TERM
 
-    launch_bpftrace netp  "$SCRIPT_DIR/scripts/netp.bt"
-    launch_bpftrace nets  "$SCRIPT_DIR/scripts/nets.bt"
-    launch_bpftrace blk   "$SCRIPT_DIR/scripts/blk.bt"
-    launch_bpftrace cpu   "$SCRIPT_DIR/scripts/cpu.bt"
-    launch_bpftrace llcmr "$SCRIPT_DIR/scripts/llcmr.bt"
+    local mapper
+    mapper="$(awk '$2 == "device-mapper" { print $1 }' /proc/devices)"
+    launch_bpftrace netp
+    launch_bpftrace nets
+    launch_bpftrace blk "${mapper:-7}"
+    launch_bpftrace cpu
+    launch_bpftrace llcmr
 
     local agg_args=(
         "$SCRIPT_DIR/orchestrator/aggregator.py"
         --fifo-dir "$WORKDIR"
         --interval "$INTERVAL"
         --output "$OUTPUT"
-        --mon-group "$MON_GROUP"
     )
     if [[ "$DURATION" != "0" ]]; then
         agg_args+=(--duration "$DURATION")
     fi
     if (( PID > 0 )); then
         agg_args+=(--pid "$PID")
+    fi
+    if [[ -n "$MON_GROUP" ]]; then
+        agg_args+=(--mon-group "$MON_GROUP")
     fi
     if (( HEADER )); then
         agg_args+=(--header)

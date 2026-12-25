@@ -1,7 +1,8 @@
 # V3.2 eBPF/CO-RE IntP Makefile (in-kernel aggregating variant)
 #
 # Differs from V3 only in:
-#   - sources are intp_agg.{bpf.c,c,h,_args.c,_args.h}
+#   - sources are intp_agg.{bpf.c,c,h,_args.c,_args.h}, programs.c and sample.c,
+#     next to common/, of which v3, v3.3 and v2.1 have the same files
 #   - binary is intp-ebpf-core
 #   - no ring buffer; userspace polls per-CPU/hash maps each interval
 #
@@ -10,7 +11,7 @@
 #   2. Compile eBPF programs to portable bytecode          (clang -target bpf)
 #   3. Generate libbpf skeleton header from BPF object     (bpftool gen skeleton)
 #   4. Compile userspace sources                           (gcc/cc)
-#   5. Link userspace binary against libbpf                (-lbpf -lelf -lz -lpthread)
+#   5. Link userspace binary against libbpf                (-lbpf -lelf -lz -lpthread -lm)
 #
 # Requirements:
 #   - Linux kernel 5.8+ with CONFIG_DEBUG_INFO_BTF=y
@@ -36,25 +37,27 @@ BPFTOOL     ?= $(shell \
 CFLAGS      ?= -g -O2 -Wall -Wextra -Wpedantic -Werror -Wno-overlength-strings -std=c11 -D_GNU_SOURCE
 BPF_CFLAGS  ?= -g -O2 -Wall
 LDFLAGS     ?=
-LDLIBS      ?= -lbpf -lelf -lz -lpthread
+LDLIBS      ?= -lbpf -lelf -lz -lpthread -lm
 
 SRC_DIR     := src
-RESCTRL_DIR := resctrl
-DETECT_DIR  := detect
+COMMON_DIR  := common
 
 BPF_SRC     := $(SRC_DIR)/intp_agg.bpf.c
 BPF_OBJ     := $(SRC_DIR)/intp_agg.bpf.o
 BPF_SKEL    := $(SRC_DIR)/intp_agg.skel.h
 VMLINUX_H   := $(SRC_DIR)/vmlinux.h
 
-USER_SRCS   := $(SRC_DIR)/intp_agg.c $(SRC_DIR)/intp_agg_args.c $(SRC_DIR)/idset.c \
-               $(SRC_DIR)/cache_counters.c $(SRC_DIR)/target.c \
-               $(RESCTRL_DIR)/resctrl.c $(DETECT_DIR)/detect.c
+USER_SRCS   := $(addprefix $(SRC_DIR)/,intp_agg.c intp_agg_args.c programs.c \
+                 sample.c) \
+               $(addprefix $(COMMON_DIR)/,count.c detect.c hardware.c notes.c \
+                 perfev.c procutil.c resctrl.c stall.c target.c)
 USER_OBJS   := $(USER_SRCS:.c=.o)
+HEADERS     := $(filter-out $(BPF_SKEL) $(VMLINUX_H), \
+                 $(wildcard $(SRC_DIR)/*.h $(COMMON_DIR)/*.h))
 
 BINARY      := intp-ebpf-core
 
-INCLUDES    := -I$(SRC_DIR) -I$(RESCTRL_DIR) -I$(DETECT_DIR)
+INCLUDES    := -I$(SRC_DIR) -I$(COMMON_DIR)
 
 # The unit tests need neither root nor BPF.
 UNIT_CC     := $(CC) -Wall -Wextra -Wpedantic -Werror -std=c11 -D_GNU_SOURCE $(INCLUDES)
@@ -100,36 +103,10 @@ $(BPF_SKEL): $(BPF_OBJ)
 
 skeleton: $(BPF_SKEL)
 
-# Step 4: userspace objects depend on the skeleton.
-$(SRC_DIR)/intp_agg.o: $(SRC_DIR)/intp_agg.c $(BPF_SKEL) $(SRC_DIR)/intp_agg.bpf.h \
-                       $(SRC_DIR)/intp_agg_args.h $(SRC_DIR)/cache_counters.h $(SRC_DIR)/target.h \
-                       $(RESCTRL_DIR)/resctrl.h $(DETECT_DIR)/detect.h
-	@echo "  CC       $@"
-	@$(CC) $(CFLAGS) $(INCLUDES) -c $< -o $@
+# Step 4: compile userspace. Only programs.c includes the skeleton.
+$(SRC_DIR)/programs.o: $(BPF_SKEL)
 
-$(SRC_DIR)/intp_agg_args.o: $(SRC_DIR)/intp_agg_args.c $(SRC_DIR)/intp_agg_args.h
-	@echo "  CC       $@"
-	@$(CC) $(CFLAGS) $(INCLUDES) -c $< -o $@
-
-$(SRC_DIR)/cache_counters.o: $(SRC_DIR)/cache_counters.c \
-                             $(SRC_DIR)/cache_counters.h
-	@echo "  CC       $@"
-	@$(CC) $(CFLAGS) $(INCLUDES) -c $< -o $@
-
-$(SRC_DIR)/target.o: $(SRC_DIR)/target.c $(SRC_DIR)/target.h $(SRC_DIR)/idset.h
-	@echo "  CC       $@"
-	@$(CC) $(CFLAGS) $(INCLUDES) -c $< -o $@
-
-$(SRC_DIR)/idset.o: $(SRC_DIR)/idset.c $(SRC_DIR)/idset.h
-	@echo "  CC       $@"
-	@$(CC) $(CFLAGS) $(INCLUDES) -c $< -o $@
-
-$(RESCTRL_DIR)/resctrl.o: $(RESCTRL_DIR)/resctrl.c $(RESCTRL_DIR)/resctrl.h \
-                          $(SRC_DIR)/idset.h
-	@echo "  CC       $@"
-	@$(CC) $(CFLAGS) $(INCLUDES) -c $< -o $@
-
-$(DETECT_DIR)/detect.o: $(DETECT_DIR)/detect.c $(DETECT_DIR)/detect.h
+$(USER_OBJS): %.o: %.c $(HEADERS)
 	@echo "  CC       $@"
 	@$(CC) $(CFLAGS) $(INCLUDES) -c $< -o $@
 
@@ -158,26 +135,20 @@ test: $(BINARY) $(SIM) $(FORKS)
 test-amplification: $(BINARY)
 	@bash tests/integration/test-no-ctxsw-amplification.sh
 
-test-unit:
-	@$(CC) -Wall -Wextra -Wpedantic -Werror -std=c11 $(INCLUDES) \
-	  -o tests/unit/test-counter-snapshot \
-	  tests/unit/test-counter-snapshot.c
-	@./tests/unit/test-counter-snapshot
-	@$(UNIT_CC) -o tests/unit/test-detect \
-	  tests/unit/test-detect.c $(DETECT_DIR)/detect.c
-	@./tests/unit/test-detect
-	@$(UNIT_CC) -o tests/unit/test-idset \
-	  tests/unit/test-idset.c $(SRC_DIR)/idset.c
-	@./tests/unit/test-idset
-	@$(UNIT_CC) -o tests/unit/test-resctrl \
-	  tests/unit/test-resctrl.c $(RESCTRL_DIR)/resctrl.c $(SRC_DIR)/idset.c -ldl
-	@./tests/unit/test-resctrl
-	@$(UNIT_CC) -o tests/unit/test-cache-counters \
-	  tests/unit/test-cache-counters.c $(SRC_DIR)/cache_counters.c -ldl
-	@./tests/unit/test-cache-counters
-	@$(UNIT_CC) -o tests/unit/test-target tests/unit/test-target.c \
-	  $(SRC_DIR)/target.c $(SRC_DIR)/idset.c
-	@./tests/unit/test-target
+# test-hardware and test-target have stand-ins for the kernel's side; the tests
+# of the files that V2.1 has too (perfev.c, resctrl.c and so on) are there.
+tests/unit/test-sample:   $(SRC_DIR)/sample.c $(COMMON_DIR)/count.c
+tests/unit/test-stall:    $(COMMON_DIR)/stall.c $(COMMON_DIR)/count.c $(COMMON_DIR)/procutil.c
+tests/unit/test-hardware: $(COMMON_DIR)/hardware.c
+tests/unit/test-target:   $(COMMON_DIR)/target.c $(COMMON_DIR)/perfev.c $(COMMON_DIR)/procutil.c
+
+UNIT_TESTS  := $(addprefix tests/unit/test-,sample stall hardware target)
+
+$(UNIT_TESTS): %: %.c tests/unit/check.h tests/unit/files.h $(HEADERS)
+	@$(UNIT_CC) -o $@ $(filter %.c,$^) -lm
+
+test-unit: $(UNIT_TESTS)
+	@for t in $(UNIT_TESTS); do ./$$t || exit 1; done
 
 test-full: test-unit test
 	@bash tests/integration/test-no-ctxsw-amplification.sh
@@ -186,4 +157,4 @@ test-full: test-unit test
 clean:
 	rm -f $(BPF_OBJ) $(BPF_SKEL) $(VMLINUX_H)
 	rm -f $(USER_OBJS) $(BINARY)
-	rm -f tests/unit/*.o $(patsubst %.c,%,$(wildcard tests/unit/test-*.c)) $(SIM) $(FORKS)
+	rm -f $(UNIT_TESTS) $(SIM) $(FORKS)

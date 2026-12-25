@@ -41,9 +41,15 @@ stap-native, V1.1 stap+helper) and V3 (full C/libbpf eBPF + resctrl).
 ```
 
 Each `.bt` script streams one metric as newline-delimited JSON on a named
-pipe. The Python aggregator reads the pipes in parallel, polls resctrl
-for `mbw`/`llcocc`, and emits a single TSV row per interval in the IntP
-format that IADA and downstream classifiers already consume.
+pipe, one record per interval with the time that it covers. The Python
+aggregator reads the pipes in parallel, polls resctrl for `mbw`/`llcocc`,
+and emits a single TSV row per interval in the IntP format that IADA and
+downstream classifiers already consume.
+
+What was not measured is `--` and not 0: the metrics of a script that still
+attaches or that has ended (a warning gives its error), `llcmr` when no event
+was sampled, and `mbw`/`llcocc` without resctrl or in an interval in which a
+thread of the process was in no monitoring group.
 
 ## Quick start
 
@@ -57,7 +63,8 @@ make validate
 # Run (system-wide, 1-second interval)
 sudo ./run-intp-bpftrace.sh
 
-# Monitor a specific PID
+# mbw and llcocc of a process and of all that it starts. The other five
+# metrics stay those of the whole host.
 sudo ./run-intp-bpftrace.sh --pid 1234
 
 # Show what backends are being used
@@ -93,15 +100,24 @@ sudo ./run-intp-bpftrace.sh --list-capabilities
 
 ## Known limitations
 
-1. **llcmr accuracy**: bpftrace hardware probes sample events (every
-   10,000 by default), not exact counters. The miss ratio converges over
-   1-second intervals but has more noise than V2's `perf_event_open`
-   approach.
-2. **nets approximation**: bpftrace cannot attach to `__napi_schedule_irqoff`
-   and `napi_complete_done` as stable tracepoints on all kernels. We use
-   `napi:napi_poll` as the closest approximation. Accuracy is lower than
-   V0.
-3. **No guru mode**: unlike SystemTap, bpftrace cannot access arbitrary
+1. **llcmr is sampled**: bpftrace cannot read a hardware counter, only run
+   a probe at one event of every 10,000. The miss ratio converges over
+   1-second intervals but has more noise than that of the other variants,
+   which count every event. The events are the generic
+   `cache-references` and `cache-misses`, which on AMD and ARM are not those
+   of the last-level cache (a note says so at the start).
+2. **Target**: only `mbw` and `llcocc` follow `--pid`. A process that starts
+   threads faster than the orchestrator looks for them has no value for the
+   two.
+3. **Missed intervals**: the kernel does not run a BPF program while another
+   one runs on the same CPU. Under a load with many events the timer of a
+   script is skipped now and then: that row has `--`, and the next one has the
+   mean of both intervals.
+4. **cpu**: before Linux 5.16 without real-time tasks, whose CPU time these
+   kernels do not report in `sched_stat_runtime`.
+5. **blk**: without persistent memory (pmem), which has no request queue and
+   so no `block_rq_*` events.
+6. **No guru mode**: unlike SystemTap, bpftrace cannot access arbitrary
    kernel internals. This is the safety trade-off -- V3.1 cannot implement
    features that require embedded C direct memory access.
 
@@ -113,9 +129,11 @@ sudo ./run-intp-bpftrace.sh --list-capabilities
 - `orchestrator/aggregator.py` -- reads JSON streams, polls resctrl,
   emits IntP TSV.
 - `orchestrator/resctrl_reader.py` -- resctrl mon_group lifecycle and
-  counter polling.
+  counter polling, by the rules of the C variants.
 - `orchestrator/detect.py` -- thin wrapper around `shared/intp-detect.sh`.
-- `tests/validate-scripts.sh`, `check-btf.sh`, `test-output-format.sh`.
+- `tests/validate-scripts.sh`, `check-btf.sh`, `test-output-format.sh`,
+  `test_orchestrator.py`; and `test-live.sh`, which needs root
+  (`sudo make test-live`).
 
 ## References
 

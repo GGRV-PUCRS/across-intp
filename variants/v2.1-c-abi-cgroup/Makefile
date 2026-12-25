@@ -16,6 +16,7 @@ SRCS = \
 	src/detect.c \
 	src/resctrl.c \
 	src/perfev.c \
+	src/count.c \
 	src/procutil.c \
 	src/backend_registry.c \
 	src/cpu.c \
@@ -25,14 +26,12 @@ SRCS = \
 	src/mbw.c \
 	src/llcmr.c \
 	src/llcocc.c \
-	src/portable.c
+	src/portable.c \
+	src/caveats.c
 
 OBJS = $(SRCS:.c=.o)
 
-TEST_SRCS = tests/test-detect.c tests/test-procutil.c \
-            tests/test-backend-registry.c tests/test-target.c \
-            tests/test-perfev-alias.c tests/test-sim.c \
-            tests/test-counters.c tests/test-netp.c tests/test-resctrl.c
+TEST_SRCS = $(wildcard tests/test-*.c)
 TEST_BINS = $(TEST_SRCS:.c=)
 
 .PHONY: all clean tests run-tests integration-tests deb help
@@ -45,39 +44,12 @@ $(TARGET): $(OBJS)
 %.o: %.c
 	$(CC) $(CFLAGS) -c -o $@ $<
 
-# Each test binary links the procutil/detect objects it exercises.
-TEST_DEPS       = src/detect.o src/procutil.o src/resctrl.o
-# Tests that exercise the backend registry pull in every metric source.
-TEST_DEPS_FULL  = $(TEST_DEPS) src/perfev.o src/backend_registry.o \
-                  src/cpu.o src/netp.o src/nets.o src/blk.o \
-                  src/mbw.o src/llcmr.o src/llcocc.o src/portable.o
-
 tests: $(TEST_BINS)
 
-tests/test-detect: tests/test-detect.c $(TEST_DEPS)
-	$(CC) $(CFLAGS) -o $@ $^ $(LDFLAGS) $(LDLIBS)
-
-tests/test-procutil: tests/test-procutil.c $(TEST_DEPS)
-	$(CC) $(CFLAGS) -o $@ $^ $(LDFLAGS) $(LDLIBS)
-
-tests/test-backend-registry: tests/test-backend-registry.c $(TEST_DEPS_FULL)
-	$(CC) $(CFLAGS) -o $@ $(filter-out %.h,$^) $(LDFLAGS) $(LDLIBS)
-
-# The backends on simulated /proc and /sys files, in namespaces of their own.
-tests/test-sim tests/test-netp tests/test-target: %: %.c tests/sandbox.h $(TEST_DEPS_FULL)
-	$(CC) $(CFLAGS) -o $@ $(filter-out %.h,$^) $(LDFLAGS) $(LDLIBS)
-
-# Which perf events the backends open, and what they write to resctrl; the
-# test stands in for the kernel.
-tests/test-counters tests/test-resctrl: %: %.c tests/sandbox.h $(TEST_DEPS_FULL)
+# Every test links all the modules. Some stand in for the kernel: they define
+# syscall() or read(), and find that of the C library with dlsym().
+tests/test-%: tests/test-%.c $(wildcard tests/*.h) $(filter-out intp-hybrid.o,$(OBJS))
 	$(CC) $(CFLAGS) -o $@ $(filter-out %.h,$^) $(LDFLAGS) $(LDLIBS) -ldl
-
-# IMC CAS_COUNT alias resolution on the fake sysfs trees in tests/fixtures.
-tests/test-perfev-alias: tests/test-perfev-alias.c src/perfev.o src/procutil.o
-	$(CC) $(CFLAGS) -o $@ $^ $(LDFLAGS) $(LDLIBS)
-
-tests/test-backend-registry tests/test-sim tests/test-counters \
-tests/test-resctrl: tests/clock.h
 
 run-tests: tests $(TARGET)
 	@for t in $(TEST_BINS); do echo "==> $$t"; ./$$t || exit 1; done

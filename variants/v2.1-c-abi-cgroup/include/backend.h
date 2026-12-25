@@ -13,25 +13,48 @@
  *                time since the backend last took its baseline, takes a new one
  *                and returns 0. A negative return means that it read nothing and
  *                left the baseline as it was, so the next value covers this time
- *                too. METRIC_REBASED means a new baseline and no value (D35).
+ *                too. METRIC_REBASED means a new baseline and no value (D35),
+ *                and METRIC_REOPEN that the backend has to be opened again: what
+ *                it was opened for has ended, while the target has something
+ *                else to count (D45).
  *   cleanup() -- releases all resources, must be safe to call twice
  */
 
 #ifndef INTP_BACKEND_H
 #define INTP_BACKEND_H
 
+#include "count.h"
 #include "intp.h"
 
-#define METRIC_REBASED 1
+#include <stdbool.h>
+
+#define METRIC_REOPEN 2     /* next to METRIC_REBASED of count.h */
 
 typedef struct backend {
     const char *backend_id;             /* short identifier in output         */
     const char *description;            /* human-readable, for --list-backends */
+    const char *scope;                  /* "system", "cgroup", "pid" or "vm":
+                                         * what it measures, whatever the target
+                                         * is; NULL for the target             */
+    const char *note;                   /* what its value is not, or NULL      */
     int  (*probe)(void);
     int  (*init)(void);
     int  (*read)(metric_sample_t *out, double interval_sec);
     void (*cleanup)(void);
 } backend_t;
+
+/* The CPUs that the CPU time is compared with: the online ones, or what the
+ * target cgroup may use. Returns 0, METRIC_REBASED when *cpus was another
+ * number, as none is right for both parts of that interval, or -1 when nobody
+ * knows. */
+int intp_cpus(double *cpus, bool of_cgroup);
+
+/* Which cgroup the target is now: the inode number of its directory, which
+ * the kernel does not use twice, or 0 when it is not there. */
+ino_t intp_target_cgroup(void);
+
+/* Whether a metric was opened again since the last call. */
+bool intp_was_reopened(void);
 
 /* Targeting hint -- how the binding maps to a container/VM tenant.           */
 typedef enum {
@@ -99,8 +122,29 @@ int  metric_select_backend(metric_t *m);
 /* Initialize the previously-selected backend. */
 int  metric_init(metric_t *m);
 
-/* Read latest sample using the active backend (or returns UNAVAILABLE).      */
+/* Read latest sample using the active backend (or returns UNAVAILABLE).
+ *
+ * A cgroup can be removed and created again, as at the restart of a service or
+ * of a container. While it is gone there is nothing to read. Then its counters
+ * start from zero, and what was opened for the one before, such as perf events,
+ * counts nothing more: the backend is opened again, and has no value for that
+ * sample (D45). */
 void metric_read(metric_t *m, metric_sample_t *out);
+
+/* Whether the active backend measures the whole host although the target is not
+ * the whole host, and what its value is not (NULL for nothing to say). */
+bool metric_of_host(const metric_t *m);
+const char *intp_portable_note(const metric_t *m);
+
+/* Whether llcmr counts the generic cache events, or by the raw codes the same,
+ * and whether what it counts is not the last-level cache. */
+bool intp_llcmr_is_generic(void);
+bool intp_llcmr_is_of_lower_level(void);
+
+/* Say what the values of the selected backends are not: of the whole host and
+ * not only of the target, a share of a guess, or another quantity (D45). */
+void intp_print_caveats(FILE *f, metric_t **all, int n, metric_t **port,
+                        int n_port);
 
 /* Cleanup all backends that were init'd. Idempotent. */
 void metric_cleanup(metric_t *m);
@@ -127,11 +171,8 @@ int  intp_find_pids_by_comm(const char *comm, pid_t *out, int max);
 int  intp_target_set_processes(intp_target_t *t, const pid_t *ids, int n);
 int  intp_target_set_cgroup(intp_target_t *t, const char *path);
 
-/* The kernel's name of a network interface, which can have alternative names,
- * and of a block device given as "sda", "/dev/sda" or a link such as
- * /dev/mapper/vg-lv. NULL when there is none. buf holds IF_NAMESIZE bytes. */
-const char *intp_iface_name(const char *name, char *buf);
+/* The kernel's name of a block device given as "sda", "/dev/sda" or a link such
+ * as /dev/mapper/vg-lv. NULL when there is none. */
 const char *intp_disk_name(const char *name);
-long netp_resolve_speed(const char *iface, int *assumed_out);
 
 #endif /* INTP_BACKEND_H */

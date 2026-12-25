@@ -4,22 +4,77 @@
 
 #include "procutil.h"
 
+#include <sys/socket.h>
+#include <sys/stat.h>
+#include <sys/vfs.h>
+
+#include <linux/magic.h>
+#include <linux/rtnetlink.h>
+
 #include <ctype.h>
 #include <dirent.h>
 #include <errno.h>
+#include <limits.h>
 #include <signal.h>
+#include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/stat.h>
+#include <time.h>
 #include <unistd.h>
+
+static const char *g_root = "";
+
+void procutil_set_root(const char *dir)
+{
+    g_root = dir;
+}
+
+const char *procutil_path(const char *path, char *buf, size_t size)
+{
+    if (!g_root[0] ||
+        (strncmp(path, "/proc/", 6) != 0 && strncmp(path, "/sys/", 5) != 0))
+        return path;
+    snprintf(buf, size, "%s%s", g_root, path);
+    return buf;
+}
+
+FILE *procutil_open(const char *path)
+{
+    char buf[PROCUTIL_CGROUP_FILE_LEN + 64];
+
+    return fopen(procutil_path(path, buf, sizeof(buf)), "r");
+}
+
+DIR *procutil_opendir(const char *path)
+{
+    char buf[PROCUTIL_CGROUP_FILE_LEN + 64];
+
+    return opendir(procutil_path(path, buf, sizeof(buf)));
+}
+
+int procutil_access(const char *path, int mode)
+{
+    char buf[PROCUTIL_CGROUP_FILE_LEN + 64];
+
+    return access(procutil_path(path, buf, sizeof(buf)), mode);
+}
+
+int procutil_gone(void)
+{
+    return errno == 0 || errno == ENOENT || errno == ESRCH || errno == ENODEV;
+}
 
 int procutil_read_file(const char *path, char *buf, size_t bufsize)
 {
     if (!path || !buf || bufsize == 0) return -1;
-    FILE *f = fopen(path, "r");
+
+    FILE *f = procutil_open(path);
+
     if (!f) return -1;
+
     size_t n = fread(buf, 1, bufsize - 1, f);
+
     fclose(f);
     buf[n] = '\0';
     return (int)n;
@@ -27,9 +82,12 @@ int procutil_read_file(const char *path, char *buf, size_t bufsize)
 
 long procutil_read_long(const char *path)
 {
-    FILE *f = fopen(path, "r");
+    FILE *f = procutil_open(path);
+
     if (!f) return -1;
+
     long v = -1;
+
     if (fscanf(f, "%ld", &v) != 1) v = -1;
     fclose(f);
     return v;
@@ -37,65 +95,91 @@ long procutil_read_long(const char *path)
 
 int procutil_read_diskstats(diskstats_entry_t *entries, size_t max)
 {
-    FILE *f = fopen("/proc/diskstats", "r");
+    FILE *f = procutil_open("/proc/diskstats");
+
     if (!f) return -1;
+
     char line[512];
     size_t n = 0;
+
     while (fgets(line, sizeof(line), f) && n < max) {
         unsigned int maj, min;
         char name[32];
         unsigned long r_compl, r_merg, r_sect, r_ms;
         unsigned long w_compl, w_merg, w_sect, w_ms;
-        unsigned long inflight, io_ticks, tiq;
+        unsigned long inflight, io_ticks, tiq, d_compl = 0, d_ms = 0;
         int matched = sscanf(line,
-            "%u %u %31s %lu %lu %lu %lu %lu %lu %lu %lu %lu %lu %lu",
-            &maj, &min, name,
-            &r_compl, &r_merg, &r_sect, &r_ms,
-            &w_compl, &w_merg, &w_sect, &w_ms,
-            &inflight, &io_ticks, &tiq);
+                             "%u %u %31s %lu %lu %lu %lu %lu %lu %lu "
+                             "%lu %lu %lu %lu %lu %*u %*u %lu",
+                             &maj, &min, name, &r_compl, &r_merg, &r_sect,
+                             &r_ms, &w_compl, &w_merg, &w_sect, &w_ms,
+                             &inflight, &io_ticks, &tiq, &d_compl, &d_ms);
+
         if (matched < 13) continue;
+
         diskstats_entry_t *e = &entries[n++];
+
         snprintf(e->name, sizeof(e->name), "%s", name);
-        e->reads_completed  = r_compl;
+        e->reads_completed = r_compl;
         e->writes_completed = w_compl;
-        e->read_ms          = r_ms;
-        e->write_ms         = w_ms;
-        e->io_ticks         = io_ticks;
-        e->time_in_queue    = tiq;
+        e->discards_completed = d_compl;
+        e->read_ms = r_ms;
+        e->write_ms = w_ms;
+        e->discard_ms = d_ms;
+        e->in_flight = inflight;
+        e->io_ticks = io_ticks;
+        e->time_in_queue = tiq;
     }
     fclose(f);
     return (int)n;
 }
 
-int procutil_read_netdev_at(const char *path, netdev_entry_t *entries, size_t max)
+int procutil_read_netdev_at(const char *path, netdev_entry_t *entries,
+                            size_t max)
 {
-    FILE *f = fopen(path, "r");
+    FILE *f = procutil_open(path);
+
     if (!f) return -1;
+
     char line[512];
+
     /* Skip the two header lines. */
-    if (!fgets(line, sizeof(line), f)) { fclose(f); return -1; }
-    if (!fgets(line, sizeof(line), f)) { fclose(f); return -1; }
+    if (!fgets(line, sizeof(line), f)) {
+        fclose(f);
+        return -1;
+    }
+    if (!fgets(line, sizeof(line), f)) {
+        fclose(f);
+        return -1;
+    }
 
     size_t n = 0;
+
     while (fgets(line, sizeof(line), f) && n < max) {
         char *colon = strchr(line, ':');
+
         if (!colon) continue;
         *colon = ' ';
+
         char iface[32];
-        unsigned long rx_b, rx_p, rx_e, rx_d, rx_f, rx_fr, rx_c, rx_m;
-        unsigned long tx_b, tx_p, tx_e, tx_d, tx_f, tx_co, tx_ca, tx_co2;
+        unsigned long long rx_b, rx_p, rx_e, rx_d, rx_f, rx_fr, rx_c, rx_m;
+        unsigned long long tx_b, tx_p, tx_e, tx_d, tx_f, tx_co, tx_ca, tx_co2;
         int matched = sscanf(line,
-            "%31s %lu %lu %lu %lu %lu %lu %lu %lu "
-            "%lu %lu %lu %lu %lu %lu %lu %lu",
-            iface,
-            &rx_b, &rx_p, &rx_e, &rx_d, &rx_f, &rx_fr, &rx_c, &rx_m,
-            &tx_b, &tx_p, &tx_e, &tx_d, &tx_f, &tx_co, &tx_ca, &tx_co2);
+                             "%31s %llu %llu %llu %llu %llu %llu %llu "
+                             "%llu %llu %llu %llu %llu %llu %llu %llu "
+                             "%llu",
+                             iface, &rx_b, &rx_p, &rx_e, &rx_d, &rx_f, &rx_fr,
+                             &rx_c, &rx_m, &tx_b, &tx_p, &tx_e, &tx_d, &tx_f,
+                             &tx_co, &tx_ca, &tx_co2);
+
         if (matched < 17) continue;
+
         netdev_entry_t *e = &entries[n++];
+
         snprintf(e->iface, sizeof(e->iface), "%s", iface);
-        e->rx_bytes   = rx_b;
+        e->rx_bytes = rx_b;
         e->rx_packets = rx_p;
-        e->tx_bytes   = tx_b;
+        e->tx_bytes = tx_b;
         e->tx_packets = tx_p;
     }
     fclose(f);
@@ -110,101 +194,131 @@ int procutil_read_netdev(netdev_entry_t *entries, size_t max)
 int procutil_read_all_netdev(const char *path, netdev_entry_t **out)
 {
     netdev_entry_t *e = NULL;
+
     *out = NULL;
     for (size_t max = 32;; max *= 2) {
         netdev_entry_t *p = realloc(e, max * sizeof(*e));
         int n = p ? procutil_read_netdev_at(path, p, max) : -1;
+
         e = p ? p : e;
-        if (n < 0) { free(e); return -1; }
-        if ((size_t)n < max) { *out = e; return n; }
+        if (n < 0) {
+            free(e);
+            return -1;
+        }
+        if ((size_t)n < max) {
+            *out = e;
+            return n;
+        }
     }
 }
 
 int procutil_read_all_diskstats(diskstats_entry_t **out)
 {
     diskstats_entry_t *e = NULL;
+
     *out = NULL;
     for (size_t max = 64;; max *= 2) {
         diskstats_entry_t *p = realloc(e, max * sizeof(*e));
         int n = p ? procutil_read_diskstats(p, max) : -1;
+
         e = p ? p : e;
-        if (n < 0) { free(e); return -1; }
-        if ((size_t)n < max) { *out = e; return n; }
+        if (n < 0) {
+            free(e);
+            return -1;
+        }
+        if ((size_t)n < max) {
+            *out = e;
+            return n;
+        }
     }
 }
 
-/* IDs read from a tree of cgroups. */
-typedef struct {
+/* IDs read from one file or from a tree of cgroups. */
+struct id_list {
     pid_t *v;
     size_t n, cap;
-    int    partial;             /* one that is there could not be read */
-} id_list_t;
+    bool partial; /* one that is there could not be read */
+};
 
-static void add_ids(id_list_t *l, FILE *f)
+static void add_ids(struct id_list *l, FILE *f)
 {
     int id;
+
     while (fscanf(f, "%d", &id) == 1) {
         if (l->n == l->cap) {
             size_t cap = l->cap ? 2 * l->cap : 256;
             pid_t *v = realloc(l->v, cap * sizeof(*v));
-            if (!v) { l->partial = 1; return; }
-            l->v   = v;
+
+            if (!v) {
+                l->partial = true;
+                return;
+            }
+            l->v = v;
             l->cap = cap;
         }
         l->v[l->n++] = (pid_t)id;
     }
 }
 
-/* Append this cgroup's `file` (cgroup.procs or cgroup.threads), then descend
- * into every child cgroup. */
-static void add_cgroup_ids(id_list_t *l, const char *cgroup_path,
-                           const char *file, int depth)
+/* Append the processes of this cgroup, then descend into every child cgroup. */
+static void add_cgroup_ids(struct id_list *l, const char *cgroup_path, int depth)
 {
-    char p[512];
-    if (depth > 16 ||
-        (size_t)snprintf(p, sizeof(p), "%s/%s", cgroup_path, file) >= sizeof(p)) {
-        l->partial = 1;
+    char p[1024];
+
+    if (depth > 16 || (size_t)snprintf(p, sizeof(p), "%s/cgroup.procs",
+                                       cgroup_path) >= sizeof(p)) {
+        l->partial = true;
         return;
     }
-    FILE *f = fopen(p, "r");
-    if (!f && errno == ENOENT && strcmp(file, "cgroup.threads") == 0) {
-        /* cgroup v1 lists the threads in "tasks". */
-        snprintf(p, sizeof(p), "%s/tasks", cgroup_path);
-        f = fopen(p, "r");
-    }
+
+    FILE *f = procutil_open(p);
+
     if (f) {
         add_ids(l, f);
         fclose(f);
     } else if (errno != ENOENT && errno != ENODEV) {
-        l->partial = 1;
+        l->partial = true;
     }
 
-    DIR *d = opendir(cgroup_path);
+    DIR *d = procutil_opendir(cgroup_path);
+
     if (!d) {
         l->partial |= errno != ENOENT;
         return;
     }
+
     struct dirent *de;
+
     while ((de = readdir(d)) != NULL) {
-        /* Skip ONLY "." and ".." -- NOT every dot-dir: incus/lxc place the
-         * container's payload in a ".lxc" child cgroup, so skipping all
-         * dot-dirs misses the actual workload (idle systemd-service cgroups
-         * are non-dot, so a blanket dot-skip found only those -> psp read 0). */
+        /* Skip ONLY "." and ".." -- NOT every dot-dir:
+         * incus/lxc place the container's payload in a
+         * ".lxc" child cgroup, so skipping all dot-dirs
+         * misses the actual workload (idle
+         * systemd-service cgroups are non-dot, so a
+         * blanket dot-skip found only those, C38). */
         if (strcmp(de->d_name, ".") == 0 || strcmp(de->d_name, "..") == 0)
             continue;
-        char child[512];
+
+        char child[1024];
         struct stat st;
+
+        /* A cgroup has some 60 files. */
+        if (de->d_type != DT_DIR &&
+            (de->d_type != DT_UNKNOWN ||
+             fstatat(dirfd(d), de->d_name, &st, 0) != 0 ||
+             !S_ISDIR(st.st_mode)))
+            continue;
         if ((size_t)snprintf(child, sizeof(child), "%s/%s", cgroup_path,
                              de->d_name) >= sizeof(child))
-            l->partial = 1;
-        else if (stat(child, &st) == 0 && S_ISDIR(st.st_mode))
-            add_cgroup_ids(l, child, file, depth + 1);
+            l->partial = true;
+        else
+            add_cgroup_ids(l, child, depth + 1);
     }
     closedir(d);
 }
 
 /* The count, and the list to the caller; -1 when it is not whole. */
-static int give_ids(id_list_t *l, pid_t **out)
+static int give_ids(struct id_list *l, pid_t **out)
 {
     *out = NULL;
     if (l->partial) {
@@ -215,44 +329,79 @@ static int give_ids(id_list_t *l, pid_t **out)
     return (int)l->n;
 }
 
-/* The kernel can list a task that has just ended as 0 until it is gone, for
- * some microseconds (often on 7.0, seldom on 6.8), so a list with a 0 is read
- * again. One that stays is a task of another PID namespace. */
-static int read_all_cgroup_ids(const char *cgroup_path, const char *file,
-                               pid_t **out)
+/* Newer kernels (seen on 7.0) list a task that has just ended as 0 until it
+ * is gone, for some microseconds, so a list with a 0 is read again. One that
+ * stays is a task of another PID namespace. */
+int procutil_read_all_cgroup_procs(const char *cgroup_path, pid_t **out)
 {
     for (int tries = 20;; tries--) {
-        id_list_t l = { 0 };
+        struct id_list l = {0};
         size_t i = 0;
-        add_cgroup_ids(&l, cgroup_path, file, 0);
+
+        add_cgroup_ids(&l, cgroup_path, 0);
         while (i < l.n && l.v[i] != 0) i++;
         if (i == l.n || tries == 0) return give_ids(&l, out);
         free(l.v);
     }
 }
 
-int procutil_read_all_cgroup_procs(const char *cgroup_path, pid_t **out)
+int procutil_read_all_ids(const char *path, pid_t **out)
 {
-    return read_all_cgroup_ids(cgroup_path, "cgroup.procs", out);
+    struct id_list l = {0};
+    FILE *f = procutil_open(path);
+
+    if (f) {
+        add_ids(&l, f);
+        fclose(f);
+    } else {
+        l.partial = true;
+    }
+    return give_ids(&l, out);
 }
 
-int procutil_read_all_cgroup_threads(const char *cgroup_path, pid_t **out)
+static int cmp_pid(const void *a, const void *b)
 {
-    return read_all_cgroup_ids(cgroup_path, "cgroup.threads", out);
+    pid_t x = *(const pid_t *)a, y = *(const pid_t *)b;
+
+    return (x > y) - (x < y);
+}
+
+size_t procutil_ids_missing(pid_t *have, size_t n_have, const pid_t *want,
+                            size_t n_want, pid_t *out, size_t max)
+{
+    if (!want || !out || max == 0) return 0;
+    if (have && n_have > 1) qsort(have, n_have, sizeof(*have), cmp_pid);
+
+    size_t n = 0;
+
+    for (size_t i = 0; i < n_want && n < max; i++) {
+        if (have && n_have &&
+            bsearch(&want[i], have, n_have, sizeof(*have), cmp_pid))
+            continue;
+        out[n++] = want[i];
+    }
+    return n;
 }
 
 int procutil_read_proc_tasks(pid_t pid, pid_t *out, size_t max)
 {
     if (!out || max == 0) return 0;
+
     char p[64];
+
     snprintf(p, sizeof(p), "/proc/%d/task", (int)pid);
-    DIR *d = opendir(p);
-    if (!d) return 0;
+
+    DIR *d = procutil_opendir(p);
+
+    if (!d) return procutil_gone() && !procutil_is_hidden(pid) ? 0 : -1;
+
     size_t n = 0;
     struct dirent *de;
+
     while (n < max && (de = readdir(d)) != NULL) {
         char *end;
         long tid = strtol(de->d_name, &end, 10);
+
         if (end == de->d_name || *end != '\0' || tid <= 0) continue;
         out[n++] = (pid_t)tid;
     }
@@ -260,19 +409,93 @@ int procutil_read_proc_tasks(pid_t pid, pid_t *out, size_t max)
     return (int)n;
 }
 
+/* if_nametoindex() has room for 15 characters, and an alternative name can
+ * have 127. A longer one is an error there, or is cut (musl), and what is
+ * left of it may be the name of another interface. */
+static unsigned int long_name_to_index(const char *name)
+{
+    struct {
+        struct nlmsghdr h;
+        struct ifinfomsg i;
+        struct rtattr a;
+        char name[128];
+    } req = {
+        .h.nlmsg_type = RTM_GETLINK,
+        .h.nlmsg_flags = NLM_F_REQUEST,
+        .a.rta_type = IFLA_ALT_IFNAME,
+    };
+    struct {
+        struct nlmsghdr h;
+        union {
+            struct ifinfomsg i;
+            struct nlmsgerr e;
+        } u;
+    } ans;
+    size_t len = strlen(name) + 1;
+
+    memset(&ans, 0, sizeof(ans));
+    if (len > sizeof(req.name)) {
+        errno = ENODEV;
+        return 0;
+    }
+    memcpy(req.name, name, len);
+    req.a.rta_len = (unsigned short)RTA_LENGTH(len);
+    req.h.nlmsg_len = (unsigned int)(NLMSG_SPACE(sizeof(req.i)) +
+                                     RTA_SPACE(len));
+
+    int fd = socket(AF_NETLINK, SOCK_RAW | SOCK_CLOEXEC, NETLINK_ROUTE);
+
+    if (fd < 0) return 0;
+
+    /* The answer has more than there is room for, and the start of it is
+     * enough. */
+    ssize_t n = send(fd, &req, req.h.nlmsg_len, 0);
+
+    if (n >= 0) n = recv(fd, &ans, sizeof(ans), 0);
+
+    int err = n < 0 ? errno : ENODEV;
+
+    close(fd);
+    if (n >= (ssize_t)NLMSG_LENGTH(sizeof(ans.u.i)) &&
+        ans.h.nlmsg_type == RTM_NEWLINK)
+        return (unsigned int)ans.u.i.ifi_index;
+    if (n >= (ssize_t)NLMSG_LENGTH(sizeof(ans.u.e)) &&
+        ans.h.nlmsg_type == NLMSG_ERROR)
+        err = -ans.u.e.error;
+    errno = err;
+    return 0;
+}
+
+int procutil_iface_name(const char *name, char out[IF_NAMESIZE])
+{
+    unsigned int i = strlen(name) < IF_NAMESIZE ? if_nametoindex(name)
+                                                : long_name_to_index(name);
+
+    return i && if_indextoname(i, out) ? 0 : -1;
+}
+
 int procutil_read_net_softirqs(unsigned long *net_tx, unsigned long *net_rx)
 {
     if (!net_tx || !net_rx) return -1;
-    FILE *f = fopen("/proc/softirqs", "r");
+
+    FILE *f = procutil_open("/proc/softirqs");
+
     if (!f) return -1;
+
     char line[8192];
+
     *net_tx = 0;
     *net_rx = 0;
+
     int found = 0;
+
     while (fgets(line, sizeof(line), f)) {
         const char *p = line;
+
         while (*p && isspace((unsigned char)*p)) p++;
+
         unsigned long *target = NULL;
+
         if (strncmp(p, "NET_TX:", 7) == 0) {
             target = net_tx;
             p += 7;
@@ -282,12 +505,16 @@ int procutil_read_net_softirqs(unsigned long *net_tx, unsigned long *net_rx)
         } else {
             continue;
         }
+
         unsigned long sum = 0;
+
         while (*p) {
             while (*p && isspace((unsigned char)*p)) p++;
             if (!*p || *p == '\n') break;
+
             char *end;
             unsigned long v = strtoul(p, &end, 10);
+
             if (end == p) break;
             sum += v;
             p = end;
@@ -300,106 +527,253 @@ int procutil_read_net_softirqs(unsigned long *net_tx, unsigned long *net_rx)
     return found == 2 ? 0 : -1;
 }
 
+int procutil_is_foreign(void)
+{
+    char buf[64], id[16] = "";
+    const char *self = procutil_path("/proc/self", buf, sizeof(buf));
+    struct stat sb;
+
+    /* A link that is there and leads nowhere: IntP has no ID there. */
+    if (readlink(self, id, sizeof(id) - 1) < 0) return lstat(self, &sb) == 0;
+    return atoi(id) != (int)getpid();
+}
+
 pid_t procutil_read_tgid(pid_t id)
 {
     char path[64], buf[4096];
+
     snprintf(path, sizeof(path), "/proc/%d/status", (int)id);
     if (procutil_read_file(path, buf, sizeof(buf)) <= 0) return -1;
+
     const char *p = strstr(buf, "\nTgid:");
     int tgid;
+
     return p && sscanf(p, "\nTgid: %d", &tgid) == 1 ? (pid_t)tgid : -1;
 }
 
 int procutil_is_hidden(pid_t id)
 {
-    return procutil_read_tgid(id) <= 0 &&
-           (kill(id, 0) == 0 || errno != ESRCH);
+    return procutil_read_tgid(id) <= 0 && (kill(id, 0) == 0 || errno != ESRCH);
 }
 
-int procutil_read_proc_stat(pid_t pid,
-                            unsigned long *utime,
+/* Whether the first thread of a process, or the thread, has ended, and how
+ * many the process still has. */
+static int ended(pid_t id, int *threads)
+{
+    char path[64], buf[4096], state;
+
+    *threads = 0;
+    if (kill(id, 0) != 0 && errno == ESRCH) return 1;
+    snprintf(path, sizeof(path), "/proc/%d/stat", (int)id);
+    if (procutil_read_file(path, buf, sizeof(buf)) <= 0) return 0;
+
+    /* The state is after the name, which may have parentheses too, and the
+     * number of threads is 17 fields later. */
+    const char *p = strrchr(buf, ')');
+
+    return p &&
+           sscanf(p,
+                  ") %c %*s %*s %*s %*s %*s %*s %*s %*s %*s %*s %*s %*s "
+                  "%*s %*s %*s %*s %d",
+                  &state, threads) >= 1 &&
+           (state == 'Z' || state == 'X');
+}
+
+int procutil_has_ended(pid_t id)
+{
+    int threads;
+
+    return ended(id, &threads);
+}
+
+int procutil_process_has_ended(pid_t pid)
+{
+    int threads;
+
+    /* The first one stays, as a zombie, while there are others. */
+    return ended(pid, &threads) && threads <= 1;
+}
+
+long procutil_last_pid(void)
+{
+    FILE *f = procutil_open("/proc/loadavg");
+    struct statfs fs;
+    long pid = -1;
+
+    if (!f) return -1;
+    /* A container can have a file of its own there (lxcfs), which is not
+     * always up to date. */
+    if (fstatfs(fileno(f), &fs) != 0 || fs.f_type != PROC_SUPER_MAGIC ||
+        fscanf(f, "%*s %*s %*s %*s %ld", &pid) != 1)
+        pid = -1;
+    fclose(f);
+    return pid;
+}
+
+int procutil_read_proc_stat(pid_t pid, unsigned long *utime,
                             unsigned long *stime)
 {
     if (!utime || !stime) return -1;
+
     char path[64];
+
     snprintf(path, sizeof(path), "/proc/%d/stat", (int)pid);
+
     char buf[4096];
     int n = procutil_read_file(path, buf, sizeof(buf));
+
     if (n <= 0) return -1;
 
-    /* Field 2 (comm) may contain spaces and parens; locate the rightmost ')'.
-     * After ')' the fields are:
-     *   state  ppid  pgrp  session  tty_nr  tpgid  flags
-     *   minflt cminflt majflt cmajflt  utime  stime  ...
-     * '%*lu' (assignment suppression + length modifier) is not portable, so
-     * we read into throwaway variables instead. */
+    /* Field 2 (comm) may contain spaces and parens; locate the
+     * rightmost ')'. After ')' the fields are:
+     *   state ppid pgrp session tty_nr tpgid flags
+     *   minflt cminflt majflt cmajflt utime stime …
+     * '%*lu' (assignment suppression + length modifier) is not
+     * portable, so we read into throwaway variables instead. */
     char *rp = strrchr(buf, ')');
+
     if (!rp) return -1;
     rp++;
 
-    char          state;
-    int           ppid, pgrp, session, tty_nr, tpgid;
-    unsigned int  flags;
+    char state;
+    int ppid, pgrp, session, tty_nr, tpgid;
+    unsigned int flags;
     unsigned long minflt, cminflt, majflt, cmajflt, ut, st;
-    int matched = sscanf(rp,
-        " %c %d %d %d %d %d %u %lu %lu %lu %lu %lu %lu",
-        &state, &ppid, &pgrp, &session, &tty_nr, &tpgid,
-        &flags, &minflt, &cminflt, &majflt, &cmajflt, &ut, &st);
+    int matched = sscanf(rp, " %c %d %d %d %d %d %u %lu %lu %lu %lu %lu %lu",
+                         &state, &ppid, &pgrp, &session, &tty_nr, &tpgid,
+                         &flags, &minflt, &cminflt, &majflt, &cmajflt, &ut,
+                         &st);
+
     if (matched != 13) return -1;
     *utime = ut;
     *stime = st;
     return 0;
 }
 
-int procutil_read_stat_total(unsigned long *total_jiffies,
-                             unsigned long *idle_jiffies)
+int procutil_read_stat_idle(unsigned long long *idle)
 {
-    if (!total_jiffies) return -1;
-    FILE *f = fopen("/proc/stat", "r");
-    if (!f) return -1;
-    char line[512];
-    if (!fgets(line, sizeof(line), f)) { fclose(f); return -1; }
-    fclose(f);
+    FILE *f = procutil_open("/proc/stat");
 
-    /* "cpu  user nice sys idle iowait irq softirq steal guest guest_nice" */
-    unsigned long u, ni, sy, id, io, ir, sf, st, gu, gn;
-    int matched = sscanf(line,
-        "cpu  %lu %lu %lu %lu %lu %lu %lu %lu %lu %lu",
-        &u, &ni, &sy, &id, &io, &ir, &sf, &st, &gu, &gn);
-    if (matched < 4) return -1;
-    if (matched < 10) {
-        if (matched < 5) io = 0;
-        if (matched < 6) ir = 0;
-        if (matched < 7) sf = 0;
-        if (matched < 8) st = 0;
-        if (matched < 9) gu = 0;
-        gn = 0;
-    }
-    unsigned long total = u + ni + sy + id + io + ir + sf + st + gu + gn;
-    *total_jiffies = total;
-    if (idle_jiffies) *idle_jiffies = id + io;
+    if (!f) return -1;
+
+    /* "cpu  user nice system idle iowait irq softirq steal ..." */
+    unsigned long long id, io = 0;
+    int n = fscanf(f, "cpu %*u %*u %*u %llu %llu", &id, &io);
+
+    fclose(f);
+    if (n < 1) return -1;
+    *idle = id + io;
     return 0;
 }
 
-int procutil_read_proc_io(pid_t pid,
-                          unsigned long long *read_bytes,
+double procutil_ticks(double sec)
+{
+    long hz = sysconf(_SC_CLK_TCK);
+
+    return sec * (double)hz;
+}
+
+unsigned long long procutil_ticks_since_boot(void)
+{
+    unsigned long long hz = (unsigned long long)sysconf(_SC_CLK_TCK);
+    struct timespec ts;
+
+    clock_gettime(CLOCK_BOOTTIME, &ts);
+    return (unsigned long long)ts.tv_sec * hz +
+           (unsigned long long)ts.tv_nsec / (1000000000ull / hz);
+}
+
+int procutil_read_proc_io(pid_t pid, unsigned long long *read_bytes,
                           unsigned long long *write_bytes)
 {
     char path[64];
+
     snprintf(path, sizeof(path), "/proc/%d/io", (int)pid);
-    FILE *f = fopen(path, "r");
+
+    FILE *f = procutil_open(path);
+
     if (!f) return -1;
 
     unsigned long long rb = 0, wb = 0;
     int got = 0;
     char line[256];
+
     while (fgets(line, sizeof(line), f)) {
-        if (sscanf(line, "read_bytes: %llu",  &rb) == 1) got++;
+        if (sscanf(line, "read_bytes: %llu", &rb) == 1) got++;
         if (sscanf(line, "write_bytes: %llu", &wb) == 1) got++;
     }
     fclose(f);
     if (got < 2) return -1;
-    if (read_bytes)  *read_bytes  = rb;
+    if (read_bytes) *read_bytes = rb;
     if (write_bytes) *write_bytes = wb;
     return 0;
+}
+
+int procutil_process_cpu_ns(pid_t pid, unsigned long long *ns)
+{
+    struct timespec ts;
+    clockid_t clock;
+    int rc = clock_getcpuclockid(pid, &clock);
+
+    if (rc != 0) {
+        errno = rc;
+        return -1;
+    }
+    if (clock_gettime(clock, &ts) != 0) return -1;
+    *ns = (unsigned long long)ts.tv_sec * 1000000000ull +
+          (unsigned long long)ts.tv_nsec;
+    return 0;
+}
+
+int procutil_count_cpulist(const char *list)
+{
+    if (!list) return -1;
+
+    int count = 0;
+    const char *p = list;
+
+    while (*p) {
+        while (*p == ',' || *p == ' ' || *p == '\n' || *p == '\t') p++;
+        if (!*p) break;
+
+        char *end = NULL;
+        long a = strtol(p, &end, 10);
+
+        if (end == p || a < 0) return -1;
+
+        long b = a;
+
+        if (*end == '-') {
+            const char *q = end + 1;
+
+            b = strtol(q, &end, 10);
+            if (end == q || b < a) return -1;
+        }
+        count += (int)(b - a + 1);
+        p = end;
+        if (*p && *p != ',' && *p != '\n' && *p != ' ' && *p != '\t') return -1;
+    }
+    return count;
+}
+
+int procutil_online_cpus(void)
+{
+    char list[4096];
+    int n = -1;
+
+    if (procutil_read_file("/sys/devices/system/cpu/online", list,
+                           sizeof(list)) > 0)
+        n = procutil_count_cpulist(list);
+    if (n <= 0) n = (int)sysconf(_SC_NPROCESSORS_ONLN);
+    return n > 0 ? n : 1;
+}
+
+int procutil_cgroup_is_root(const char *cgroup_path)
+{
+    char path[PROCUTIL_CGROUP_FILE_LEN];
+
+    snprintf(path, sizeof(path), "%s/cgroup.controllers", cgroup_path);
+    if (procutil_access(path, F_OK) != 0) return 0;
+    snprintf(path, sizeof(path), "%s/cgroup.type", cgroup_path);
+    return procutil_access(path, F_OK) != 0;
 }

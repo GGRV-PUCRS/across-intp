@@ -184,6 +184,37 @@ do after the release that carries them:
 Figures 9 (`fig_claimclass.pdf`), S2 (`fig_anomaly.pdf`) and S4
 (`fig_availability.pdf`) change; the others are pixel-identical to v0.2.7.
 
+## After v0.2.8 (D27, D38, D40, D46): causes found on the second host, and corrections of the text
+
+The manuscript changed after v0.2.8, and its supplement now quotes readings of
+`bench/cause-tests/`, which no release has yet. It must therefore cite the
+release that carries this section, and wait for it.
+`bench/analyze-article-text.py` prints the numbers whose source below is the
+archive.
+
+| Section | Manuscript text | Source |
+|---|---|---|
+| Table 4; Sections 6.3.2, 7.2 and S5 | a third of the host has 16 CPUs, not 16 cores: victim and aggressor have CPUs of their own and, with the usual numbering of the CPUs, share eight cores | cpusets of `bench/run-intp-bench.sh` |
+| Section 5.3 | the earlier set has 864 runs, not 72: 72 combinations with 12 repetitions | `docs/reports/portable-faithfulness.md` |
+| Sections 6.2.3 and 6.4.1; Section S2, item (xvii); Table S1 | the network load itself behaves differently under the two variants: up to 1.5 times the misses and 1.6 times `membw_est` in v3.3. Both variants cause it. v2.1 raises the throughput and lowers the misses with the cache counters that it opens for the cgroup, and the samples that v3.3 takes of the cache events add misses. How much each does depends on the state of the host. The programs of v3.3 in the network path add none. Replaces the cause given in v0.2.8 | archive; D40 and D46, `cache-misses` |
+| Section 6.2.4; Section S3 | `psp` in the VM against the host; every load is preempted more often in Incus, because of its core-scheduling protection, and the network load twice as often in k3s and Incus, for a reason that was not found: a network stack of its own does not double the rate on the second host | archive; D40, `incus-preemptions` and `network-preemptions` |
+| Section 6.3.2; Section S4 | what each victim loses: 25 to 63 % of its operations for four of the five, and the clock falls from 3.0 to 2.4 GHz | archive: `workload.log` and `groundtruth.tsv` of `02-w5-colocation` |
+| Sections 6.3.2 and 7.2 | `schedthr` identified the CPU quota of an earlier set | archive: `superseded/p2-15metric-xdeploy` |
+| Sections 6.4, 6.4.2 and 7.3 | a short interval does not improve the reading of a rare event, because the reference adds one preemption per sample and busy CPU. Replaces the advice to sample below one second | archive: `03-cadence-sweep`; D40, `reference-preemptions` |
+| Section 7.3 | neither variant is exact on a network load | D36, D40, D46 |
+| Section 7.4; Section S2, item (xvi); Table S1 | three loads lose cache events in the eBPF variant, not two: app13 reads 17 to 24 % low, and its `membw_est` changes in opposite directions next to the aggressor | archive; D38 |
+| Section S4 | the list of metrics that fall under colocation is complete | `w5-victim-delta-tagged.tsv` |
+| Section S5 | the 12 runs of DeathStarBench are at one of two levels of load | archive: `05-tier-c-dsb` |
+| Section S5; Section S2, items (xiv) and (xv); Table S1 | on the host, `netp` was relative to the 10 Gbit/s bridge, and in the VM its base changed between runs. Relative to 1 GbE only the count of web-search is close to a limit, and could be one class higher | archive; D27 items 4 and 6 |
+| Section S2, item (xv); Table S1 | `nets` of v3.3 takes its share of a network time that is cut at 100 %, so app19 and app22 read too low | archive; D45 |
+
+No figure and no table of results changes. To do after the release:
+
+- [ ] Its version DOI in Data availability, the reference list, the supplement and the cover letter (they cite v0.2.8).
+- [ ] What it corrects, in both texts, without a change of the archived values: v3.3 counts every cache event (Sections 4.2 and 7.3, S2 item (xvi)), leaves loopback traffic out of `netp`, counts it in `nets`, and limits `nets` only at the end (S2 items (iv) and (xv)); a sample that misses threads has no value (S2 item (v)) (D42, D45).
+- [ ] The dissertation: the table of figure sources in its appendix can then name the scripts of `bench/plot/dissertation/` and the exploratory runs next to them, which no release has yet.
+- [ ] The dissertation, Section 5.7: it quotes `disk-busy-time` and `socket-load` of `bench/cause-tests/` (D43, D44), and can then say where the tests are.
+
 ## Not requiring any `.tex` change
 
 - CV-leakage fix (Phase 2.1): implemented, verified, does not move any number the paper currently cites — no text change forced, though a methods-section footnote noting the grouped-CV check would strengthen the reproducibility claim.

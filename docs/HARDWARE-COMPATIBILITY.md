@@ -8,11 +8,11 @@ platform.
 
 | Metric | Feature Required | Intel | AMD | ARM | Fallback |
 |--------|-----------------|-------|-----|-----|----------|
-| netp | NIC + sysfs speed | OK | OK | OK | procfs `/proc/net/dev` (DEGRADED if speed unknown) |
+| netp | `/proc/net/dev` + sysfs speed | OK | OK | OK | sysfs counters (DEGRADED if speed unknown) |
 | nets | Kernel tracepoints | OK | OK | OK | — |
 | blk | Kernel tracepoints | OK | OK | OK | — |
 | mbw | resctrl MBM or perf uncore | RDT MBM | PQoS MBM | MPAM | perf_uncore_imc / perf_amd_df / perf_arm_cmn |
-| llcmr | perf HW cache counters | OK | OK | Partial | perf_raw with vendor-specific event codes |
+| llcmr | perf HW cache counters | OK | DEGRADED (L2 only) | OK with last-level events, else DEGRADED (L1) | perf_raw with the event codes of Intel |
 | llcocc | resctrl CMT | RDT CMT | PQoS L3 | MPAM | proxy from llcmr (PROXY, directional only) |
 | cpu | Kernel tracepoints | OK | OK | OK | — |
 
@@ -56,14 +56,15 @@ ls /sys/devices/uncore_imc_*/
 ### 2.3 IntP Backend Priority (C-ABI)
 
 ```
-mbw:   resctrl_mbm > perf_uncore_imc
+mbw:   perf_uncore_imc (whole host) > resctrl_mbm
 llcocc: resctrl > proxy_from_miss_ratio
 llcmr:  perf_hwcache > perf_raw (0x4F2E / 0x412E)
 ```
 
 ### 2.4 Known Errata
 
-- **Haswell-EP:** CMT only (no MBM). `mbw` falls to `perf_uncore_imc`.
+- **Haswell-EP:** CMT only (no MBM). `mbw` of the whole host comes from
+  `perf_uncore_imc`; that of a process has no value.
 - **`cqm_rmid` removal:** the field was deleted from
   `struct hw_perf_event` in **kernel 4.14** (November 2017, commit
   `c39a0e2c8850`) together with the `intel_cqm` perf PMU driver.
@@ -129,8 +130,10 @@ sudo ./intp-ebpf-ring --nic-speed-bps 3125000000 --llc-size-bytes 57671680 --mem
 cat /sys/fs/resctrl/info/L3_MON/mon_features
 # Expected on Rome+: llc_occupancy  mbm_total_bytes  mbm_local_bytes
 
-# AMD Data Fabric perf events (for mbw fallback)
-ls /sys/devices/amd_df*/
+# AMD Data Fabric perf events, for the mbw of the whole host. IntP counts them
+# on Zen to Zen 3 only: family 23, or family 25 with model 0-15, 32-47 or 64-95
+ls -d /sys/devices/amd_df
+grep -m2 -E 'cpu family|^model\s*:' /proc/cpuinfo
 
 # Verify vendor
 grep AuthenticAMD /proc/cpuinfo
@@ -139,20 +142,28 @@ grep AuthenticAMD /proc/cpuinfo
 ### 3.3 IntP Backend Priority (C-ABI)
 
 ```texts
-mbw:    resctrl_mbm > perf_amd_df (DRAM beats, 64B granularity)
+mbw:    perf_amd_df (whole host, Zen to Zen 3) > resctrl_mbm
 llcocc: resctrl > proxy_from_miss_ratio
-llcmr:  perf_hwcache > perf_raw (L3_LOOKUP=0x04 / L3_MISS=0x06)
+llcmr:  perf_hwcache (v2.1: degraded, the counts are those of the L2)
 ```
+
+From Zen 4 on, the memory is counted by other PMUs (`amd_umc_*`), which IntP
+does not use: `mbw` comes from resctrl there (DECISIONS.md, D39).
 
 ### 3.4 Known Differences vs Intel
 
-- **Naples (Zen 1):** No QoS monitoring at all. `mbw` = UNAVAILABLE,
-  `llcocc` = PROXY. Only 5/7 metrics at full quality.
+- **Naples (Zen 1):** No QoS monitoring at all. `mbw` of the whole host comes
+  from `perf_amd_df`; that of a process is UNAVAILABLE. `llcocc` = PROXY in
+  v2.1 and UNAVAILABLE in v2. Only 5/7 metrics at full quality.
 - **CCD topology:** AMD L3 is per-CCD (Core Complex Die), not per-socket.
   `resctrl` sums across `mon_L3_*` domains — IntP handles this correctly.
 - **No `cqm_*` cpuinfo flags:** IntP's detect falls back to reading
   `/sys/fs/resctrl/info/L3_MON/mon_features` directly.
-- **`perf_amd_df`** requires `perf_event_paranoid ≤ -1` or `CAP_PERFMON`.
+- **`perf_amd_df`** requires `perf_event_paranoid ≤ -1` or root. It adds up
+  the eight memory channels of each socket.
+- **No counter beyond the L2 in a core.** The L3 has a PMU of its own, which
+  counts for all the cores that share it, so there is no `llcmr` of a process
+  or a cgroup, and no `membw_est`.
 
 ### 3.5 Execution Guide — AMD EPYC
 
@@ -169,7 +180,7 @@ sudo ./intp-c-abi --pid $(pgrep -f my_workload)                # V2
 sudo ./run-intp-bpftrace.sh --pid $(pgrep -f my_workload)      # V3.1
 sudo ./intp-ebpf-ring --pids $(pgrep -f my_workload)                # V3
 
-# 4. If on Naples (Zen 1) — no resctrl, mbw/llcocc unavailable
+# 4. If on Naples (Zen 1) — no resctrl, mbw/llcocc of a process unavailable
 sudo ./intp-c-abi --pid $(pgrep -f my_workload)
 # Output: mbw=-- llcocc=-- (or proxy)
 ```
@@ -202,26 +213,30 @@ cat /sys/fs/resctrl/info/L3_MON/mon_features 2>/dev/null
 cat /sys/fs/resctrl/info/MB_MON/mon_features 2>/dev/null
 
 # ARM CMN (Coherent Mesh Network) perf events
-ls /sys/devices/arm_cmn*/
+ls -d /sys/bus/event_source/devices/arm_cmn*
 ```
 
 ### 4.3 IntP Backend Priority (C-ABI)
 
 ```text
-mbw:    resctrl_mbm > perf_arm_cmn (HN-F memory traffic, 64B)
+mbw:    perf_arm_cmn (whole host, hnf_mc_reqs, 64B) > resctrl_mbm
 llcocc: resctrl > proxy_from_miss_ratio
-llcmr:  perf_hwcache > perf_raw (LL_CACHE=0x32 / LL_CACHE_MISS_RD=0x37)
+llcmr:  perf_hwcache
 ```
 
 ### 4.4 Known Limitations
 
 - **MPAM kernel support is very new** (6.19+, mainlined late 2025).
   Most ARM servers in production today run kernels without MPAM resctrl.
-  On these, `mbw` = UNAVAILABLE and `llcocc` = PROXY.
+  On these, `mbw` of the whole host needs `perf_arm_cmn`, that of a process is
+  UNAVAILABLE, and `llcocc` = PROXY.
 - **`perf_hwcache` for llcmr:** ARM's L2/L3 cache event naming varies
-  by microarchitecture. `PERF_COUNT_HW_CACHE_LL` works on Neoverse
-  but may report 0 on older Cortex designs.
-- **`perf_arm_cmn`** requires `CAP_PERFMON` or `perf_event_paranoid ≤ -1`.
+  by microarchitecture. `PERF_COUNT_HW_CACHE_LL` works on Neoverse;
+  many Cortex designs have no such event, and there v2 has no `llcmr`.
+  v2.1 takes the generic events, which are those of the L1: `llcmr` is
+  then degraded and `membw_est` unavailable.
+- **`perf_arm_cmn`** requires root or `perf_event_paranoid ≤ -1`. A CMN-S3
+  mesh has other events, and there it is not used.
 - **No `cpuinfo flags` field on ARM.** Detection uses `"CPU implementer"`
   and `"Features"` lines instead.
 
@@ -235,7 +250,7 @@ uname -r
 sudo mount -t resctrl resctrl /sys/fs/resctrl
 
 # 3. If no MPAM: mbw and llcocc will be proxy/unavailable
-#    Other 5 metrics work normally
+#    (mbw of the whole host needs an arm_cmn PMU). Other 5 metrics work normally
 
 # V2 (works on any ARM64 with /proc and /sys)
 sudo ./intp-c-abi --pid $(pgrep -f my_workload)
@@ -253,11 +268,11 @@ sudo ./intp-ebpf-ring --pids $(pgrep -f my_workload)
 
 | Aspect | Intel Xeon (Broadwell+) | AMD EPYC (Rome+) | ARM Neoverse (N2+) |
 |--------|:-----------------------:|:-----------------:|:------------------:|
-| Metrics at full quality | 7/7 | 7/7 | 5-7/7 (MPAM needed) |
-| Min kernel for 7/7 | 4.10 | 5.1 | 6.19 |
+| Metrics at full quality | 7/7 | 6/7 (no last-level `llcmr`) | 5-7/7 (MPAM needed) |
+| Min kernel for them | 4.10 | 5.1 | 6.19 |
 | resctrl auto-mount | No | No | No |
 | detect auto-discovery | cpuinfo flags | resctrl files | resctrl files |
-| Uncore perf fallback | `uncore_imc` | `amd_df` | `arm_cmn` |
+| Uncore perf (whole host) | `uncore_imc` | `amd_df`, to Zen 3 | `arm_cmn` |
 | LLC topology | Per-socket | Per-CCD | Per-cluster |
 | RMID count | 32-256 | 128-256 | TBD (MPAM) |
 | Container support | `--privileged` + resctrl | Same | Same |
@@ -308,7 +323,7 @@ cd variants/v2-c-abi && make && cd ..
 cd variants/v3-ebpf-ring && make && cd ..
 
 # Verify — look for amd_df and resctrl features
-ls /sys/devices/amd_df*/ 2>/dev/null && echo "AMD DF: available"
+ls -d /sys/devices/amd_df 2>/dev/null && echo "AMD DF: available (used on Rome and Milan)"
 cat /sys/fs/resctrl/info/L3_MON/mon_features
 
 # Run (identical commands)
@@ -333,7 +348,7 @@ cd variants/v3-ebpf-ring && make && cd ..
 
 # Verify
 cat /sys/fs/resctrl/info/L3_MON/mon_features 2>/dev/null || echo "No MPAM — mbw/llcocc will be proxy/unavailable"
-ls /sys/devices/arm_cmn*/ 2>/dev/null && echo "ARM CMN: available"
+ls -d /sys/bus/event_source/devices/arm_cmn* 2>/dev/null && echo "ARM CMN: available"
 
 # Run
 sudo ./variants/v2-c-abi/intp-c-abi --interval 1 --duration 60

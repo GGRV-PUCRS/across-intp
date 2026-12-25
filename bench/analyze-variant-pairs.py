@@ -28,7 +28,6 @@ its supplement (Section S2, item xvi).
 import argparse
 import glob
 import os
-import re
 import statistics
 import sys
 
@@ -38,18 +37,6 @@ import intp_metrics as M  # noqa: E402
 HOST_ENVS = ("bare", "container", "container-podman", "container-lxc", "container-k8s")
 VARIANTS = ("v2.1", "v3.3")
 LINE = 64          # bytes of a cache line
-# stress-ng: metrc: [pid] stressor  ops  real  usr  sys  ops/s (real)  ops/s (cpu)
-METRIC_LINE = re.compile(r"\]\s+[a-z][\w-]*\s+\d+\s+[\d.]+\s+[\d.]+\s+[\d.]+\s+([\d.]+)\s+[\d.]+")
-
-
-def ops_per_second(rundir):
-    """Sum over the stressors of the load, or None without a metrics line."""
-    try:
-        with open(os.path.join(rundir, "workload.log"), errors="replace") as fh:
-            xs = [float(x) for x in METRIC_LINE.findall(fh.read())]
-    except OSError:
-        return None
-    return sum(xs) if xs else None
 
 
 def cache_events(rundir):
@@ -105,7 +92,7 @@ def main():
     print(f"# {base}, {args.stage}\n\n## Operations per second of the load, median [range] over the runs\n")
     print("| load | environment | v2.1 | v3.3 | v3.3 / v2.1 | Cliff's delta |\n| --- | --- | ---: | ---: | ---: | ---: |")
     for k in pairs:
-        c, e = ([x for x in map(ops_per_second, runs[(*k, v)]) if x] for v in VARIANTS)
+        c, e = ([x for x in map(M.ops_per_second, runs[(*k, v)]) if x] for v in VARIANTS)
         if c and e:
             cell = lambda xs: f"{med(xs):.0f} [{min(xs):.0f}, {max(xs):.0f}], n={len(xs)}"
             print(f"| {k[0]} | {k[1]} | {cell(c)} | {cell(e)} | {med(e) / med(c):.3f} | {M.cliffs_delta(e, c):+.2f} |")

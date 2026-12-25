@@ -14,10 +14,10 @@
 #include <errno.h>
 #include <limits.h>
 #include <math.h>
-#include <net/if.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -49,11 +49,73 @@ int metric_select_backend(metric_t *m)
     return -1;
 }
 
-static double now_sec(void)
+double intp_now(void)
 {
     struct timespec ts;
+
     clock_gettime(CLOCK_MONOTONIC, &ts);
     return (double)ts.tv_sec + (double)ts.tv_nsec / 1e9;
+}
+
+int intp_count(unsigned long long *prev, unsigned long long now,
+               unsigned long long *count)
+{
+    unsigned long long before = *prev;
+
+    *prev = now;
+    if (now < before) return METRIC_REBASED;
+    *count = now - before;
+    return 0;
+}
+
+int intp_cpus(double *cpus)
+{
+    double before = *cpus;
+
+    *cpus = procutil_online_cpus();
+    return *cpus == before ? 0 : METRIC_REBASED;
+}
+
+double intp_share(double used, double all, double most, double *left)
+{
+    double sum = used + *left;
+    double fits = sum < 0.0 ? 0.0 : sum < all ? sum : all;
+    double rest = sum - fits;
+
+    *left = rest > most ? most : rest < -most ? -most : rest;
+    return all > 0.0 ? fits / all * 100.0 : 0.0;
+}
+
+ino_t intp_target_cgroup(void)
+{
+    const intp_target_t *t = intp_target_get();
+    struct stat sb;
+
+    return t->cgroup_path && stat(t->cgroup_path, &sb) == 0 ? sb.st_ino
+                                                                 : 0;
+}
+
+static bool g_reopened;
+
+bool intp_was_reopened(void)
+{
+    bool was = g_reopened;
+
+    g_reopened = false;
+    return was;
+}
+
+/* Note that a backend has just been opened. The first reading gives all the
+ * counters the same baseline: to open them can take a while. */
+static void start_base(metric_t *m)
+{
+    const char *scope = m->active->scope;
+
+    m->base_at     = intp_now();
+    m->base_cgroup = scope && strcmp(scope, "cgroup") == 0
+                         ? intp_target_cgroup() : 0;
+    m->closed      = 0;
+    m->last        = NAN;
 }
 
 int metric_init(metric_t *m)
@@ -72,8 +134,8 @@ int metric_init(metric_t *m)
         /* Se nao e o backend ativo original, re-verifica a probe */
         if (i > start && b->probe && b->probe() != 0) continue;
         if (b->init() == 0) {
-            m->active  = b;
-            m->base_at = now_sec();
+            m->active = b;
+            start_base(m);
             return 0;
         }
         if (b->cleanup) b->cleanup();
@@ -81,6 +143,35 @@ int metric_init(metric_t *m)
 
     m->active = NULL;
     return -1;
+}
+
+/* What the read() of the active backend returns, with the time since its
+ * baseline. That moves when it takes a new one: a value can cover more than one
+ * interval, as the reading before it failed, or the profiler was held up.
+ * Divided by one, it read too high (D35). */
+static int read_active(metric_t *m, metric_sample_t *out)
+{
+    backend_t *b        = m->active;
+    bool       reopened = false;
+
+    if (m->base_cgroup && intp_target_cgroup() != m->base_cgroup) return -1;
+    if (m->closed) {
+        if (b->cleanup) b->cleanup();
+        reopened   = !b->init || b->init() == 0;
+        m->closed  = !reopened;
+        g_reopened = true;
+        if (!reopened) return -1;       /* the next try begins with cleanup() */
+    }
+
+    /* Right after init() the value is not used. */
+    double now = intp_now();
+    int    rc  = b->read(out, now - m->base_at);
+    if (rc == METRIC_REOPEN) {
+        m->closed = 1;
+        return reopened ? -1 : read_active(m, out);
+    }
+    if (rc >= 0 || reopened) m->base_at = now;
+    return rc == 0 && reopened ? METRIC_REBASED : rc;
 }
 
 void metric_read(metric_t *m, metric_sample_t *out)
@@ -92,15 +183,12 @@ void metric_read(metric_t *m, metric_sample_t *out)
     out->note       = NULL;
 
     if (!m || !m->active || !m->active->read) return;
-    /* A value can cover more than one interval: the reading before it failed,
-     * or the profiler was held up. Divided by one, it read too high (D35). */
-    double now = now_sec();
-    int    rc  = m->active->read(out, now - m->base_at);
-    if (rc >= 0) m->base_at = now;
-    if (rc != 0) {
+    if (read_active(m, out) != 0) {
+        out->value      = NAN;
         out->status     = METRIC_STATUS_UNAVAILABLE;
         out->backend_id = m->active->backend_id;
     }
+    m->last = out->status == METRIC_STATUS_UNAVAILABLE ? NAN : out->value;
 }
 
 void metric_cleanup(metric_t *m)
@@ -148,8 +236,9 @@ metric_t **intp_all_metrics(int *n_out)
     return all;
 }
 
-/* VM-portable metrics (--portable-metrics, C26) -- SEPARATE from the canonical 7
- * above; intp_all_metrics() is unchanged. Order matches portable.c. */
+/* The 6 portable metrics in canonical order (schedlat psi_mem membw_est psi_io
+ * schedthr steal). A SEPARATE list from intp_all_metrics() so the canonical-7
+ * path is byte-identical whether or not --portable-metrics is set (C26). */
 metric_t **intp_portable_metrics(int *n_out)
 {
     static metric_t *all[INTP_N_PORTABLE];
@@ -222,7 +311,8 @@ static int add_process(intp_target_t *t, pid_t id)
 
 int intp_target_set_processes(intp_target_t *t, const pid_t *ids, int n)
 {
-    t->n_pids = 0;
+    t->n_pids    = 0;
+    t->listed_at = 0;
     for (int i = 0; i < n; i++) {
         int rc = add_process(t, ids[i]);
         if (rc && rc != -ESRCH) return rc;
@@ -234,29 +324,26 @@ int intp_target_set_processes(intp_target_t *t, const pid_t *ids, int n)
 
 int intp_target_set_cgroup(intp_target_t *t, const char *path)
 {
-    char procs[480];                    /* leaves room for longer file names */
-    if ((size_t)snprintf(procs, sizeof(procs), "%s/cgroup.procs", path) >=
-        sizeof(procs))
+    char procs[PROCUTIL_CGROUP_FILE_LEN];
+    /* Its files have to fit as well, the one with the longest name included. */
+    if (strlen(path) + sizeof("/memory.pressure") > sizeof(procs))
         return -ENAMETOOLONG;
+    snprintf(procs, sizeof(procs), "%s/cgroup.procs", path);
     if (access(procs, F_OK) != 0) return -ENOENT;
-    /* No backend here follows a cgroup: the target is the processes that it and
-     * its descendants have now, and what they start. */
-    pid_t *ids;
-    int n = procutil_read_all_cgroup_procs(path, &ids), rc = n < 0 ? -EIO : 0;
+    /* The target is the processes that it and the cgroups below it have now.
+     * That of a container (incus ".lxc", systemd init.scope) lists no process
+     * of its own, under the no-internal-processes rule. */
     t->cgroup_path = path;
     t->n_pids      = 0;
+    t->listed_at   = procutil_ticks_since_boot();
+    pid_t *ids;
+    int n = procutil_read_all_cgroup_procs(path, &ids), rc = n < 0 ? -EIO : 0;
     for (int i = 0; i < n && rc == 0; i++) {
         rc = add_process(t, ids[i]);
         if (rc == -ESRCH) rc = 0;       /* it ended just now */
     }
     free(ids);
     return rc ? rc : t->n_pids > 0 ? 0 : -ESRCH;
-}
-
-const char *intp_iface_name(const char *name, char *buf)
-{
-    return strlen(name) < IF_NAMESIZE &&
-           if_indextoname(if_nametoindex(name), buf) ? buf : NULL;
 }
 
 static int have_disk(const char *name)

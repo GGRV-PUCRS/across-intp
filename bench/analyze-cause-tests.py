@@ -1,0 +1,236 @@
+#!/usr/bin/env python3
+"""analyze-cause-tests.py -- the numbers of the tests in bench/cause-tests/.
+
+Usage:
+  bench/analyze-cause-tests.py [DIR]
+
+DIR has the tables that the tests write, one or more of them. Without it, the
+script reads bench/cause-tests/readings/, the runs behind DECISIONS.md D40 and
+the supplement of the JSA article (Section S2, item xvii, and Section S3), those
+behind D46 (cache-misses-after-restart, cache-misses-after-memory-use and
+memory-use), and those behind D43, D44 and Section 5.7 of the dissertation
+(disk-busy-time and socket-load).
+
+The cache misses have several rounds, on bare metal and in Docker, and each round
+has one run of every case. Two cases are compared within the round, because the
+speed of the load changes a little over the hours. The difference is the
+geometric mean of the ratios of the rounds, and the interval is that of the
+t distribution for their logs.
+"""
+
+import argparse
+import csv
+import math
+import os
+import statistics
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+# 97.5 % quantile of the t distribution, by the number of rounds, from 2 to 13
+T = (12.706, 4.303, 3.182, 2.776, 2.571, 2.447, 2.365, 2.306, 2.262, 2.228, 2.201, 2.179)
+CASES = ("none", "v2", "v2.1", "v3.3", "v3.3-v0.2.8", "v3.3-no-sampling", "v3.3-no-network", "v2.1-no-counters",
+         "counters-only", "counters-empty-cgroup", "counters-whole-cpu")
+# (what is measured, its column, the unit in the first table, and its size)
+OUTCOMES = (
+    ("cache misses", "cache_misses_per_s", "M/s", 1e6),
+    ("cache references", "cache_references_per_s", "M/s", 1e6),
+    ("memory traffic", "memory_bytes_per_s", "GB/s", 1e9),
+    ("context switches", "context_switches_per_s", "k/s", 1e3),
+    ("operations", "ops_per_s", "k/s", 1e3),
+)
+# (what is compared, the cases of one side, the cases of the other)
+COMPARISONS = (
+    ("v2, against no profiler", ("v2",), ("none",)),
+    ("v2.1, against no profiler", ("v2.1",), ("none",)),
+    ("v3.3, against no profiler", ("v3.3",), ("none",)),
+    ("v3.3 of v0.2.8, against no profiler", ("v3.3-v0.2.8",), ("none",)),
+    ("v3.3, against that of v0.2.8", ("v3.3",), ("v3.3-v0.2.8",)),
+    ("v3.3 without sampling, against no profiler", ("v3.3-no-sampling",), ("none",)),
+    ("v3.3 without network programs, against no profiler", ("v3.3-no-network",), ("none",)),
+    ("sampled cache events, on against off", ("v3.3", "v3.3-no-network"), ("none", "v3.3-no-sampling")),
+    ("network programs, on against off", ("v3.3", "v3.3-no-sampling"), ("v3.3-no-network", "none")),
+    ("v3.3, against v2.1", ("v3.3",), ("v2.1",)),
+    ("v2.1 without its cache counters, against no profiler", ("v2.1-no-counters",), ("none",)),
+    ("cache counters of v2.1 alone, against no profiler", ("counters-only",), ("none",)),
+    ("the same counters for an empty cgroup, against no profiler", ("counters-empty-cgroup",), ("none",)),
+    ("the same counters for whole CPUs, against no profiler", ("counters-whole-cpu",), ("none",)),
+)
+NETWORKS = (("netns", "host"), ("netns-conntrack", "host"), ("netns-rules", "host"),
+            ("host-cookie", "host"), ("netns-cookie", "netns"), ("netns-cookie", "host-cookie"))
+
+
+def table(directory, name):
+    path = os.path.join(directory, name + ".tsv")
+    if not os.path.exists(path):
+        return []
+    with open(path) as fh:
+        return list(csv.DictReader(fh, delimiter="\t"))
+
+
+def groups(rows, *keys):
+    """Rows by the values of keys, in the order of the file."""
+    out = {}
+    for r in rows:
+        out.setdefault(tuple(r[k] for k in keys), []).append(r)
+    return out
+
+
+def values(rows, key):
+    return [float(r[key]) for r in rows if r[key] != "--"]
+
+
+def each(rows, key, digits=0):
+    return ", ".join(f"{x:,.{digits}f}" for x in values(rows, key)) or "--"
+
+
+def percent(x):
+    x = round(100 * x)
+    return f"{x:+d} %" if x else "0 %"
+
+
+def header(title, *columns):
+    print(f"\n## {title}\n\n| {' | '.join(columns)} |\n|{' --- |' * len(columns)}")
+
+
+def incus(rows):
+    header("Incus: preemptions per second, one value per run", "load", "place", "psp", "idle_preempt",
+           "operations/s", "tasks with a cookie")
+    for (load, place), rs in groups(rows, "load", "place").items():
+        cookies = ", ".join(f"{r['tasks_with_cookie']} of {r['tasks']}" for r in rs if r["tasks"] != "--") or "--"
+        print(f"| {load} | {place} | {each(rs, 'psp')} | {each(rs, 'idle_preempt')} | {each(rs, 'ops_per_s')} | {cookies} |")
+
+
+def network(rows):
+    header("Network of the container: preemptions per second of app11, one value per run",
+           "case", "psp", "idle_preempt", "membw_est, MB/s", "operations/s")
+    cases = {case: rs for (case,), rs in groups(rows, "network").items()}
+    for case, rs in cases.items():
+        print(f"| {case} | {each(rs, 'psp')} | {each(rs, 'idle_preempt')} | {each(rs, 'membw_est')} | {each(rs, 'ops_per_s')} |")
+    header("Network of the container: means of one case against another", "comparison", "psp", "idle_preempt", "membw_est", "operations/s")
+    mean = lambda rs, key: statistics.fmean(values(rs, key))
+    for one, other in NETWORKS:
+        if one in cases and other in cases:
+            differences = (mean(cases[one], k) / mean(cases[other], k) - 1 for k in ("psp", "idle_preempt", "membw_est", "ops_per_s"))
+            print(f"| {one}, against {other} | {' | '.join(map(percent, differences))} |")
+
+
+def reference(rows):
+    header("Reference perf stat: one value per run", "load", "variant", "interval", "reference",
+           "psp, median of the samples", "psp, mean", "membw_est, MB/s")
+    for (load, variant, ms, ref), rs in sorted(groups(rows, "load", "variant", "interval_ms", "reference").items(),
+                                               key=lambda k: (k[0][0], k[0][1], int(k[0][2]), k[0][3] == "with")):
+        print(f"| {load} | {variant} | {ms} ms | {ref} | {each(rs, 'psp')} | {each(rs, 'psp_mean')} | {each(rs, 'membw_est')} |")
+
+
+def disk(rows):
+    header("Busy time of the disk, in % of the time, one value per run", "load", "kernel", "busy, as the kernel counts it",
+           "all requests together", "requests/s")
+    for (load, kernel), rs in sorted(groups(rows, "load", "kernel").items()):
+        print(f"| {load} | {kernel} | {each(rs, 'busy_pct', 1)} | {each(rs, 'request_time_pct', 1)} | {each(rs, 'requests_per_s')} |")
+
+
+def sockets(rows):
+    header("Socket load alone in a virtual machine, one value per run", "stress-ng", "kernel", "setting",
+           "share of the last-level cache, %", "operations/s")
+    for (program, kernel, setting), rs in sorted(groups(rows, "stress_ng", "kernel", "sysctl").items()):
+        print(f"| {program} | {kernel} | {setting} | {each(rs, 'llc_occupancy_pct', 1)} | {each(rs, 'ops_per_s')} |")
+
+
+def memory(rows):
+    header("Memory of the host used by another program before the network load, one line per round", "round", "used by",
+           "free blocks of the kernel, GB", "cache misses, M/s", "blocks allocated, k/s", "misses to clear a block",
+           "misses to clear blocks and to copy to the receiver, %")
+    for r in rows:
+        cells = ["--"] * 4
+        if r["cache_misses_per_s"] != "--":
+            misses, blocks, clear, copy = (float(r[k]) for k in ("cache_misses_per_s", "blocks_allocated_per_s", "clearing_blocks_pct",
+                                                                 "copying_to_receiver_pct"))
+            cells = [f"{misses / 1e6:.0f}", f"{blocks / 1e3:,.0f}", f"{misses * clear / 100 / blocks:.0f}", f"{clear + copy:.0f}"]
+        print(f"| {r['round']} | {r['memory_used_by']} | {float(r['free_mb']) / 1024:.1f} | {' | '.join(cells)} |")
+
+
+def compare(rounds, key, one, other):
+    """Environment -> the log of the ratio of two groups of runs, in each round that has them all."""
+    logs = {}
+    for (env, _), runs in rounds.items():
+        sides = [[float(runs[x][key]) for x in side if x in runs and runs[x][key] != "--"] for side in (one, other)]
+        if [len(x) for x in sides] == [len(one), len(other)]:
+            a, b = (statistics.fmean(map(math.log, x)) for x in sides)
+            logs.setdefault(env, []).append(a - b)
+    return logs
+
+
+def cache_misses(rows, name):
+    if len({r["resctrl"] for r in rows}) > 1:
+        sys.exit(f"{name}.tsv has runs with and without resctrl mounted: analyze them apart")
+    title = "Network load" if name == "cache-misses" else f"Network load, {name.removeprefix('cache-misses-').replace('-', ' ')}"
+    references = sorted({r["reference"] for r in rows})                                 # with, without
+    environments = list(dict.fromkeys(r["environment"] for r in rows))
+    rounds = {}                                         # (environment, repetition) -> (case, reference) -> run
+    for r in rows:
+        rounds.setdefault((r["environment"], r["rep"]), {})[r["profiler"], r["reference"]] = r
+
+    header(f"{title}: median [range] over the runs, resctrl mounted: {rows[0]['resctrl']}", "reference", "environment",
+           "profiler", "runs", *(f"{what}, {unit}" for what, _, unit, _ in OUTCOMES), "membw_est, GB/s", "llcmr, %")
+    span = lambda xs: f"{statistics.median(xs):,.1f} [{min(xs):,.1f}, {max(xs):,.1f}]" if xs else "--"
+    for (ref, env, case), rs in sorted(groups(rows, "reference", "environment", "profiler").items(),
+                                       key=lambda k: (references.index(k[0][0]), environments.index(k[0][1]), CASES.index(k[0][2]))):
+        cols = [span([x / scale for x in values(rs, key)]) for key, scale in
+                (*((key, scale) for _, key, _, scale in OUTCOMES), ("profiler_membw_est", 1e3), ("profiler_llcmr", 1))]
+        print(f"| {ref} | {env} | {case} | {len(rs)} | {' | '.join(cols)} |")
+
+    cases = [c for c in CASES[1:] if any((c, "with") in runs for runs in rounds.values())]
+    if any(r["cache_misses_per_s"] != "--" for r in rows if r["reference"] == "with"):
+        header(f"{title}, each round: cache misses of the load alone, and the change in the other cases", "environment", "round",
+               "alone, M/s", *cases)
+        for (env, rep), runs in rounds.items():
+            misses = {case: float(r["cache_misses_per_s"]) for (case, ref), r in runs.items() if ref == "with"}
+            cells = (percent(misses[c] / misses["none"] - 1) if c in misses else "--" for c in cases)
+            print(f"| {env} | {rep} | {misses['none'] / 1e6:,.0f} | {' | '.join(cells)} |")
+
+    if max(sum(e == env for e, _ in rounds) for env in environments) < 2:
+        print("\nOne round: too few to compare the cases.")
+        return
+
+    def line(what, key, one, other):
+        logs = compare(rounds, key, one, other)
+        every = sum(logs.values(), [])
+        if len(every) < 2:
+            return
+        mean, half = statistics.fmean(every), T[min(len(every), len(T) + 1) - 2] * statistics.stdev(every) / math.sqrt(len(every))
+        by_env = [percent(math.expm1(statistics.fmean(logs[e]))) if e in logs else "--" for e in environments]
+        print(f"| {what} | {len(every)} | {percent(math.expm1(mean))} "
+              f"| {percent(math.expm1(mean - half))} to {percent(math.expm1(mean + half))} | {' | '.join(by_env)} |")
+
+    columns = ("rounds", "difference", "95 % interval", *(f"in {e}" for e in environments))
+    for ref in references:
+        for what, key, _, _ in OUTCOMES:
+            if any(r[key] != "--" for r in rows if r["reference"] == ref):             # the misses are not known without it
+                header(f"{title}, {ref} the reference: {what}", "comparison", *columns)
+                for comparison, *sides in COMPARISONS:
+                    line(comparison, key, *([(case, ref) for case in side] for side in sides))
+    if len(references) == 2:
+        header(f"{title}, no profiler: with the reference against without it", "measure", *columns)
+        for what, key, _, _ in OUTCOMES:
+            line(what, key, [("none", "with")], [("none", "without")])
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("dir", nargs="?", default=os.path.join(HERE, "cause-tests", "readings"))
+    args = ap.parse_args()
+    shows = {"incus-preemptions": incus, "network-preemptions": network, "reference-preemptions": reference,
+             "disk-busy-time": disk, "socket-load": sockets, "memory-use": memory}
+    tables = {name: rows for name in shows if (rows := table(args.dir, name))}
+    misses = {name: rows for name in sorted(x[:-4] for x in os.listdir(args.dir) if x.startswith("cache-misses") and x.endswith(".tsv"))
+              if (rows := table(args.dir, name))}
+    if not tables and not misses:
+        sys.exit(f"no table of the tests in {args.dir}")
+    for name, rows in tables.items():
+        shows[name](rows)
+    for name, rows in misses.items():
+        cache_misses(rows, name)
+
+
+if __name__ == "__main__":
+    main()

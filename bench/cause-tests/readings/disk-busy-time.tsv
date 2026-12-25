@@ -1,0 +1,13 @@
+kernel	load	run	seconds	busy_pct	busy_pct_min	request_time_pct	request_time_pct_max	requests_per_s
+5.15.0-217-generic	mixed	1	10	99.9	99.0	95.7	97.6	52244
+5.15.0-217-generic	mixed	2	10	99.8	98.6	96.4	97.6	49198
+5.15.0-217-generic	mixed	3	10	99.9	98.6	101.0	102.6	51950
+5.15.0-217-generic	paced	1	10	100.0	99.7	17.7	23.9	2986
+5.15.0-217-generic	paced	2	10	100.0	99.8	16.8	20.5	3002
+5.15.0-217-generic	paced	3	10	100.0	99.8	17.7	19.4	2931
+6.8.0-163-generic	mixed	1	10	62.0	59.9	97.9	99.4	48875
+6.8.0-163-generic	mixed	2	10	60.9	59.2	96.1	97.9	48096
+6.8.0-163-generic	mixed	3	10	61.1	59.4	92.1	93.8	47422
+6.8.0-163-generic	paced	1	10	17.7	13.7	17.2	20.4	2305
+6.8.0-163-generic	paced	2	10	15.9	13.3	17.6	19.7	2383
+6.8.0-163-generic	paced	3	10	16.9	13.2	16.4	18.9	2293

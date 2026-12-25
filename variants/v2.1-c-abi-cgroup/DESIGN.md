@@ -11,8 +11,8 @@ future tasks with no PID re-scan:
 | cpu    | cgroup v2 `cpu.stat usage_usec`   | yes          |
 | blk    | cgroup v2 `io.stat` rbytes+wbytes | yes          |
 | llcmr  | `perf_event_open` cgroup mode (`PERF_FLAG_PID_CGROUP`) | yes |
-| mbw    | resctrl mon_group (PID set today) | partial      |
-| llcocc | resctrl mon_group (PID set today) | partial      |
+| mbw    | resctrl mon_group, threads looked up at every sample | yes |
+| llcocc | resctrl mon_group, threads looked up at every sample | yes |
 | netp   | per-netns `/proc/<pid>/net/dev`   | netns-scoped |
 | nets   | **system-wide only** (softirq is host-global) | n/a |
 
@@ -59,11 +59,16 @@ TSV banner.
 
 | order | id      | interface                                                           | min kernel | requires       |
 |-------|---------|---------------------------------------------------------------------|------------|----------------|
-| 1     | sysfs   | `/sys/class/net/<iface>/statistics/{rx,tx}_bytes`                   | 2.6        | none           |
-| 2     | procfs  | `/proc/net/dev`                                                     | 2.0        | none           |
+| 1     | tap     | the line of `--target-vm` in `/proc/net/dev`                        | 2.0        | a VM as target |
+| 2     | cgroup  | `/proc/<pid>/net/dev` of each network namespace of the target       | 3.0        | a namespace of its own |
+| 3     | procfs  | `/proc/net/dev`                                                     | 2.0        | none           |
+| 4     | sysfs   | `/sys/class/net/<iface>/statistics/{rx,tx}_bytes`                   | 2.6        | none           |
 
-Both backends compute `(rx+tx)/interval / nic_speed_bps * 100`. NIC speed
-unknown -> assume 1Gbps and report status=DEGRADED.
+All of them compute `(rx+tx)/interval / nic_speed_bps * 100`. NIC speed
+unknown -> assume 1Gbps and report status=DEGRADED. `/proc/net/dev` is that of
+the network namespace of the profiler. The files in `/sys` belong to the one
+that mounted it, which is another one after `nsenter -n`, so they come last and
+serve only the interfaces that both have (D45).
 
 What we lose vs SystemTap: nothing meaningful for utilisation; per-packet
 latency is out of scope for V2.
@@ -72,7 +77,7 @@ latency is out of scope for V2.
 
 | order | id                  | interface                                              | requires |
 |-------|---------------------|--------------------------------------------------------|----------|
-| 1     | procfs_softirq      | `/proc/softirqs` NET_TX+NET_RX + `/proc/stat` softirq  | none     |
+| 1     | procfs_softirq      | `/proc/stat` softirq time x the share of NET_TX+NET_RX in `/proc/softirqs` | none |
 | 2     | procfs_throughput   | `/proc/net/dev` packets * fixed 1us per-packet cost    | none     |
 
 V0 measures real per-packet kernel service time via kprobes on
@@ -86,8 +91,8 @@ the most fidelity, and the `note` makes that explicit at consumption time.
 | order | id          | interface                                                   |
 |-------|-------------|-------------------------------------------------------------|
 | 1     | cgroup      | cgroup v2 `io.stat` rbytes+wbytes / device max bandwidth    |
-| 2     | diskstats   | `/proc/diskstats` field 13 (`io_ticks`), aggregated         |
-| 3     | sysfs       | `/sys/block/<dev>/stat`                                     |
+| 2     | diskstats   | `/proc/diskstats` field 13 (`io_ticks`), sum of the disks   |
+| 3     | sysfs       | `/sys/block/<dev>/stat`, one disk                           |
 
 The `cgroup` backend (selected when `--cgroup` is given) measures the cgroup's
 I/O **throughput** as a fraction of device max bandwidth -- a *different*
@@ -98,20 +103,39 @@ Denominator precedence: `--disk-bw-max-bps` override (status ok) ->
 `queue/rotational` (NVMe / SSD / HDD; status ok, note `detected_disk_bw`) ->
 flat 500 MB/s fallback (status degraded).
 
+What a cgroup writes to a volume, an md array or a loop device is in `io.stat`
+once for each device on the way to the disk. It counts once here (D45).
+
 `(io_ticks_delta / interval_ms) * 100` matches iostat's `%util`. Aggregated
-backend skips loop / ram / zram / dm-* virtual devices and partitions.
+backend skips loop / ram / zram / dm-* virtual devices and partitions. Each disk
+has a baseline of its own, so one that comes or goes changes no value of the
+others, and the metric has no value while the kernel does not count a disk
+(`queue/iostats`). From Linux 5.0 to 5.17 the kernel counts a whole clock tick
+when a request starts, however short it is (D43). There a disk is taken to be
+busy for no longer than its requests take (D45).
 
 ### mbw -- memory bandwidth utilisation
 
 | order | id              | interface                                  | vendor | min kernel | requires       |
 |-------|-----------------|--------------------------------------------|--------|------------|----------------|
-| 1     | resctrl_mbm     | `mbm_total_bytes` summed across L3 domains | any    | 4.10/5.1/6.19 | resctrl mounted, root |
-| 2     | perf_uncore_imc | `uncore_imc_*` CAS_COUNT.RD+WR             | Intel  | any        | paranoid<=-1 / root   |
-| 3     | perf_amd_df     | `amd_df` event 0x07 umask 0x38             | AMD Zen2+ | 5.0     | paranoid<=-1 / root   |
-| 4     | perf_arm_cmn    | `arm_cmn` HN-F memory traffic              | ARM    | 5.13       | paranoid<=-1 / root   |
+| 1     | perf_uncore_imc | `uncore_imc_*` CAS_COUNT.RD+WR             | Intel  | any        | paranoid<=-1 / root   |
+| 2     | perf_amd_df     | `amd_df` events 0x07 + 0x40 x channel (0 to 7), umask 0x38 | AMD Zen to Zen 3 | 5.0 | paranoid<=-1 / root |
+| 3     | perf_arm_cmn    | `arm_cmn_*` event `hnf_mc_reqs`            | ARM    | 5.13       | paranoid<=-1 / root   |
+| 4     | resctrl_mbm     | `mbm_total_bytes` summed across L3 domains and, for the whole host, control groups | any    | 4.10/5.1/6.19 | resctrl mounted, root |
 
-Normalised by `--mem-bw-max-bps` or `detect_memory_bandwidth_max_bps()`
-(dmidecode if root, else DDR4-3200 dual-channel default).
+The first three count the traffic of the whole host, so `mbw` of a process or
+a cgroup comes from resctrl only (D12). Instead of `perf_event_paranoid <= -1`,
+`CAP_PERFMON` is enough for them.
+
+When the events of all programs do not fit in the counters of a PMU, the kernel
+counts them in turns. `mbw`, `llcmr` and `membw_est` go by the time that each
+event was counted, and have no value for a sample in which one had no turn
+(D39, D45).
+
+Normalised by `--mem-bw-max-bps` or `detect_memory_bandwidth_max_bps()`: the
+channels from EDAC, else the DIMMs of dmidecode (root), else the `uncore_imc`
+PMUs, else two; the speed from dmidecode, else DDR4-2400. A warning says when
+that is a guess.
 
 `perf_uncore_imc` encodes CAS_COUNT from the kernel's sysfs aliases of each
 `uncore_imc_*` PMU (free-running pseudo PMUs skipped):
@@ -139,11 +163,14 @@ hardware -- the kernel applies correction factors but the warning stands).
 
 | order | id            | interface                                       | requires       |
 |-------|---------------|-------------------------------------------------|----------------|
-| 1     | perf_hwcache  | `PERF_TYPE_HW_CACHE` LL access/miss             | CAP_PERFMON    |
-| 2     | perf_raw      | vendor-specific raw event codes (Intel/AMD/ARM) | CAP_PERFMON    |
+| 1     | cgroup        | the events of `perf_hwcache` in cgroup mode     | CAP_PERFMON    |
+| 2     | perf_hwcache  | `PERF_TYPE_HW_CACHE` LL access/miss             | CAP_PERFMON    |
+| 3     | perf_raw      | the raw codes of Intel                          | CAP_PERFMON    |
 
-Per-PID when target has PIDs; system-wide on cpu 0 otherwise. Per-PID uses
-`inherit=1` so child threads count.
+Per-PID when target has PIDs; on every online CPU otherwise. Per-PID uses
+`inherit=1` so child threads count. The counters are opened again after a CPU
+came back or the machine was suspended, and when the cgroup is created again
+(D45).
 
 ### llcocc -- LLC occupancy
 
@@ -161,12 +188,14 @@ its magnitude is not directly comparable to bytes-of-cache-occupied. The
 | order | id              | interface                                                       |
 |-------|-----------------|-----------------------------------------------------------------|
 | 1     | cgroup          | cgroup v2 `cpu.stat usage_usec` / (ncpus * interval); continuous |
-| 2     | procfs_pid      | `/proc/<pid>/stat` utime+stime delta over `/proc/stat` total    |
-| 3     | procfs_system   | `/proc/stat` `(1 - idle/total) * 100`                           |
+| 2     | procfs_pid      | `/proc/<pid>/stat` utime+stime / (ncpus * interval)             |
+| 3     | procfs_system   | the time of `/proc/stat` that was not idle / (ncpus * interval) |
 
 cgroup backend is selected when `--cgroup` names a cgroup v2 path (counts
-current+future tasks, no PID snapshot); PID backend when `--pids` is non-empty;
-system backend otherwise.
+current+future tasks, no PID snapshot), or a v1 one, whose `cpuacct.usage` it
+reads; PID backend when `--pids` is non-empty; system backend otherwise. The
+number of CPUs is that of the sample. A sample in which a process of a list
+ended has no value, since its last part is lost (D45).
 
 ## 3. Tradeoffs vs V0 / V1
 
@@ -190,7 +219,7 @@ V2's nets metric is an approximation. The softirq-fraction backend is
 the best we can do without per-packet timestamps. Cross-validating
 against V0 in Phase 3 will quantify the gap.
 
-V2's resctrl-based backends consume one RMID per IntP run. RMIDs are a
+V2's resctrl-based backends consume an RMID per IntP run. RMIDs are a
 hard resource (32-256 per system on Intel). See section 5.
 
 ## 4. Per-cgroup attribution strategy (V2.1)
@@ -203,22 +232,27 @@ wherever one exists:
 | cpu     | cgroup v2 `cpu.stat usage_usec` (continuous)          | `/proc/<pid>/stat` -> `/proc/stat`        |
 | blk     | cgroup v2 `io.stat` rbytes+wbytes (continuous)        | `/proc/diskstats` io_ticks (device %util) |
 | llcmr   | `perf_event_open` cgroup mode (`PERF_FLAG_PID_CGROUP`)| one event per thread + `inherit=1` -> one per online CPU |
-| mbw     | resctrl mon_group, updated from `cgroup.threads`      | system-wide via mon_group                 |
+| mbw     | resctrl mon_group, updated from `cgroup.threads`      | memory controllers, else resctrl          |
 | llcocc  | resctrl mon_group, updated from `cgroup.threads`      | proxy from llcmr                          |
-| netp    | own network namespaces, `/proc/<pid>/net/dev`         | `/sys/class/net/...` system-wide          |
+| netp    | own network namespaces, `/proc/<pid>/net/dev`         | `/proc/net/dev` system-wide               |
 | nets    | none -- softirq is host-global                        | always system-wide                        |
 
 The "continuous" backends (cpu, blk, llcmr cgroup mode) track the cgroup's
 current and future tasks with no re-scan. mbw/llcocc share one mon_group. At
-every sample `resctrl_rescan_cgroup` reads `cgroup.threads` of the cgroup and
-of the ones below it, adds the threads that the group lacks (late-launched
+every sample `resctrl_target_group_rescan` reads `cgroup.threads` of the cgroup
+and of the ones below it, adds the threads that the group lacks (late-launched
 workers, cgroup migrations) and gives back those that left the cgroup; what a
-member starts in between inherits its RMID. The kernel refuses a thread that is
-in a control group of its own, and mbw/llcocc are then unavailable from resctrl
-(D34). `nets` has no per-cgroup source at all.
+member starts in between inherits its RMID. The kernel lets a thread only into
+the mon_groups of its own control group, so there is one in each control group
+that has a thread of the target. A sample in which a thread was out of them for
+a part of the time has no `mbw` and no `llcocc`, and neither has one in which
+another instance of the profiler measures a thread of the target (D45). `nets`
+has no per-cgroup source at all.
 
 `--cgroup PATH` selects the cgroup for the continuous backends and seeds the
-resctrl mon_group / per-PID fallbacks from `cgroup.procs`.
+resctrl mon_group / per-PID fallbacks from `cgroup.procs`. When a service
+restarts, its cgroup is a new one with the same path: every backend that has
+counters of the old one opens them again, and that sample has no value (D45).
 
 ## 5. RMID budget management
 
@@ -226,14 +260,15 @@ resctrl exposes `/sys/fs/resctrl/info/L3_MON/num_rmids` -- typically 32-256
 per L3 instance on Intel, similar on AMD. Each `mon_group` consumes one
 RMID for the duration of its existence. V2 follows three rules:
 
-1. **One run, one RMID.** mbw and llcocc share a single mon_group named
-   `intp_v2_rdt_<pid>` rather than allocating two distinct groups.
+1. **One run, one RMID** in each control group that has a thread of the target,
+   nearly always the default one only. mbw and llcocc share the mon_group, whose
+   name has the PID of the profiler and its PID namespace.
 2. **Cleanup on signal.** SIGINT/SIGTERM trigger `metric_cleanup()` on
-   every backend, which calls `resctrl_remove_mongroup()`.
-3. **Co-existence.** `resctrl_rmids_in_use()` is exposed for higher-level
-   tooling to count existing groups. Recommended ceiling: keep total
-   mon_groups + CTRL_MON groups under 75% of `num_rmids` so background
-   tools (perf, intel-cmt-cat, kernel selftests) still have headroom.
+   every backend, and the last one removes the groups. A run that was killed
+   leaves its group, and the next one removes it.
+3. **Co-existence.** The profiler makes no group when more than 75% of
+   `num_rmids` would be in use, so background tools (perf, intel-cmt-cat,
+   kernel selftests) still have headroom.
 
 ## 6. Accuracy validation strategy
 
@@ -274,10 +309,10 @@ support not enabled in default cloud images.
 
 | metric  | V0 (SystemTap)               | V1 (refactored SystemTap+resctrl) | V2 (this variant)                      |
 |---------|------------------------------|-----------------------------------|----------------------------------------|
-| netp    | counter delta                | same                              | sysfs (byte-equivalent)                |
+| netp    | counter delta                | same                              | /proc/net/dev (byte-equivalent)        |
 | nets    | per-packet service time      | same                              | softirq fraction (approximation)       |
 | blk     | bio probe latency            | bio probe latency                 | io_ticks (iostat-equivalent)           |
-| mbw     | RMID via kprobe              | resctrl                           | resctrl > IMC > AMD DF > ARM CMN       |
+| mbw     | RMID via kprobe              | resctrl                           | IMC > AMD DF > ARM CMN > resctrl       |
 | llcmr   | perf events via SystemTap    | perf events via SystemTap         | perf_event_open direct                 |
 | llcocc  | RMID via kprobe              | resctrl                           | resctrl > proxy                        |
 | cpu     | task stats                   | task stats                        | /proc/<pid>/stat                       |

@@ -6,14 +6,17 @@
  * Uses stable tracepoints: net:net_dev_xmit, net:netif_receive_skb.
  *
  * Output format, as the orchestrator sees it (one record per interval):
- *   {"metric":"netp","ts":<ns>,"tx_bytes":<N>,"rx_bytes":<N>}
+ *   {"metric":"netp","total_ns":<ns>,"tx_bytes":<N>,"rx_bytes":<N>}
  *   The sums arrive first, one print() line each ("@name: N", summed
  *   over CPUs by bpftrace), then the JSON line; the orchestrator merges
  *   them into that record. bpftrace before 0.21 cannot read an
  *   aggregation's value in printf.
  *
  * The orchestrator normalises against the detected NIC speed (bytes/sec):
- *   util = (tx_bytes + rx_bytes) / interval_sec / nic_speed_bps * 100
+ *   util = (tx_bytes + rx_bytes) / total_sec / nic_speed_bps * 100
+ *
+ * $1: the interval, in milliseconds. "total_ns" is the time that the record
+ * covers, by which the orchestrator divides (D45).
  *
  * Accumulators are per-CPU aggregations (sum(), count()) read at each
  * interval. The former `@x = @x + v` was a read-modify-write of one
@@ -24,6 +27,7 @@
 
 BEGIN
 {
+    @since = nsecs;
     printf("{\"metric\":\"netp\",\"ready\":true}\n");
 }
 
@@ -47,16 +51,19 @@ tracepoint:net:netif_receive_skb
     @rx_bytes = sum(args->len);
 }
 
-interval:s:1
+interval:ms:$1
 {
+    $now = nsecs;
     print(@tx_bytes); print(@rx_bytes);
-    printf("{\"metric\":\"netp\",\"ts\":%lld}\n", nsecs);
+    printf("{\"metric\":\"netp\",\"total_ns\":%llu}\n", $now - @since);
     clear(@tx_bytes);
     clear(@rx_bytes);
+    @since = $now;
 }
 
 END
 {
     clear(@tx_bytes);
     clear(@rx_bytes);
+    clear(@since);
 }

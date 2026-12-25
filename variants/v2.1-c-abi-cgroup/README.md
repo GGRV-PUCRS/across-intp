@@ -52,6 +52,12 @@ banner declares which backend each column came from.
 `--output prometheus` writes the standard text exposition format with
 labels `metric`, `backend`, `status`.
 
+When it starts, the profiler says on stderr which values are not what their
+column seems to say, in lines that begin with `note:`: those of the whole host
+although there is a target, those whose 100 % is a guess, and those that go by
+the clock tick of the kernel (D45). The lines that begin with `warning:` are
+about something that went wrong, such as a target that has ended.
+
 `--portable-metrics` appends eight portable and regime columns
 (`schedlat psi_mem membw_est psi_io schedthr steal psp idle_preempt`) AFTER the
 canonical 7 — a SEPARATE benchmark for KVM guests, where `mbw`/`llcocc`/`llcmr`
@@ -71,10 +77,15 @@ when the flag is off, so the IADA pipeline is unaffected.
 
 `schedlat` and `psp` are read per thread (TID), not per process: the procfs
 counters describe one task, so reading only the process leader missed every
-worker thread of a multi-threaded workload (C38). A source that is absent
-(`CONFIG_PSI=n`, cpu controller not enabled, no perf, no cgroup) reports `--`,
-never a fake 0. See [DESIGN.md](DESIGN.md) and `docs/reports/8th-metric-vm-portable-design.md`;
-adjudicate with `bench/analyze-portable.py`.
+worker thread of a multi-threaded workload (C38). `/proc` has nothing of a
+thread that has ended, so both report `--` for a sample in which threads of the
+target ended, joined or left and used more than 5 % of its CPU time (D42, D45);
+v3.3 counts them. So do they while the target has 16384 threads or more.
+
+A source that is absent (`CONFIG_PSI=n`, cpu controller not enabled, no perf, no
+cgroup) reports `--`, never a fake 0. See [DESIGN.md](DESIGN.md) and
+`docs/reports/8th-metric-vm-portable-design.md`; adjudicate with
+`bench/analyze-portable.py`.
 
 `--cpu-norm cgroup` changes only the divisor of the `cpu` column for a
 `--cgroup` target: on-CPU time is divided by interval × the CPUs the cgroup may
@@ -89,8 +100,8 @@ declares the basis in use whenever the cgroup cpu backend is active.
 | capability                               | what it unlocks                       |
 |------------------------------------------|---------------------------------------|
 | no privileges                            | netp, nets, blk, cpu (system-wide)    |
-| `CAP_PERFMON` (kernel 5.8+) or root      | llcmr per-PID via PERF_TYPE_HW_CACHE  |
-| root + `perf_event_paranoid <= -1`       | mbw via uncore IMC / AMD DF / ARM CMN |
+| `CAP_PERFMON` (kernel 5.8+) or root      | llcmr and membw_est (perf events)     |
+| the same, or `perf_event_paranoid <= -1` | mbw via uncore IMC / AMD DF / ARM CMN |
 | root (or CAP_SYS_ADMIN)                  | resctrl mon_groups (mbw + llcocc)     |
 
 The binary degrades gracefully: every metric whose backend cannot be
@@ -99,22 +110,23 @@ banner naming `none` for that column.
 
 ## Supported platforms
 
-| Platform                    | netp | nets | blk  | mbw         | llcmr  | llcocc   | cpu  |
-|-----------------------------|------|------|------|-------------|--------|----------|------|
-| Intel Xeon (RDT)            | full | dgrd | full | resctrl     | full   | resctrl  | full |
-| Intel Consumer (no RDT)     | full | dgrd | full | imc \*      | full   | proxy    | full |
-| AMD EPYC Rome+ (resctrl)    | full | dgrd | full | resctrl     | full   | resctrl  | full |
-| AMD EPYC pre-Rome           | full | dgrd | full | amd_df \*   | full   | proxy    | full |
-| ARM Neoverse + MPAM (6.19+) | full | dgrd | full | resctrl     | full   | resctrl  | full |
-| ARM Neoverse (no MPAM)      | full | dgrd | full | arm_cmn \*  | full   | proxy    | full |
-| VM with PMU passthrough     | full | dgrd | full | varies      | full   | varies   | full |
-| VM without PMU passthrough  | full | dgrd | full | none        | none   | none     | full |
-| Container, host resctrl mnt | full | dgrd | full | resctrl     | varies | resctrl  | full |
-| Container, no resctrl mnt   | full | dgrd | full | none        | varies | proxy    | full |
+| Platform                    | netp | nets | blk  | mbw                            | llcmr  | llcocc   | cpu  |
+|-----------------------------|------|------|------|--------------------------------|--------|----------|------|
+| Intel Xeon (RDT)            | full | dgrd | full | imc \* / resctrl               | full   | resctrl  | full |
+| Intel Consumer (no RDT)     | full | dgrd | full | imc \* / none                  | full   | proxy    | full |
+| AMD EPYC Rome+ (resctrl)    | full | dgrd | full | amd_df \* (to Zen 3) / resctrl | dgrd   | resctrl  | full |
+| AMD EPYC pre-Rome           | full | dgrd | full | amd_df \* / none               | dgrd   | proxy    | full |
+| ARM Neoverse + MPAM (6.19+) | full | dgrd | full | arm_cmn \* / resctrl           | full   | resctrl  | full |
+| ARM Neoverse (no MPAM)      | full | dgrd | full | arm_cmn \* / none              | full   | proxy    | full |
+| VM with PMU passthrough     | full | dgrd | full | varies                         | full   | varies   | full |
+| VM without PMU passthrough  | full | dgrd | full | none                           | none   | none     | full |
+| Container, host resctrl mnt | full | dgrd | full | resctrl                        | varies | resctrl  | full |
+| Container, no resctrl mnt   | full | dgrd | full | none                           | varies | proxy    | full |
 
 `full` = primary backend; `dgrd` = degraded (always for nets, see
 DESIGN.md); `proxy` = llcocc derived from llcmr (directional only);
-`*` = needs CAP_SYS_ADMIN or `perf_event_paranoid <= -1`.
+`*` = needs CAP_PERFMON or `perf_event_paranoid <= -1`. `a / b` = of the
+whole host / of a process or cgroup.
 
 ## Forcing or disabling a backend (for experiments)
 
@@ -126,9 +138,9 @@ MBM against uncore IMC on the same Intel host):
 
 ## Layout
 
-    include/        intp.h, backend.h, detect.h, resctrl.h, perfev.h, procutil.h
+    include/        intp.h, backend.h, detect.h, netp.h, resctrl.h, perfev.h, procutil.h
     src/            one .c per concern; metrics expose metric_<name>()
-    tests/          test-detect.c, test-procutil.c (run via `make run-tests`)
+    tests/          unit tests, without root or a PMU (run via `make run-tests`)
     scripts/        test-environments.sh, build-deb.sh, compare-environments.py
     intp-hybrid.c   CLI, polling loop, output formatters
 

@@ -1,178 +1,274 @@
-"""Resctrl reader for V3.1.
+"""mbw and llcocc from resctrl, for V3.1.
 
-Two operating modes:
-  - PIDs given: create a child mon_group under /sys/fs/resctrl/mon_groups/
-    and assign the given PIDs to it. mon_data reflects only those tasks.
-  - PIDs empty: read from the resctrl root group. The root group's tasks
-    file already contains every task on the system by default, so
-    mon_data captures system-wide bandwidth/occupancy. Required to detect
-    a stress-ng co-runner running outside the workload's PID set.
+The rules are those of the C variants (src/resctrl.c of v2.1, D45), in short:
 
-(Earlier comment claiming "leave tasks empty for system-wide" was wrong:
-an empty child mon_group measures nothing, not the whole system.)
-Failures degrade gracefully -- callers inspect ``available`` and treat
-absent hardware metrics as zero.
+- Whole host: what every control group counts. The count of a control group has
+  that of its monitoring groups.
+- A process: a monitoring group of its own, in each control group that has a
+  thread of it, since the kernel lets a thread only into those of its own
+  control group. In go the threads of the process and of all that it started.
+- At each sample the threads are looked for again. A new one is born in the
+  group of the one that started it. When one is found outside, what it did there
+  is not in the counters, and the sample has no value.
+- A thread that another IntP measures stays in the group of that one, and there
+  is no value either.
+
+What cannot be measured is None, never 0.
 """
 
 from __future__ import annotations
 
 import contextlib
+import fcntl
 import os
-import threading
+import re
+import stat
+import sys
 import time
 from pathlib import Path
 
+RESCTRL = Path("/sys/fs/resctrl")
+PROC = Path("/proc")
 
-RESCTRL_ROOT = Path("/sys/fs/resctrl")
+# "intp_v2_rdt_<pid>_ns<PID namespace>", as in the C variants. An IntP that runs
+# has its group locked, so the others leave that, and remove those without a
+# lock.
+PREFIX = "intp_v2_rdt_"
+_GROUP_NAME = re.compile(PREFIX + r"(\d{1,9})(_ns\d+)?")
 
 
-def _collect_descendants(root_pid: int) -> set[int]:
-    """Return ``root_pid`` plus every transitive descendant currently visible
-    in /proc. Each task's children list lives at
-    ``/proc/<pid>/task/<tid>/children``; we BFS through that. Tasks that exit
-    between iterations are skipped silently."""
-    seen: set[int] = set()
-    queue: list[int] = [root_pid]
-    while queue:
-        pid = queue.pop()
-        if pid in seen:
-            continue
-        seen.add(pid)
-        task_dir = Path(f"/proc/{pid}/task")
-        if not task_dir.is_dir():
-            continue
+# What the tests replace, where there is no kernel behind the files.
+
+def make_group(group: Path) -> None:
+    group.mkdir(0o755)
+
+
+def remove_group(group: Path) -> None:
+    group.rmdir()
+
+
+def move_thread(group: Path, tid: int) -> None:
+    with (group / "tasks").open("w") as tasks:
+        tasks.write(f"{tid}\n")
+
+
+def _lock(directory: Path, how: int) -> int | None:
+    """A descriptor that has the lock, or None when somebody else does."""
+    fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        fcntl.flock(fd, how | fcntl.LOCK_NB)
+    except OSError as error:
+        os.close(fd)
+        if isinstance(error, BlockingIOError):
+            return None
+        raise
+    return fd
+
+
+@contextlib.contextmanager
+def _groups_locked():
+    """The lock with which the kernel documentation has programs look for groups
+    and make them. Nobody needs it for long."""
+    fd = None
+    for _ in range(50):
+        fd = _lock(RESCTRL, fcntl.LOCK_EX)
+        if fd is not None:
+            break
+        time.sleep(0.001)
+    if fd is None:
+        raise BlockingIOError("another program has locked resctrl")
+    try:
+        yield
+    finally:
+        os.close(fd)
+
+
+def _ids(group: Path) -> set[int]:
+    return {int(tid) for tid in (group / "tasks").read_text().split()}
+
+
+def _directories(parent: Path) -> list[Path]:
+    try:
+        return sorted(d for d in parent.iterdir() if d.is_dir())
+    except OSError:
+        return []
+
+
+def _control_groups() -> list[Path]:
+    """Those that can have monitoring groups. The default one is the last. The
+    kernel takes all permissions from those of a pseudo-locked one."""
+    def usable(group: Path) -> bool:
         try:
-            tids = list(task_dir.iterdir())
+            mode = (group / "mon_groups").stat().st_mode
         except OSError:
+            return False
+        return stat.S_ISDIR(mode) and mode & 0o777 != 0
+
+    return [g for g in _directories(RESCTRL) if usable(g)] + [RESCTRL]
+
+
+def _runs(group: Path) -> bool | None:
+    """Whether the IntP of a group runs, or None when it is not of an IntP."""
+    m = _GROUP_NAME.fullmatch(group.name)
+    if not m:
+        return None
+    if not m.group(2):  # through v0.2.8 there was no lock
+        return (PROC / m.group(1)).exists()
+    fd = _lock(group, fcntl.LOCK_SH)
+    if fd is None:
+        return True
+    os.close(fd)
+    return False
+
+
+def _process_tree(roots: set[int]) -> set[int]:
+    """The threads of these processes and of all that they started. Any thread
+    stands for its process."""
+    threads: set[int] = set()
+    todo = list(roots)
+    while todo:
+        pid = todo.pop()
+        if pid in threads:
             continue
-        for tid_dir in tids:
-            try:
-                raw = (tid_dir / "children").read_text().split()
-            except OSError:
-                continue
-            for child_str in raw:
-                try:
-                    queue.append(int(child_str))
-                except ValueError:
-                    continue
-    return seen
+        for task in _directories(PROC / str(pid) / "task"):
+            threads.add(int(task.name))
+            # It has ended meanwhile when this cannot be read.
+            with contextlib.suppress(OSError):
+                todo += [int(c) for c in (task / "children").read_text().split()]
+    return threads
 
 
 class ResctrlReader:
-    def __init__(self, mon_group_name: str = "intp-v3.1", pids: list[int] | None = None):
-        self.mon_group = mon_group_name
-        self.pids = list(pids or [])
-        # If no PIDs were specified, target the resctrl root group.
-        self._is_root = not self.pids
-        if self._is_root:
-            self.base_path = RESCTRL_ROOT
-        else:
-            self.base_path = RESCTRL_ROOT / "mon_groups" / mon_group_name
-        self.available = self._check_availability()
-        self._created = False
-        self._last_mbm_total: int | None = None
-        self._last_mbm_ts: float | None = None
-        self._state_lock = threading.Lock()
-        self._latest = {"mbw_bps": 0, "llcocc_bytes": 0}
+    """The memory traffic and the cache occupancy of a process, or with pid 0 of
+    the whole host. group_name takes the place of the name above."""
 
-    def _check_availability(self) -> bool:
-        if not RESCTRL_ROOT.is_dir():
-            return False
-        if self._is_root:
-            return (RESCTRL_ROOT / "mon_data").is_dir()
-        return (RESCTRL_ROOT / "mon_groups").is_dir()
+    def __init__(self, pid: int = 0, group_name: str = ""):
+        self.pid = pid
+        self.available = (RESCTRL / "mon_data").is_dir()
+        self._name = group_name or (
+            f"{PREFIX}{os.getpid()}_ns{(PROC / 'self/ns/pid').stat().st_ino}")
+        self._groups: dict[Path, int] = {}  # and the lock on each
+        self._outside = False  # a thread could not join one
+        self._told: set[str] = set()
+        self._traffic: dict[Path, tuple[int, float]] | None = None
 
-    def setup(self) -> bool:
+    def setup(self) -> None:
         if not self.available:
-            return False
-        # Root group already exists -- nothing to mkdir, nothing to assign.
-        if self._is_root:
-            return True
-        try:
-            self.base_path.mkdir(exist_ok=True)
-            self._created = True
-        except PermissionError:
-            self.available = False
-            return False
-        except OSError:
-            self.available = False
-            return False
+            return
+        with contextlib.suppress(OSError), _groups_locked():
+            for control in _control_groups():
+                for group in _directories(control / "mon_groups"):
+                    if _runs(group) is False:
+                        remove_group(group)
+        self._sync()
+        self._traffic = self._read("mbm_total_bytes")
 
-        # Resctrl auto-inherits the mon_group on fork only for forks that
-        # happen AFTER the task is in the group. Workloads like stress-ng
-        # spawn their stressor children before the profiler attaches, so
-        # writing only the parent PID misses the entire pre-existing fork
-        # tree. Walk /proc once here to enumerate descendants and add
-        # everything we can see in one pass.
-        all_pids: set[int] = set()
-        for pid in self.pids:
-            all_pids.update(_collect_descendants(pid))
-
-        tasks_file = self.base_path / "tasks"
-        for pid in sorted(all_pids):
-            try:
-                with tasks_file.open("w") as fh:
-                    fh.write(f"{pid}\n")
-            except OSError:
-                continue
-        return True
-
-    def _sum_across_domains(self, filename: str) -> int:
-        total = 0
-        mon_data = self.base_path / "mon_data"
-        if not mon_data.is_dir():
-            return 0
-        for domain in mon_data.glob("mon_L3_*"):
-            target = domain / filename
-            try:
-                raw = target.read_text().strip()
-            except OSError:
-                continue
-            try:
-                total += int(raw)
-            except ValueError:
-                continue
-        return total
-
-    def read_llcocc(self) -> int:
-        """Current LLC occupancy across all domains, in bytes."""
+    def sample(self) -> tuple[float | None, int | None]:
+        """Bytes per second of memory traffic since the last sample, and bytes in
+        the cache now."""
         if not self.available:
-            return 0
-        return self._sum_across_domains("llc_occupancy")
-
-    def read_mbm_total(self) -> int:
-        if not self.available:
-            return 0
-        return self._sum_across_domains("mbm_total_bytes")
-
-    def sample(self) -> dict[str, int]:
-        """One-shot sample: derives mbw_bps from delta of mbm_total_bytes."""
-        now = time.monotonic()
-        total = self.read_mbm_total()
-        occ = self.read_llcocc()
-        mbw_bps = 0
-        if self._last_mbm_total is not None and self._last_mbm_ts is not None:
-            dt = now - self._last_mbm_ts
-            if dt > 0:
-                delta = total - self._last_mbm_total
-                if delta < 0:
-                    delta = 0
-                mbw_bps = int(delta / dt)
-        self._last_mbm_total = total
-        self._last_mbm_ts = now
-        with self._state_lock:
-            self._latest = {"mbw_bps": mbw_bps, "llcocc_bytes": occ}
-        return dict(self._latest)
-
-    def latest(self) -> dict[str, int]:
-        with self._state_lock:
-            return dict(self._latest)
+            return None, None
+        whole = self._sync()
+        held = self._read("llc_occupancy")
+        before, self._traffic = self._traffic, self._read("mbm_total_bytes")
+        if not whole:
+            return None, None
+        return (self._rate(before, self._traffic),
+                sum(value for value, _ in held.values()) if held else None)
 
     def cleanup(self) -> None:
-        # Never rmdir RESCTRL_ROOT: the root group is system state, not ours.
-        if self._is_root:
-            return
-        if self._created and self.base_path.is_dir():
+        """The threads go back to their control group."""
+        for group, lock in self._groups.items():
             with contextlib.suppress(OSError):
-                os.rmdir(self.base_path)
-            self._created = False
+                remove_group(group)
+            os.close(lock)
+        self._groups = {}
+
+    @staticmethod
+    def _rate(before, now) -> float | None:
+        # Other counters than before: a control group has come or gone.
+        if not before or not now or before.keys() != now.keys():
+            return None
+        rate = 0.0
+        for counter, (value, at) in now.items():
+            old, since = before[counter]
+            if value < old:  # it has started over
+                return None
+            rate += (value - old) / (at - since)
+        return rate
+
+    def _read(self, event: str) -> dict[Path, tuple[int, float]] | None:
+        """The counter of each L3 cache in each group, with the time. None when
+        one cannot be read: the sum would be too low."""
+        values = {}
+        for group in self._groups if self.pid else _control_groups():
+            for cache in _directories(group / "mon_data"):
+                if not cache.name.startswith("mon_L3_"):
+                    continue
+                try:  # it can also be "Unavailable" or "Error"
+                    values[cache] = (int((cache / event).read_text()),
+                                     time.monotonic())
+                except (OSError, ValueError):
+                    return None
+        return values or None
+
+    def _sync(self) -> bool:
+        """Put the threads of the process that are in none of its groups in one.
+        False when one was outside since the last time, or still is."""
+        if not self.pid:
+            return True
+        whole = not self._outside
+        for _ in range(5):  # one can start others while IntP looks
+            try:
+                # Those that have lost their parent are still in the groups.
+                inside = set().union(*map(_ids, self._groups))
+                rest = _process_tree({self.pid} | inside) - inside
+                if not rest and self._groups:
+                    self._outside = False
+                    return whole
+                self._enrol(rest)
+            except OSError as error:
+                self._tell(error.strerror or str(error))
+                self._outside = True
+                return False
+            whole = False
+        self._tell("they start and end faster than IntP can look")
+        self._outside = True
+        return False
+
+    def _enrol(self, threads: set[int]) -> None:
+        with _groups_locked():
+            controls = _control_groups()
+            for control in controls:
+                for group in _directories(control / "mon_groups"):
+                    others: set[int] = set()
+                    # The other IntP can end just now.
+                    with contextlib.suppress(FileNotFoundError):
+                        if group not in self._groups and _runs(group):
+                            others = _ids(group)
+                    if others & threads:
+                        raise OSError(0, f"another IntP, {group.name}, has some")
+            for control in controls:
+                here = threads if control == RESCTRL else \
+                    threads & _ids(control)
+                threads = threads - here
+                if not here and (self._groups or control != RESCTRL):
+                    continue
+                group = control / "mon_groups" / self._name
+                if group not in self._groups:
+                    make_group(group)
+                    lock = _lock(group, fcntl.LOCK_EX)
+                    if lock is None:
+                        raise OSError(0, f"{group.name} is in use")
+                    self._groups[group] = lock
+                for tid in sorted(here):
+                    # The thread has ended, most likely.
+                    with contextlib.suppress(ProcessLookupError):
+                        move_thread(group, tid)
+
+    def _tell(self, why: str) -> None:
+        if why not in self._told:
+            print("warning: the threads of the target cannot be kept in a resctrl "
+                  f"monitoring group ({why}); mbw and llcocc have no value until "
+                  "they can", file=sys.stderr)
+            self._told.add(why)

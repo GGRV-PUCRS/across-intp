@@ -2,48 +2,40 @@
  * test-target.c -- which processes --pids and --cgroup name, and that the
  * kernel side's list gets all of them.
  *
- * /proc and the cgroups are files from sandbox.h; this file stands in for the
- * BPF map, for kill() and for what the fork and exit programs do to the map.
- * Ported from the fixes of intp 0.11.0 (D34).
+ * /proc and the cgroups are files of the test; this file stands in for the BPF
+ * map, for kill() and for what the fork and free programs do to the map.
  */
 
-#include "sandbox.h"
 #include "target.h"
 
 #include <bpf/bpf.h>
 #include <errno.h>
 
-#define ASSERT(cond)                                                    \
-    do {                                                                \
-        if (!(cond)) {                                                  \
-            fprintf(stderr,                                             \
-                    "FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond);     \
-            return 1;                                                   \
-        }                                                               \
-    } while (0)
+#include "check.h"
+#include "files.h"
 
-/* ---- the kernel side ---------------------------------------------------- */
+/* ---- the kernel side ----------------------------------------------------- */
 
 #define MAX_PID 200000
 #define MAP_FD  99
 
 static char map[MAX_PID];               /* descendant_tgids */
-static int  n_map, map_size = 8192;
-static int  hidden = -1;                /* it runs, but /proc does not show it */
+static int  n_map, map_size;
+static int  hidden;                     /* it runs, but /proc does not show it */
 static int  adds;                       /* updates so far */
 static void (*on_add)(int pid);         /* what happens right before one */
 
 static int alive(int pid)
 {
-    char p[64];
-    snprintf(p, sizeof(p), "/proc/%d", pid);
+    char p[128];
+    snprintf(p, sizeof(p), "%s/proc/%d", g_dir, pid);
     return access(p, F_OK) == 0;
 }
 
 int kill(pid_t pid, int sig)
 {
     (void)sig;
-    if (pid != hidden && alive(pid)) return 0;
+    if (pid != hidden && (pid == 0 || alive(pid))) return 0;
     errno = pid == hidden ? EPERM : ESRCH;
     return -1;
 }
@@ -87,51 +79,105 @@ static int tracked(int first, int n)
     return 1;
 }
 
-/* ---- files -------------------------------------------------------------- */
+/* ---- files --------------------------------------------------------------- */
 
 /* The process `pid`, or its thread `id`. */
 static void add_task(int id, int pid)
 {
-    char p[96], text[96];
-    snprintf(p, sizeof(p), "/proc/%d/task/%d", id, id);
-    sandbox_mkdir(p);
+    char p[96];
+    snprintf(p, sizeof(p), "/proc/%d/task/%d/children", pid, id);
+    put_file(p, "%s", "");
     snprintf(p, sizeof(p), "/proc/%d/status", id);
-    snprintf(text, sizeof(text), "Name:\tx\nTgid:\t%d\nPid:\t%d\n", pid, id);
-    sandbox_write(p, text);
+    put_file(p, "Name:\tx\nTgid:\t%d\nPid:\t%d\n", pid, id);
 }
 
-/* The process `parent` has the children first, first + 1, ... */
-static void add_children(int parent, int first, int n)
+/* The thread `tid` of the process `pid` has started first, first + 1, ... */
+static void add_children(int pid, int tid, int first, int n)
 {
-    char p[96];
-    snprintf(p, sizeof(p), "/proc/%d/task/%d/children", parent, parent);
-    FILE *f = fopen(p, "a");
-    if (!f) abort();
+    char p[96], text[64000] = "", *end = text;
     for (int i = 0; i < n; i++) {
-        fprintf(f, "%d ", first + i);
+        end += sprintf(end, "%d ", first + i);
         add_task(first + i, first + i);
     }
-    fclose(f);
+    snprintf(p, sizeof(p), "/proc/%d/task/%d/children", pid, tid);
+    put_file(p, "%s", text);
+}
+
+static void move_away(const char *path)
+{
+    static int n;
+    char from[128], to[128];
+    snprintf(from, sizeof(from), "%s%s", g_dir, path);
+    snprintf(to, sizeof(to), "%s/old-%d", g_dir, n++);
+    (void)rename(from, to);
 }
 
 static void end_task(int pid)
 {
-    char p[96];
+    char p[64];
     snprintf(p, sizeof(p), "/proc/%d", pid);
-    if (rename(p, "/proc/ended") != 0) abort();
+    move_away(p);
 }
 
-/* first, first + step, ... with a separator, in a buffer of its own */
-static char *id_list(int first, int step, int n, char sep)
+/* A new case, without processes or cgroups. */
+static void start(void)
+{
+    move_away("/proc");
+    move_away("/sys");
+    memset(map, 0, sizeof(map));
+    n_map    = adds = 0;
+    map_size = TARGET_MAX_PROCESSES;
+    hidden   = -1;
+    on_add   = NULL;
+}
+
+/* first, first + 1, ... with a separator, in a buffer of its own */
+static char *id_list(int first, int n, char sep)
 {
     char *s = malloc((size_t)n * 8 + 1), *p = s;
     if (!s) abort();
     *s = '\0';
-    for (int i = 0; i < n; i++) p += sprintf(p, "%d%c", first + i * step, sep);
+    for (int i = 0; i < n; i++) p += sprintf(p, "%d%c", first + i, sep);
     return s;
 }
 
+/* ---- what is tested ------------------------------------------------------- */
+
 static target_t t;
+static char said[4096];     /* by the last call, on stderr */
+
+static int hear(int (*call)(const char *, const char *), const char *a,
+                const char *b)
+{
+    FILE *f = tmpfile();
+    const int fd = dup(2);
+    if (!f || fd < 0) abort();
+    fflush(stderr);
+    dup2(fileno(f), 2);
+    int rc = call(a, b);
+    fflush(stderr);
+    dup2(fd, 2);
+    close(fd);
+    rewind(f);
+    said[fread(said, 1, sizeof(said) - 1, f)] = '\0';
+    fclose(f);
+    return rc;
+}
+
+static int do_set(const char *pids, const char *cgroup)
+{
+    target_free(&t);
+    return target_set(&t, pids, cgroup);
+}
+
+static int do_follow(const char *a, const char *b)
+{
+    (void)a, (void)b;
+    return target_follow(&t, MAP_FD);
+}
+
+static int set(const char *pids, const char *cgroup) { return hear(do_set, pids, cgroup); }
+static int follow(void) { return hear(do_follow, NULL, NULL); }
 
 static int pids_are(int n, int first)
 {
@@ -141,134 +187,148 @@ static int pids_are(int n, int first)
     return 1;
 }
 
-/* ---- cases ---------------------------------------------------------------- */
-
-static int test_pid_list(void)
+static int refused(const char *why)
 {
-    ASSERT(sandbox_dir("/proc") == 0);
-    for (int i = 0; i < 5000; i++) add_task(1000 + i, 1000 + i);
-    add_task(7000, 1002);               /* a thread */
+    return strstr(said, why) != NULL && t.n == 0 && !t.pids;
+}
 
-    ASSERT(target_set(&t, NULL, NULL) == 0 && t.n == 0);
-    ASSERT(target_set(&t, "1000,1001", "/no/such/cgroup") == 0);
-    ASSERT(pids_are(2, 1000) && !t.cgroup);
-    target_free(&t);
+static void test_pid_list(void)
+{
+    start();
+    for (int i = 0; i < TARGET_MAX_PROCESSES + 1; i++) add_task(1000 + i, 1000 + i);
+    add_task(70000, 1002);              /* a thread */
+
+    CHECK(set(NULL, NULL) == 0 && t.n == 0);
+    CHECK(set("1000,1001", "/no/such/cgroup") == 0);
+    CHECK(pids_are(2, 1000) && !t.cgroup && t.listed_at == 0 && !*said);
     /* The output of pgrep, a process named twice, and one by its thread. */
-    ASSERT(target_set(&t, "1000\n1001\n1000\n7000\n", NULL) == 0 && pids_are(3, 1000));
-    target_free(&t);
+    CHECK(set("1000\n1001\n1000\n70000\n", NULL) == 0 && pids_are(3, 1000));
     /* The filter had room for 64. */
-    char *list = id_list(1000, 1, TARGET_MAX_PROCESSES, ',');
-    ASSERT(target_set(&t, list, NULL) == 0 && pids_are(TARGET_MAX_PROCESSES, 1000));
-    target_free(&t);
+    char *list = id_list(1000, TARGET_MAX_PROCESSES, ',');
+    CHECK(set(list, NULL) == 0 && pids_are(TARGET_MAX_PROCESSES, 1000));
     free(list);
-    list = id_list(1000, 1, TARGET_MAX_PROCESSES + 1, ',');
-    ASSERT(target_set(&t, list, NULL) == -1 && t.n == 0);
+    list = id_list(1000, TARGET_MAX_PROCESSES + 1, ',');
+    CHECK(set(list, NULL) == -1 && refused("more than"));
     free(list);
 
     /* One that ended does not matter, unless there is no other. */
-    ASSERT(target_set(&t, "99999,1000", NULL) == 0 && pids_are(1, 1000));
-    target_free(&t);
-    ASSERT(target_set(&t, "99999", NULL) == -1);
+    CHECK(set("99999,1000", NULL) == 0 && pids_are(1, 1000));
+    CHECK(strstr(said, "no such process: 99999") != NULL);
+    CHECK(set("99999", NULL) == -1 && refused("no process left"));
     hidden = 99999;
-    ASSERT(target_set(&t, "99999,1000", NULL) == -1);
+    CHECK(set("99999,1000", NULL) == -1 && refused("does not show"));
 
     /* A bad item used to end the list, or to stand for the whole host. */
     static const char *const bad[] = { "", ",", "x", "1000,x", "1000x", "1000.5",
                                        "0", "-5", "1000,0", "99999999999" };
     for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); i++)
-        ASSERT(target_set(&t, bad[i], NULL) == -1 && t.n == 0 && !t.pids);
-    return 0;
+        CHECK(set(bad[i], NULL) == -1 && refused("bad --pids list"));
 }
 
-static int test_cgroup(void)
-{
-    ASSERT(sandbox_dir("/proc") == 0);
-    for (int i = 0; i < 300; i++) add_task(1000 + i, 1000 + i);
-    sandbox_mkdir("/tmp/cg/.lxc/app");
-    sandbox_mkdir("/tmp/dir");
+#define CG "/sys/fs/cgroup/cg"
 
-    ASSERT(target_set(&t, NULL, "/tmp/no-such-cgroup") == -1);
-    ASSERT(target_set(&t, NULL, "/tmp/dir") == -1);     /* not a cgroup */
-    ASSERT(target_set(&t, NULL, "") == -1);
+static void test_cgroup(void)
+{
+    start();
+    for (int i = 0; i < 300; i++) add_task(1000 + i, 1000 + i);
+    put_file("/sys/fs/cgroup/dir/file", "%s", "");
+
+    CHECK(set(NULL, "/sys/fs/cgroup/none") == -1 && refused("no such cgroup"));
+    CHECK(set(NULL, "/sys/fs/cgroup/dir") == -1 && refused("no such cgroup"));
+    CHECK(set(NULL, "") == -1 && refused("no such cgroup"));
 
     /* The whole host used to be measured for a cgroup that lists none. */
-    sandbox_write("/tmp/cg/cgroup.procs", "");
-    sandbox_write("/tmp/cg/.lxc/cgroup.procs", "");
-    sandbox_write("/tmp/cg/.lxc/app/cgroup.procs", "");
-    ASSERT(target_set(&t, NULL, "/tmp/cg") == -1);
+    put_file(CG "/cgroup.procs", "%s", "");
+    put_file(CG "/.lxc/cgroup.procs", "%s", "");
+    put_file(CG "/.lxc/app/cgroup.procs", "%s", "");
+    CHECK(set(NULL, CG) == -1 && refused("no process left"));
 
     /* The kernel may show a process twice while it moves. */
-    char *list = id_list(1000, 1, 299, '\n');
-    sandbox_write("/tmp/cg/.lxc/cgroup.procs", "1000\n1001\n");
-    sandbox_write("/tmp/cg/.lxc/app/cgroup.procs", list);
+    char *list = id_list(1000, 299, '\n');
+    put_file(CG "/.lxc/cgroup.procs", "%s", "1000\n1001\n");
+    put_file(CG "/.lxc/app/cgroup.procs", "%s", list);
     free(list);
-    ASSERT(target_set(&t, NULL, "/tmp/cg") == 0 && pids_are(299, 1000));
-    ASSERT(strcmp(t.cgroup, "/tmp/cg") == 0);
+    CHECK(set(NULL, CG) == 0 && pids_are(299, 1000) && !*said);
+    CHECK(t.cgroup && strcmp(t.cgroup, CG) == 0);
+    CHECK(t.listed_at == (unsigned long long)procutil_ticks(g_now));
 
     /* A child that is in another cgroup is not of the target. */
-    add_children(1000, 1299, 1);
-    ASSERT(target_track(&t, MAP_FD) == 0 && n_map == 299 && tracked(1000, 299));
-    target_free(&t);
+    add_children(1000, 1000, 1299, 1);
+    CHECK(follow() == 0 && pids_are(299, 1000));
+    CHECK(n_map == 299 && tracked(1000, 299));
 
     /* The kernel shows as 0 a process of another PID namespace. */
-    sandbox_write("/tmp/cg/.lxc/cgroup.procs", "0\n1001\n");
-    ASSERT(target_set(&t, NULL, "/tmp/cg") == -1);
-    return 0;
+    put_file(CG "/.lxc/cgroup.procs", "%s", "0\n1001\n");
+    CHECK(set(NULL, CG) == -1 && refused("does not show"));
 }
 
 /* The process 2000 starts one more while its children are being read, and the
  * fork program does not know the parent yet. 2001 ends. */
 static void start_and_end(int pid)
 {
-    if (pid == 2000 && !alive(90000)) add_children(2000, 90000, 1);
+    if (pid == 2000 && !alive(90000)) add_children(2000, 2000, 90000, 1);
     if (pid == 2001 && alive(2001)) end_task(2001);
 }
 
-static int test_track(void)
+static void test_follow(void)
 {
-    ASSERT(sandbox_dir("/proc") == 0);
+    start();
     add_task(1000, 1000);
-    add_children(1000, 2000, 5000);     /* the queue held 4096 */
-    add_children(3000, 60000, 100);
-    ASSERT(target_set(&t, "1000", NULL) == 0);
+    add_children(1000, 1000, 2000, 5000);   /* the queue held 4096 */
+    add_task(70500, 3000);                  /* the thread of one of them */
+    add_children(3000, 70500, 60000, 100);
+    CHECK(set("1000", NULL) == 0);
     on_add = start_and_end;
-    ASSERT(target_track(&t, MAP_FD) == 0);
-    ASSERT(tracked(1000, 1) && tracked(2000, 1) && tracked(2002, 4998));
-    ASSERT(tracked(60000, 100) && tracked(90000, 1) && !map[2001]);
-    ASSERT(n_map == 5101);
+    CHECK(follow() == 5101);
+    CHECK(tracked(1000, 1) && tracked(2000, 1) && tracked(2002, 4998));
+    CHECK(tracked(60000, 100) && tracked(90000, 1) && !map[2001]);
+    CHECK(n_map == 5101 && !*said);
 
-    /* Nothing to do the second time, and nothing silently left out. */
+    /* Nothing to do the second time. */
     adds = 0;
-    ASSERT(target_track(&t, MAP_FD) == 0 && adds <= 1 && n_map == 5101);
+    CHECK(follow() == 0 && adds <= 1 && n_map == 5101);
+
+    /* What starts later comes at the end, also when the fork program was
+     * faster. */
+    const pid_t *list = t.pids;
+    const int n = t.n;
+    add_children(60000, 60000, 91000, 2);
+    map[91000] = 1;
+    n_map++;
+    CHECK(follow() == 2 && t.n == n + 2 && t.pids == list);
+    CHECK(t.pids[0] == 1000 && t.pids[n] == 91000 && t.pids[n + 1] == 91001);
+    CHECK(tracked(91000, 2) && n_map == 5103);
+
+    /* Nothing is silently left out. */
     memset(map, 0, sizeof(map));
     n_map    = 0;
     map_size = 5000;
-    ASSERT(target_track(&t, MAP_FD) == -1);
-    target_free(&t);
-    return 0;
+    CHECK(follow() == -1 && strstr(said, "cannot follow") != NULL);
+    map_size = TARGET_MAX_PROCESSES;
+    add_children(91001, 91001, 100000, TARGET_MAX_PROCESSES);
+    CHECK(follow() == -1 && strstr(said, "more than") != NULL);
+}
+
+/* The IDs of a container are not those that the BPF programs see. */
+static void test_other_namespace(void)
+{
+    start();
+    add_task(1000, 1000);
+    put_file(CG "/cgroup.procs", "%s", "1000\n");
+    put_file("/proc/self/ns/pid", "%s", "");    /* not the first one */
+    CHECK(set("1000", NULL) == -1 && refused("PID namespace"));
+    CHECK(set(NULL, CG) == -1 && refused("PID namespace"));
+    CHECK(set(NULL, NULL) == 0);
 }
 
 int main(void)
 {
-    static const struct { const char *name; int (*fn)(void); } cases[] = {
-        { "--pids", test_pid_list },
-        { "--cgroup", test_cgroup },
-        { "every process of the target", test_track },
-    };
-    int n = (int)(sizeof(cases) / sizeof(cases[0])), skipped = 0;
-    for (int i = 0; i < n; i++) {
-        int rc = sandbox_run(cases[i].fn);
-        if (rc == SANDBOX_SKIP) {
-            skipped++;
-        } else if (rc != 0) {
-            fprintf(stderr, "FAIL test-target: %s\n", cases[i].name);
-            return 1;
-        }
-    }
-    if (skipped)
-        printf("test-target: SKIP %d of %d cases (no unprivileged namespaces)\n",
-               skipped, n);
-    else
-        printf("test-target: OK (%d cases)\n", n);
-    return 0;
+    files_start();
+    test_pid_list();
+    test_cgroup();
+    test_follow();
+    test_other_namespace();
+    target_free(&t);
+    files_end();
+    return report("test-target");
 }

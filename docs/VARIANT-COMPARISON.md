@@ -349,10 +349,10 @@ and privilege requirements.
 
 | metric | 1st choice     | 2nd choice            | 3rd / 4th choice          |
 |--------|----------------|-----------------------|---------------------------|
-| netp   | sysfs          | procfs                |                           |
+| netp   | procfs         | sysfs                 |                           |
 | nets   | procfs_softirq | procfs_throughput     |                           |
 | blk    | diskstats      | sysfs                 |                           |
-| mbw    | resctrl_mbm    | perf_uncore_imc       | perf_amd_df, perf_arm_cmn |
+| mbw    | perf_uncore_imc | perf_amd_df          | perf_arm_cmn, resctrl_mbm |
 | llcmr  | perf_hwcache   | perf_raw              |                           |
 | llcocc | resctrl        | proxy_from_miss_ratio |                           |
 | cpu    | procfs_pid     | procfs_system         |                           |
@@ -371,9 +371,10 @@ always tell a real reading from a fallback or an approximation.
 
 **Deployment requirements.** The binary depends only on glibc and
 libpthread. `/sys/fs/resctrl` is optional: when mounted (or mountable
-by root) the hardware metrics `mbw` and `llcocc` use kernel resctrl
-byte counters, otherwise they fall back to perf uncore counters or to
-the llcmr-based directional proxy. Uncore PMU access requires
+by root) `llcocc`, and `mbw` of a process or a cgroup, use its byte
+counters. `mbw` of the whole host prefers the perf uncore counters and
+falls back to resctrl; without resctrl `llcocc` is the llcmr-based
+directional proxy. Uncore PMU access requires
 `perf_event_paranoid<=-1` or `CAP_PERFMON`/`CAP_SYS_ADMIN`. The build
 is a plain `make` against C99 flags with `-Wall -Wextra -Wpedantic
 -Wshadow -Wstrict-prototypes -Wmissing-prototypes`; a Debian package
@@ -437,7 +438,7 @@ C-ABI's chain unchanged):
 
 | metric | 1st choice      | 2nd choice            | 3rd / 4th choice          |
 |--------|-----------------|-----------------------|---------------------------|
-| netp   | **cgroup**      | sysfs                 | procfs                    |
+| netp   | **cgroup** (`tap` for a VM) | procfs    | sysfs                     |
 | nets   | procfs_softirq  | procfs_throughput     |                           |
 | blk    | **cgroup**      | diskstats             | sysfs                     |
 | mbw    | perf_uncore_imc | perf_amd_df           | perf_arm_cmn, resctrl_mbm |
@@ -449,7 +450,8 @@ C-ABI's chain unchanged):
 hierarchical so descendants are included); `blk` reads `io.stat`
 (rbytes+wbytes) normalized by a disk-bandwidth ceiling self-detected from the
 device class (NVMe / SSD / HDD via `/sys/block/.../queue/rotational`) or
-overridden with `--disk-bw-max-bps`; `llcmr` opens `perf_event_open` in cgroup
+overridden with `--disk-bw-max-bps`, and counts once what goes through a volume,
+an array or a loop device (D45); `llcmr` opens `perf_event_open` in cgroup
 mode (`PERF_FLAG_PID_CGROUP`), one LL-cache loads/misses pair per online CPU,
 summed. These three are **continuous and child-inclusive**: tasks the container
 spawns after the profiler starts are counted with no PID re-scan. `netp` reads
@@ -457,8 +459,9 @@ the network namespaces of the container's processes (`/proc/<pid>/net/dev`),
 normalized by the host NIC speed = the cgroup's share of the physical link.
 `mbw` and `llcocc` scope a resctrl mon_group to the cgroup's threads,
 **re-scanned from `cgroup.threads`** at every sample
-(`resctrl_rescan_cgroup`) so late-spawned workers are picked up; RMID
-fork-inheritance covers descendants between re-scans.
+(`resctrl_target_group_rescan`) so late-spawned workers are picked up; RMID
+fork-inheritance covers descendants between re-scans. When a service restarts and
+its cgroup is made again, all of them go on with the new one (D45).
 
 **`nets` stays system-wide -- by construction.** Softirq CPU time
 (`/proc/stat`, `/proc/softirqs`) is host-global, and there is no per-cgroup
@@ -471,8 +474,7 @@ holds over c-abi-cgroup, and it is the v2.1-vs-v3.3 comparison axis for paper #2
 perf paranoid / `CAP_PERFMON` for uncore and for cgroup-mode perf) plus a
 unified **cgroup v2** hierarchy and kernel **5.8+** (cgroup-mode perf + stable
 cgroup v2 ABIs). The host-side profiler must be able to read the target
-cgroup's files and open cgroup-scoped perf events -- root, or `CAP_PERFMON`
-with `perf_event_paranoid<=0`.
+cgroup's files and open cgroup-scoped perf events -- root, or `CAP_PERFMON`.
 
 **Known limitations.** c-abi-cgroup inherits C-ABI's three (sub-second events, causal
 attribution, per-packet nets) and adds scope-specific ones: (1) `nets` is
@@ -481,9 +483,7 @@ container's network-softirq share is not isolated; (2) per-cgroup `netp` needs
 the container to own its netns (default for LXC/Docker) -- `--net=host` or bare
 colocated processes sharing the host netns fall back to system-wide; (3)
 `mbw`/`llcocc` re-scan the cgroup's threads at every sample, so a task that
-enters the cgroup from outside and exits between two samples is missed (rare). `io.stat` is
-non-recursive in cgroup v2, so
-targeting a container's top cgroup attributes I/O charged at that level.
+enters the cgroup from outside and exits between two samples is missed (rare).
 
 **Relationship to other variants.** c-abi-cgroup is to **C-ABI** what per-cgroup is to
 system-wide: identical mechanism, narrowed scope. It is the stable-ABI, no-eBPF
@@ -495,7 +495,7 @@ active profiler variants for the container + cross-deployment work.
 ### V3.1 (bpftrace) -- bpftrace (eBPF scripts)
 
 **Status.** *Implemented; measurement out of scope for this campaign.*
-The implementation under `variants/v3.1-bpftrace/` is unchanged and remains
+The implementation under `variants/v3.1-bpftrace/` remains
 runnable via `BENCH_VARIANTS="...,v3.1"`. The legacy-V0 campaign
 compares stap-2022's recalibrated baseline against the operationally robust
 variants (stap-nohelper, stap-modern, C-ABI, ebpf-ring); bpftrace is held out of the default matrix
@@ -519,28 +519,26 @@ The entry point is `run-intp-bpftrace.sh`.
 | metric | mechanism                                                       |
 |--------|-----------------------------------------------------------------|
 | netp   | `tracepoint:net:net_dev_xmit` + `netif_receive_skb` byte counts |
-| nets   | `tracepoint:napi:napi_poll` (RX approximation) + softirq stats  |
-| blk    | `tracepoint:block:block_rq_complete` (same as stap-2022)        |
-| cpu    | `tracepoint:sched:sched_switch` + per-task ticks                |
+| nets   | `tracepoint:irq:softirq_entry` / `softirq_exit` of NET_TX, NET_RX |
+| blk    | `tracepoint:block:block_rq_issue` / `block_rq_complete`         |
+| cpu    | `tracepoint:sched:sched_stat_runtime`                           |
 | llcmr  | bpftrace `hardware:cache-references` / `cache-misses` events    |
 | mbw    | resctrl `mbm_total_bytes` polled by `resctrl_reader.py`         |
 | llcocc | resctrl `llc_occupancy` polled by `resctrl_reader.py`           |
 
 **Measurement fidelity.**
 
-- `netp`, `blk`, `cpu` are byte-equivalent to stap-2022.
-- `nets` is degraded relative to stap-2022 because bpftrace cannot attach to
-  `__napi_schedule_irqoff`/`napi_complete_done` as stable tracepoints
-  on every kernel; the closest portable surface is `napi:napi_poll`,
-  which captures only part of the RX latency window. bpftrace reports
-  `status=degraded` and a note for this column.
-- `llcmr` is *sampled*, not exact: bpftrace hardware events default
-  to a 10 000 sample period, so the miss ratio converges over the
-  1-second window but has more noise than C-ABI's `perf_event_open`
-  approach. Within one interval the noise is bounded by the central
-  limit.
-- `mbw` and `llcocc` go straight through resctrl, so they match stap-nohelper (and
-  exceed stap-2022's two-channel uncore IMC fallback on multi-channel hosts).
+- `netp`, `nets`, `blk` and `cpu` come from the events that ebpf-core counts, and
+  read the same as in ebpf-ring under one load (D45). They are always of the
+  whole host: the scripts have no filter.
+- `nets` is the time in the NET_TX and NET_RX softirqs, and not the time per
+  packet of stap-2022, whose probes do not cover it on newer kernels.
+- `llcmr` is *sampled*, not exact: bpftrace cannot read a counter, only run a
+  probe at one event of every 10 000. So the miss ratio has more noise than the
+  counters of the other variants.
+- `mbw` and `llcocc` come from resctrl by the rules of c-abi-cgroup (D45): a run
+  has groups of its own, and a sample in which a thread of the process was outside
+  them has no value. They are the only two that follow `--pid`.
 
 **Deployment requirements.** Kernel 5.8+ with `CONFIG_DEBUG_INFO_BTF=y`,
 bpftrace >= 0.14, Python 3.8+, `CAP_BPF + CAP_PERFMON` (or root),
@@ -561,13 +559,14 @@ parse + verifier load for five scripts in parallel).
    aggregator. The orchestrator must keep them in sync; lost stdout
    on a script means a missing column.
 3. *Sampled hardware events.* See llcmr fidelity note above.
-4. *Forked-descendant tracking bug* (fixed 2026-05-08): same root cause
-   as ebpf-ring's bug above — bpftrace scripts now follow
-   `tracepoint:sched:sched_process_fork` and propagate filtration to
-   the whole process tree. Pre-fix bpftrace data on multi-process workloads
-   (stress-ng, HiBench Spark) under-reports every metric that depends
-   on event capture from forked children. See
-   `docs/EXPERIMENT-STRATEGY.md` § V3.1.
+4. *Missed intervals.* The kernel does not run a BPF program while another one
+   runs on the same CPU. Under many events the timer of a script is skipped now
+   and then: that row has `--`, and the next one the mean of both intervals.
+5. *Wrong readings up to v0.2.8* (D45): 0 for what was not measured; `netp`,
+   `nets` and `blk` too low with intervals over 1 s and too high below; only the
+   first thread of each process in the resctrl group; `nets` 13 to 17 % too low
+   when the packets reached several idle CPUs; `llcocc` twice too high on a host
+   with two sockets.
 
 **Relationship to other variants.** bpftrace is the pragmatic middle ground
 between stap-nohelper (SystemTap + resctrl) and ebpf-ring (full C eBPF + resctrl). It
@@ -597,19 +596,22 @@ prometheus` are also offered.
 | netp   | `tracepoint:net:net_dev_xmit` + `tracepoint:net:netif_receive_skb` lengths |
 | nets   | TX: `tracepoint:net:net_dev_start_xmit` + `kretprobe/__dev_queue_xmit`. RX: `fentry/fexit` on `napi_poll` (preferred), or per-CPU `kprobe/kretprobe`, or `softirq_entry` + `napi:napi_poll` tracepoint pair -- see DESIGN.md 10.1. |
 | blk    | `tracepoint:block:block_rq_complete` field reads via `BPF_CORE_READ`       |
-| cpu    | `tracepoint:sched:sched_switch` + per-task time                            |
-| llcmr  | `BPF_PROG_TYPE_PERF_EVENT` + `PERF_TYPE_HW_CACHE`                          |
-| mbw    | resctrl `mbm_total_bytes` (via userspace `resctrl/resctrl.c`)              |
+| cpu    | `tp_btf:sched_stat_runtime`                                                |
+| llcmr  | `perf_event` counters (`PERF_TYPE_HW_CACHE`), without a BPF program (D45)  |
+| mbw    | resctrl `mbm_total_bytes` (via userspace `common/resctrl.c`)               |
 | llcocc | resctrl `llc_occupancy` (per-domain sum)                                   |
 
-In-kernel PID filtering is done via a single-entry `BPF_MAP_TYPE_ARRAY`
-config (`target_pids[INTP_MAX_PIDS=64]` + `system_wide` flag) and a hash
-of the target's processes and what they start, so events for non-target
-PIDs are never reserved in the ring buffer (DESIGN.md section 7).
+In-kernel PID filtering of `blk` and `cpu` is done with a `system_wide` flag and
+a hash of the target's processes and what they start, so events of other
+processes are never reserved in the ring buffer (DESIGN.md section 7). `netp` and
+`nets` are of the whole host, since the task that a packet interrupts is seldom
+the one that it is for (D45).
 
 **Measurement fidelity.**
 
-- `netp`, `blk`, `cpu`, `llcmr`: full fidelity matching stap-2022.
+- `netp`, `blk`, `cpu`, `llcmr`: full fidelity matching stap-2022. When the ring
+  buffer is full, events are lost and the values are too low; a warning says so
+  once (D45).
 - `nets` TX: exact (the `skbaddr` from `net:net_dev_start_xmit` allows
   end-to-end correlation).
 - `nets` RX: full fidelity on the **`fentry/fexit`** path (BPF
@@ -689,8 +691,8 @@ deployment complexity, and execution-environment behaviour
 **Architecture summary.** eBPF-CORE is ebpf-ring's structural alternative: a
 distinct point on the streaming-vs-aggregation axis the paper
 enumerates, not an optimization of ebpf-ring. The same eBPF probe sites
-(net_dev_xmit, block_rq_complete, sched_switch, softirq_entry/exit,
-perf_event LLC counters) fire, but every event lands as a 64-bit
+(net_dev_xmit, block_rq_complete, sched_stat_runtime, softirq_entry/exit)
+fire, but every event lands as a 64-bit
 atomic increment on a per-CPU counter slot
 (`BPF_MAP_TYPE_PERCPU_ARRAY`) and a per-TGID counter slot
 (`BPF_MAP_TYPE_HASH`), not as a record in a 16 MiB ring buffer.
@@ -711,9 +713,9 @@ anyway):
 | netp   | tracepoint:net/net_dev_xmit + netif_receive_skb -> agg counters            |
 | nets   | tracepoint:irq/softirq_entry+exit vec={2,3} -> per-CPU keyed deltas        |
 | blk    | tracepoint:block/block_rq_issue + complete + (dev<<32)|sector key          |
-| cpu    | tracepoint:sched/sched_switch + task_oncpu_start hash                      |
-| llcmr  | perf_event programs scaled by sample_period (10000 -> 1000 retune)         |
-| mbw    | resctrl mbm_total_bytes + new dual reader (percent AND raw MB/s)           |
+| cpu    | tp_btf/sched_stat_runtime                                                  |
+| llcmr  | perf_event counters that count every event, without a BPF program (D45)    |
+| mbw    | resctrl mbm_total_bytes, as percent AND raw MB/s                           |
 | llcocc | resctrl llc_occupancy (unchanged)                                          |
 
 **Measurement fidelity.** Equivalent to ebpf-ring within the 15% relative
@@ -736,11 +738,11 @@ and fails if the ratio exceeds 1.10 (D30; ebpf-ring amplified 194-416x
 in the paper's runs).
 
 **mbw normalization.** eBPF-CORE fixes the silent clip documented in
-`docs/V3-OVERHEAD-FINDINGS.md` §3. The legacy V3 `resctrl_read_mbm_delta()` hard-
-clips at 100% (producing the bimodal discrete 96/80/64/48/32/16/0
-pattern when `mem_bw_max_bps` is misconfigured); eBPF-CORE's
-`resctrl_read_mbm_pct_and_raw()` returns the unclipped percent AND
-the raw MB/s in one counter step. A trailing `mbw_raw_mbps` TSV
+`docs/V3-OVERHEAD-FINDINGS.md` §3. ebpf-ring clips `mbw` at 99% (which
+produced the bimodal discrete 96/80/64/48/32/16/0
+pattern when `mem_bw_max_bps` was misconfigured); eBPF-CORE gives the
+unclipped percent AND
+the raw MB/s from one reading of the counters. A trailing `mbw_raw_mbps` TSV
 column carries the raw reading; `--no-raw-mbw` suppresses it for
 byte-compat. The clip-at-99 behavior is opt-in via `--clip-mbw`.
 
@@ -749,7 +751,7 @@ byte-compat. The clip-at-99 behavior is opt-in via `--clip-mbw`.
 1. *Loss of per-event introspection.* No `--trace` flag. Tools built
    on eBPF-CORE reason about intervals, not events.
 2. *Loss of MPSC FIFO ordering* between probes. A blk completion
-   that lands at the same instant as a sched_switch is unordered.
+   that lands at the same instant as a scheduler event is unordered.
 3. *Per-PID nets attribution is structurally impossible.* Same as
    ebpf-ring: softirqs run in interrupted context. Only system-wide nets
    is attributable.
@@ -775,23 +777,27 @@ the *system-wide* stable-ABI-vs-eBPF pair (paper #1), and **v2.1-vs-v3.3 is the
 **cgroup-identity gating.** Where eBPF-CORE filters by PID lineage (a static
 `target_pids[]` seeded from `cgroup.procs` plus fork/exit tracking -- which
 misses a task *migrated into* the cgroup after attach), ebpf-core-cgroup gates on cgroup
-identity: it resolves `--cgroup PATH` to the directory inode id and matches in
-the BPF program via `bpf_get_current_ancestor_cgroup_id(level)` (the ancestor
-form by default, so a container's payload cgroup and any sub-scopes are all
-attributed). This is exact and migration-safe, with no `/proc` seed and no
-fork-tracking. Aggregation keys on cgroup id in `agg_per_cgroup`, which
+identity: it resolves `--cgroup PATH` to the directory inode id, and the BPF
+programs climb from the cgroup of a task or of a request to the root to find it
+(so a container's payload cgroup and any sub-scopes are all attributed;
+`--exact` takes the cgroup alone). This is exact and migration-safe, with no
+`/proc` seed and no fork-tracking. The id is looked up again at every sample, so a
+cgroup that is made again goes on being measured (D45). Without `--cgroup` it
+measures the whole host. Aggregation keys on cgroup id in `agg_per_cgroup`, which
 generalizes to the whole-node "attribute every cgroup at once" IADA view
 without a probe rewrite.
 
 **Backend / probe map.** Same probe sites as eBPF-CORE (net_dev_xmit /
-netif_receive_skb for netp, block_rq_issue/complete for blk, sched_switch for
-cpu, softirq_entry/exit vec 2,3 for the nets numerator, two perf_event LLC
-counters for llcmr; mbw/llcocc stay the userspace resctrl hybrid). The new
+netif_receive_skb for netp, block_rq_issue/complete for blk, sched_stat_runtime
+for cpu, softirq_entry/exit vec 2,3 for the nets numerator; llcmr comes from the
+cgroup-mode counters of c-abi-cgroup, and mbw/llcocc stay the userspace resctrl
+hybrid). The new
 mechanism is the network pair: per-cgroup bytes via a `BPF_PROG_TYPE_CGROUP_SKB`
 ingress+egress program (socket-exact, covering `--net=host`/shared-netns cases
 c-abi-cgroup's netns trick degrades on), and per-cgroup `nets` via an explicit
 byte-share cost model `nets(cgroup) = nets_systemwide * bytes(cgroup) /
-bytes_total`.
+bytes_total`, where `bytes_total` covers every network device of the host,
+loopback included (D42). `netp` leaves loopback out, which no link carries (D45).
 
 **Measurement fidelity.** cpu/blk/llcmr reach **parity** with c-abi-cgroup's
 per-cgroup continuity (eBPF adds sub-interval resolution and, for blk, a real
@@ -814,7 +820,7 @@ host-only, so `mbw`/`llcocc` emit `--` (NaN) and are recorded `unsupported` in
 `availability.tsv` -- never a faked 0. The model-specific LL-read perf events are
 not virtualized under the guest vPMU even with `pmu=on`, so for `llcmr` ebpf-core-cgroup
 falls back to the architectural `PERF_COUNT_HW_CACHE_REFERENCES`/`_MISSES`
-events (virtualized) and scales by the raised sample period; bare/host keeps the
+events (virtualized); bare/host keeps the
 LL events. The canonical 7-metric contract is held intact across every
 environment; the dimensions RDT cannot fill in the guest are instead covered by
 a separate, flag-gated VM-portable benchmark (`--portable-metrics`: schedlat,
@@ -830,7 +836,8 @@ aggregating and must pass.
 1. *mbw/llcocc are not an eBPF story* (RDT hardware): ebpf-core-cgroup equals c-abi-cgroup there.
 2. *nets per-cgroup is an approximation* (the byte-share cost model), not a
    hardware counter; a pathological small-packet vs large-packet mix across
-   cgroups would skew the split.
+   cgroups would skew the split, and a packet that passes several devices
+   counts at each, so a container behind a bridge reads too low (D27).
 3. *cpu/blk/llcmr per-cgroup is parity* with c-abi-cgroup, not novelty -- the eBPF
    framing should not oversell them. The narrow, correct claim is that
    per-cgroup network/softirq attribution is the eBPF-only capability at

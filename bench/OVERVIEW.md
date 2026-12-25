@@ -275,7 +275,7 @@ rather than sharing one. Quick map:
 | V1.1 (stap-modern)   | `variants/v1.1-stap-modern/intp-helper` -- C daemon, opens uncore IMC events + creates `mon_groups/intp-<pid>/`, polls 1 s, writes `/tmp/intp-hw-data` |
 | V2 (C-ABI)        | In-process: C reader inside `intp-c-abi`                                                                                          |
 | V3.1 (bpftrace)      | In-process: Python `resctrl_reader.py` orchestrated by the bpftrace runner                                                         |
-| V3 (ebpf-ring)       | In-process: C code in `variants/v3-ebpf-ring/resctrl/`                                                                                    |
+| V2.1, V3, V3.2, V3.3 | In-process: one C module, `src/resctrl.c` of V2.1 and `common/resctrl.c` of the others (D45)                                      |
 
 `shared/intp-resctrl-helper.sh` is preserved as a legacy artifact from
 the pre-rename `v3-updated-resctrl` design. No current variant uses it

@@ -165,8 +165,8 @@ deterministic CPU freq.
 
 stress-ng `--sock` and `--udp` default to `127.0.0.1`. Loopback bypasses
 `__dev_queue_xmit` against any real device, so the ebpf-ring/bpftrace tracepoints
-filter `lo` ([intp.bpf.c:148-161](../../variants/v3-ebpf-ring/src/intp.bpf.c#L148-L161),
-[netp.bt:28-38](../../variants/v3.1-bpftrace/scripts/netp.bt#L28-L38)) and C-ABI's
+filter `lo` ([intp.bpf.c](../../variants/v3-ebpf-ring/src/intp.bpf.c),
+[netp.bt](../../variants/v3.1-bpftrace/scripts/netp.bt)) and C-ABI's
 `/proc/softirqs` NET_RX/TX path is kernel-bypassed for `lo`. **All three
 return zero for `netp`/`nets` on synthetic loopback workloads, by design.**
 stap-modern stap probes higher in the TCP stack and remains sensitive.
@@ -585,9 +585,10 @@ Both delegate to the shared engine `bench/run-os-campaign.sh` (see
 `--help` for every knob: `HIBENCH_SIZE`, `HIBENCH_PROFILE`, `REPS`,
 `DURATION`, and `SKIP_KERNEL_CONFIG` / `SKIP_VETH` / `SKIP_STRESS` /
 `SKIP_HIBENCH_SETUP` / `SKIP_HIBENCH` / `SKIP_PUBLISH` resume flags).
-The two legs run on separate hosts and both publish into the same
-`sbac-results/` tree; `publish-sbac-results.sh` merges them (disjoint
-per-variant subtrees, dedup-merged `aggregate-means.tsv`).
+The two legs run on separate systems, on one dual-boot host in the campaign,
+and both publish into the same `sbac-results/` tree;
+`publish-sbac-results.sh` merges them (disjoint per-variant subtrees,
+dedup-merged `aggregate-means.tsv`).
 
 These scripts do **not** install packages or pin kernels — run
 `setup-host.sh` (§3) first. They **do**, in Stage 0, re-assert the live

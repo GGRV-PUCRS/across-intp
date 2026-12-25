@@ -37,8 +37,8 @@ typedef struct {
     const char *per_pid_output;  /* NULL or path to per-TGID TSV stream */
 
     /* V3.3 container/VM targeting (P4). Consumers land in P2/P3. */
-    const char *tap_iface;   /* --target-vm/--tap-iface: VM netp from host tap (tc/XDP);
-                              * NULL = per-cgroup netp via cgroup_skb (container)        */
+    const char *tap_iface;   /* --target-vm/--tap-iface: VM netp from the counters of the
+                              * host tap; NULL = per-cgroup netp via cgroup_skb (container) */
     int    exact_match;      /* --exact: gate on leaf cgroup id, not ancestor            */
     int    no_diag_cols;     /* --no-diag-cols: suppress trailing netp_dev/nets_sys/mbw_raw_mbps */
     int    portable_metrics; /* --portable-metrics: emit the VM-portable block

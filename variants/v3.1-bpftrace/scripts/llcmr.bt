@@ -5,16 +5,21 @@
  * Equivalent to V0 print_cache_report(). Uses bpftrace hardware probes,
  * which sample every N events rather than counting exactly (as perf_stat
  * does). The ratio converges over 1-second intervals but has more noise
- * than V2's perf_event_open approach.
+ * than V2's perf_event_open approach. bpftrace cannot read a counter, so it
+ * cannot count every event as the other variants do (D45).
  *
  * Output format, as the orchestrator sees it:
- *   {"metric":"llcmr","ts":<ns>,"refs":<N>,"misses":<N>}
+ *   {"metric":"llcmr","total_ns":<ns>,"refs":<N>,"misses":<N>}
  *   The sums arrive first, one print() line each ("@name: N", summed
  *   over CPUs by bpftrace), then the JSON line; the orchestrator merges
  *   them into that record. bpftrace before 0.21 cannot read an
  *   aggregation's value in printf.
  *
- * Orchestrator computes: miss_ratio = misses / refs * 100.
+ * Orchestrator computes: miss_ratio = misses / refs * 100, or no value
+ * without references.
+ *
+ * $1: the interval, in milliseconds. "total_ns" is the time that the record
+ * covers.
  *
  * Accumulators are per-CPU aggregations (sum(), count()) read at each
  * interval. The former `@x = @x + v` was a read-modify-write of one
@@ -25,6 +30,7 @@
 
 BEGIN
 {
+    @since = nsecs;
     printf("{\"metric\":\"llcmr\",\"ready\":true}\n");
 }
 
@@ -38,14 +44,16 @@ hardware:cache-misses:10000
     @misses = sum(10000);
 }
 
-interval:s:1
+interval:ms:$1
 {
+    $now = nsecs;
     print(@refs); print(@misses);
-    printf("{\"metric\":\"llcmr\",\"ts\":%lld}\n", nsecs);
+    printf("{\"metric\":\"llcmr\",\"total_ns\":%llu}\n", $now - @since);
     clear(@refs); clear(@misses);
+    @since = $now;
 }
 
 END
 {
-    clear(@refs); clear(@misses);
+    clear(@refs); clear(@misses); clear(@since);
 }

@@ -2,10 +2,12 @@
 # test-metrics-equivalence.sh -- V3 vs V3.2 head-to-head numeric check.
 #
 # Runs both profilers back-to-back over the same workload (stress-ng
-# --vm 4 --vm-bytes 1G, 30s) and verifies each of the 7 canonical
+# --stream 4 with random indices, 30s) and verifies each of the 7 canonical
 # metrics (netp/nets/blk/mbw/llcmr/llcocc/cpu) agrees within ABS_TOL
 # absolute percentage points when both medians are below NEAR_ZERO,
-# OR within REL_TOL fractional tolerance when above.
+# OR within REL_TOL fractional tolerance when above. The workload has to
+# do the same all the time: the vm stressor goes from one method to
+# another, and then the two runs differ.
 #
 # This is a smoke check, not a measurement: the two profilers see
 # slightly different sample windows and probe sites, so we accept
@@ -22,6 +24,7 @@ DUR=${DUR:-30}
 REL_TOL=${REL_TOL:-0.15}    # 15% fractional tolerance
 ABS_TOL=${ABS_TOL:-5}       # 5 percentage points when median is near zero
 NEAR_ZERO=${NEAR_ZERO:-2}   # below this, switch from REL to ABS tolerance
+LOAD=(--stream 4 --stream-index 1 --stream-l3-size 32M)
 
 if [ ! -x "$V32_BIN" ]; then
     echo "ERROR: $V32_BIN not built"
@@ -47,14 +50,14 @@ trap 'rm -f "$V3_OUT" "$V32_OUT" "$STRESS_LOG"' EXIT
 
 run_once() {
     local label="$1"; local bin="$2"; local out="$3"
-    echo "[$label] starting stress-ng --vm 4 --vm-bytes 1G --timeout $((DUR+10))s"
-    stress-ng --vm 4 --vm-bytes 1G --timeout $((DUR + 10))s \
+    echo "[$label] starting stress-ng ${LOAD[*]} --timeout $((DUR+10))s"
+    stress-ng "${LOAD[@]}" --timeout $((DUR + 10))s \
         > "$STRESS_LOG" 2>&1 &
     local sp=$!
     sleep 3
     echo "[$label] profiling $bin for ${DUR}s"
     timeout $((DUR + 5)) "$bin" --interval 1 --duration "$DUR" \
-        --no-resctrl > "$out" 2>/dev/null || true
+        > "$out" 2>/dev/null || true
     kill "$sp" 2>/dev/null || true
     wait "$sp" 2>/dev/null || true
     sleep 2
@@ -63,27 +66,27 @@ run_once() {
 run_once "V3"   "$V3_BIN"  "$V3_OUT"
 run_once "V3.2" "$V32_BIN" "$V32_OUT"
 
-# Awk-based median across the 7 canonical columns.
+# Awk-based median across the 7 canonical columns, of the samples that have a
+# value ("--" is a sample without one).
 medians() {
     # Skip header lines starting with # and the column-header line.
     awk -F'\t' '
         /^#/      { next }
         /^[a-z]/  { next }      # column header
         NF >= 7   {
-            for (i = 1; i <= 7; i++) v[i, n[i]++] = $i + 0
+            for (i = 1; i <= 7; i++) if ($i ~ /^[0-9.]+$/) v[i, n[i]++] = $i + 0
         }
         END {
             for (i = 1; i <= 7; i++) {
                 m = n[i]
-                if (m == 0) { printf "0"; if (i<7) printf "\t"; continue }
+                if (m == 0) { printf "--"; if (i<7) printf "\t"; continue }
                 # crude sort + middle
                 for (a = 0; a < m; a++)
                     for (b = a+1; b < m; b++)
                         if (v[i,b] < v[i,a]) {
                             t = v[i,a]; v[i,a] = v[i,b]; v[i,b] = t
                         }
-                printf "%.2f", (m % 2 == 1) ? v[i, int(m/2)]
-                                            : (v[i, m/2 - 1] + v[i, m/2]) / 2.0
+                printf "%.2f", (m % 2 == 1) ? v[i, int(m/2)] : (v[i, m/2 - 1] + v[i, m/2]) / 2.0
                 if (i < 7) printf "\t"
             }
             print ""
@@ -102,9 +105,16 @@ echo "V3.2     $V32_MED"
 
 names=(netp nets blk mbw llcmr llcocc cpu)
 fail=0
+compared=0
 for i in 1 2 3 4 5 6 7; do
     v3=$(echo "$V3_MED"  | cut -f"$i")
     v32=$(echo "$V32_MED" | cut -f"$i")
+    name="${names[i-1]}"
+    if [ "$v3" = -- ] || [ "$v32" = -- ]; then
+        echo "  $name $v3 vs $v32  -- not compared (no value)"
+        continue
+    fi
+    compared=$((compared + 1))
     pass=$(awk -v a="$v3" -v b="$v32" -v rt="$REL_TOL" -v at="$ABS_TOL" -v nz="$NEAR_ZERO" \
            'BEGIN {
                 d = (a > b) ? a - b : b - a;
@@ -114,7 +124,6 @@ for i in 1 2 3 4 5 6 7; do
                 # otherwise: relative tolerance
                 else { print (d / max <= rt) ? "ok" : "fail" }
             }')
-    name="${names[i-1]}"
     if [ "$pass" = "ok" ]; then
         echo "  $name $v3 vs $v32  -- ok"
     else
@@ -123,10 +132,15 @@ for i in 1 2 3 4 5 6 7; do
     fi
 done
 
+if [ $compared -eq 0 ]; then
+    echo
+    echo "FAIL: no metric has a value in both variants"
+    exit 1
+fi
 if [ $fail -ne 0 ]; then
     echo
     echo "FAIL: V3 / V3.2 medians diverge beyond tolerance on at least one metric"
     exit 1
 fi
 echo
-echo "PASS: V3 and V3.2 medians agree within tolerance on all 7 metrics"
+echo "PASS: V3 and V3.2 medians agree within tolerance on the $compared metrics compared"

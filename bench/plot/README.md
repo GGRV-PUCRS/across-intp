@@ -110,6 +110,15 @@ each figure to its claim, data source, and script is
 | `plot-jdk-ab.py`            | `--ab-dir` with `reps-java8.tsv` + `reps-jdk17.tsv` | `results/figures/p2-jdk-ab/` + `{summary,delta}.tsv` | the JDK 8-vs-17 CloudSim rebuild equivalence check |
 | `plot-w4-summary.py`        | `docs/reports/W4-faithfulness-r2.md` (markdown adjudication from `bench/analyze-faithfulness.py`; no verdict TSV exists) | `results/figures/w4-faithfulness/{png,pdf}/w4-summary.*` | re-rendering the two-panel W4 faithfulness headline (Seminario de Andamento figure) |
 
+### Figures of the dissertation
+
+[`dissertation/`](dissertation/README.md) holds the scripts of the figures that
+were computed only for the Master's dissertation, the data of these figures that
+are in no archive, and `labels.py`, which puts its names for the variants into a
+copy of the scripts above. It finds each
+label by its exact text: when a label changes here, change it there too.
+`ci/tests/test_dissertation_figures.py` checks that they match.
+
 ### Shared modules and data utilities
 
 | Script | Input | Output | Use when |

@@ -71,6 +71,8 @@ test_first_interval()
         return
     fi
     first=$(unshare -rm bash -s "$BIN" << 'EOF'
+# None of the disks of this host, one of which can have the name of ours.
+mount -t tmpfs none /sys/class/block || exit
 mount -t tmpfs none /mnt && mkfifo /mnt/disk /mnt/stat &&
     mount --bind /mnt/disk /proc/diskstats && mount --bind /mnt/stat /proc/stat || exit
 # A reader closes the FIFO before the next one is served.
@@ -84,7 +86,7 @@ while :; do
 done > /dev/null &
 off=()
 for m in netp nets mbw llcmr llcocc; do off+=(--disable-metric $m); done
-"$1" --interval 0.5 --duration 0.5 --output json "${off[@]}" |
+"$1" --interval 0.5 --duration 0.5 --output json "${off[@]}" 2> /dev/null |
     sed -n 's/.*"blk":{"v":\([0-9]*\)\..*/\1/p;q'
 kill $(jobs -p)
 EOF

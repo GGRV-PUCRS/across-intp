@@ -12,6 +12,7 @@
 #include "sandbox.h"
 
 #include <math.h>
+#include <net/if.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -187,6 +188,22 @@ static double sample(metric_t *m)
 /* The gap may get longer on a busy machine, not shorter. */
 static int about(double v, double want) { return v > want / 2 && v < want * 1.02; }
 
+/* The index of an interface in the network namespace of the profiler: that of
+ * its file, unless /sys is that of another one (nsenter -n). */
+static int other_sysfs;
+
+unsigned if_nametoindex(const char *name)
+{
+    char p[128];
+    unsigned index = 0;
+    snprintf(p, sizeof(p), "/sys/class/net/%s/ifindex", name);
+    FILE *f = fopen(p, "r");
+    if (!f) return 0;
+    if (fscanf(f, "%u", &index) != 1) index = 0;
+    fclose(f);
+    return index + (unsigned)other_sysfs;
+}
+
 static void put_iface(const char *name, unsigned index, unsigned long bytes)
 {
     char p[128], v[32];
@@ -249,6 +266,9 @@ static int test_sysfs(void)
     put_iface("eth0", 2, 800000000 + SHARE(30));
     wait_gap();
     ASSERT(about(sample(m), 30.0));
+
+    other_sysfs = 1;
+    ASSERT(start("sysfs") == NULL);
     return 0;
 }
 
@@ -391,6 +411,18 @@ static int test_containers(void)
     return 0;
 }
 
+/* The tap of a VM next to the NIC; 0: it is not there. */
+static void put_tap(unsigned long bytes)
+{
+    char text[256];
+    size_t n = (size_t)snprintf(text, sizeof(text), "Inter-|\n face |\n"
+                    "  eth0: 1000 1 0 0 0 0 0 0 0 1 0 0 0 0 0 0\n");
+    if (bytes)
+        snprintf(text + n, sizeof(text) - n,
+                 "  tap0: %lu 1 0 0 0 0 0 0 0 1 0 0 0 0 0 0\n", bytes);
+    sandbox_write("/proc/self/net/dev", text);
+}
+
 /* --iface gives the link also for a target with its own network and a tap,
  * instead of eth0, which the detection takes. */
 static int test_link_of_iface(void)
@@ -413,8 +445,10 @@ static int test_link_of_iface(void)
 
     t.tap_iface = "tap0";
     intp_target_set(&t);
+    ASSERT(sandbox_dir("/proc/self/net") == 0);
+    put_tap(5);
     ASSERT((m = start("tap")) != NULL);
-    put_iface("tap0", 5, SHARE(40));
+    put_tap(5 + SHARE(40));
     wait_gap();
     ASSERT(about(sample(m), 40.0));
     return 0;
@@ -425,33 +459,33 @@ static int test_tap(void)
 {
     intp_target_t t = { .nic_speed_bps_override = LINK, .tap_iface = "tap0" };
     intp_target_set(&t);
-    ASSERT(sandbox_dir("/sys/class/net") == 0);
-    put_iface("tap0", 5, 500000000);
+    pid_t web = put_container("web");
+    ASSERT(web > 0 && sandbox_dir("/proc/self/net") == 0);
+    put_tap(500000000);
     metric_t *m = start("tap");
     ASSERT(m != NULL);
-    put_iface("tap0", 5, 500000000 + SHARE(25));
+    put_tap(500000000 + SHARE(25));
     wait_gap();
     ASSERT(about(sample(m), 25.0));
 
-    drop_iface("tap0");
+    put_tap(0);
     wait_gap();
     ASSERT(isnan(sample(m)));               /* it used to read 0 */
-    put_iface("tap0", 6, 400000);
+    put_tap(400000);
     wait_gap();
     ASSERT(isnan(sample(m)));               /* and then 99 */
-    put_iface("tap0", 6, 400000 + SHARE(25));
+    put_tap(400000 + SHARE(25));
     wait_gap();
     ASSERT(about(sample(m), 25.0));
 
     /* While the tap is not there, the traffic of the host is not the VM's,
      * and neither is that of a container. */
-    t.pids[0] = put_container("web");
+    t.pids[0] = web;
     t.n_pids  = 1;
     intp_target_set(&t);
     put_traffic("web", 100);
-    put_iface("eth0", 2, 1000);
     metric_cleanup(m);
-    drop_iface("tap0");
+    put_tap(0);
     ASSERT(metric_select_backend(m) != 0 && m->active == NULL);
     ASSERT(start("cgroup") == NULL);
     ASSERT(start("sysfs") == NULL);

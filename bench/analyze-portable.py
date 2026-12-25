@@ -267,10 +267,10 @@ def main():
     w("`membw_est` is cache-miss-derived and reported as an UNCLAMPED absolute (MB/s), so "
       "on net-heavy workloads where the hardware cache/bandwidth canonicals (`mbw`, "
       "`llcmr`) read ~0, a non-zero `membw_est` is NOT corroborated as workload DRAM "
-      "bandwidth — it integrates net-softirq + per-packet eBPF-hook misses. The eBPF "
-      "variant (v3.3) can read above the C variant (v2.1) there, because its per-packet "
-      "hooks add cache misses of their own; the ratios measured on app11 differ much "
-      "between campaigns and are in C31 (`docs/DECISIONS-container.md`). Cells with "
+      "bandwidth — it integrates the misses of the network stack and of the profiler too. "
+      "The two variants can read far apart there, because a profiler can itself change the "
+      "misses of the workload; the ratios and the causes measured on app11 are in C31 "
+      "(`docs/DECISIONS-container.md`). Cells with "
       "`membw_est`>0 but `mbw`≈0 and `llcmr`≈0 are flagged **uncorroborated** (C31): read "
       "them as instrumentation-influenced, not true bandwidth; do not use them for "
       "cross-variant absolute-bandwidth claims.")
@@ -301,7 +301,7 @@ def main():
         w("| — | — | — | — | — | — | all membw_est readings corroborated by mbw/llcmr |")
     w()
     w(f"_{n_uncorr} cell(s) flagged: RDT present but mbw≈0 and llcmr≈0 while membw_est>0. "
-      "The v2.1↔v3.3 gap on these is the eBPF net-path footprint, not workload bandwidth "
+      "The v2.1↔v3.3 gap on these comes from the profilers, not from the workload "
       "(C31). vm-guest is excluded here (mbw is structurally `--`; see the §2 scope caveat)._")
     w()
 

@@ -468,11 +468,11 @@ capability detection pass. The `# v2 backends:` line at the top of every
 
 Read the banner before interpreting the data. Examples:
 
-- `netp=sysfs nets=procfs_softirq blk=diskstats mbw=resctrl_mbm
+- `netp=procfs nets=procfs_softirq blk=diskstats mbw=perf_uncore_imc
   llcmr=perf_hwcache llcocc=resctrl cpu=procfs_system` ← the canonical
   Sapphire Rapids + resctrl path. All metrics at full fidelity.
 
-- `netp=procfs nets=procfs_throughput blk=sysfs mbw=perf_uncore_imc
+- `netp=sysfs nets=procfs_throughput blk=sysfs mbw=none
   llcmr=perf_raw llcocc=proxy_from_miss_ratio cpu=procfs_pid` ← a
   degraded path: resctrl not mounted, no uncore PMU access, proxy
   llcocc. Status fields will be `degraded` or `proxy` on the relevant
@@ -480,8 +480,8 @@ Read the banner before interpreting the data. Examples:
 
 ### What goes wrong
 
-1. **netp = 0 on loopback-only setups**. C-ABI's sysfs backend reads
-   `/sys/class/net/*/statistics/{tx,rx}_bytes` and the multi-iface
+1. **netp = 0 on loopback-only setups**. C-ABI reads the counters of the
+   interfaces in `/proc/net/dev`, and the multi-iface
    patch (`7fd557f`) excludes `lo` to avoid double-counting. On a
    loopback-only intp-master setup, all traffic is on `lo` and netp
    reads zero. This is **by design**, not a bug — same logic that
@@ -681,19 +681,18 @@ HIBENCH_VARIANTS="v1,v1.1,v2,v3,v3.1" ./run-big-batch.sh   # or override
 
 The operational notes below remain accurate for those opt-in runs.
 
-### Same fork bug as ebpf-ring — also fixed
+### Five metrics are of the whole host
 
-bpftrace inherits the per-PID forking design pattern and had the same
-gap. The fix is mirrored in the bpftrace scripts via
-`tracepoint:sched:sched_process_fork`.
+The bpftrace scripts have no filter, so `--pid` selects the target of `mbw`
+and `llcocc` only. (Until D45 this section said that the scripts follow
+`sched_process_fork`. They never did.)
 
 ### What goes wrong
 
 1. **Five bpftrace processes + one Python aggregator**. If a script
    crashes (verifier rejection, named-pipe break), the corresponding
-   column disappears for the rest of the run. The orchestrator should
-   monitor each pipe; currently the only check is the run-end
-   completion of the Python aggregator.
+   column has no value (`--`) for the rest of the run, and a warning gives
+   the error of the script (D45).
 
 2. **Sampled hardware events** for llcmr (10 000 sample period by
    default). Within a 1-second interval the central limit applies but

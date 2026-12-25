@@ -63,10 +63,12 @@ struct intp_config {
  *      Userspace combines into nets = sum / (interval_ns).
  *   blk_svctm_ns_sum / blk_ops / blk_bytes : block I/O service time
  *      and request count + bytes. blk = svctm / interval_ns * 100.
+ *   blk_above_ns_sum : service time of the requests of the target on a
+ *      multipath device. Those of the disks below it are in the three
+ *      above, but not always as the target's, so blk is the larger of
+ *      the two times (D45). 0 for the whole host.
  *   cpu_on_ns_sum : aggregate on-CPU ns of filtered tasks; userspace
  *      normalizes against (interval_ns * num_cores).
- *   llc_refs / llc_misses : already scaled by perf_event sample_period
- *      so the ratio stays correct regardless of the period chosen.
  */
 struct intp_counters {
     __u64 netp_tx_bytes;
@@ -79,12 +81,11 @@ struct intp_counters {
     __u64 blk_ops;
     __u64 blk_bytes;
     __u64 cpu_on_ns_sum;
-    __u64 llc_refs;
-    __u64 llc_misses;
-    /* Cache-line pad. Keep at 4 to push the struct to 128 bytes on x86
-     * (12 fields * 8 = 96, +4*8 = 128). Do not remove without rechecking
+    __u64 blk_above_ns_sum;
+    /* Cache-line pad. Keep at 5 to push the struct to 128 bytes on x86
+     * (11 fields * 8 = 88, +5*8 = 128). Do not remove without rechecking
      * false-sharing analysis. */
-    __u64 _pad[4];
+    __u64 _pad[5];
 };
 
 #endif /* INTP_AGG_BPF_H */

@@ -11,8 +11,7 @@
  * A TGID-only reader therefore sees ~0 and a per-TID reader does not.
  *
  * With CHURN_MS > 0 every worker exits after CHURN_MS and is replaced by a new
- * thread, so TIDs are born and die continuously (T2: no interval may collapse
- * to 0 while churn continues).
+ * thread, so TIDs are born and die continuously (T2).
  */
 
 #include <pthread.h>

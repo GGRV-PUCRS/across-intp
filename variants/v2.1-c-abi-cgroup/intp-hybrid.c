@@ -70,7 +70,7 @@ static void usage(const char *p)
         "Target selection:\n"
         "  --pids PID[,PID...]     monitor specific PIDs (default: system-wide)\n"
         "  --comm NAME             monitor processes by command name\n"
-        "  --cgroup PATH           monitor a cgroup v0.1 path\n"
+        "  --cgroup PATH           monitor a cgroup v2 path\n"
         "  --target-container PATH cgroup path of a container tenant (alias of --cgroup)\n"
         "  --target-vm IFACE       VM target: host tap/vnet iface for netp; scope the\n"
         "                          other 6 metrics via --cgroup <qemu scope>\n"
@@ -118,6 +118,13 @@ static int bind_target(intp_target_t *t, const char *pids, const char *comm)
     const char  *arg;
     int n = 0, rc = 0;
 
+    /* Which processes are in a cgroup, and what each of them does, is in the
+     * /proc of this PID namespace. */
+    if ((t->cgroup_path || pids || comm) && procutil_is_foreign()) {
+        fprintf(stderr, "/proc is of another PID namespace; mount the one of "
+                        "this one, or measure without a target\n");
+        return -1;
+    }
     if ((arg = t->cgroup_path) != NULL) rc = intp_target_set_cgroup(t, arg);
     if (rc == 0 && pids) {
         n = intp_parse_pid_list(pids, ids, INTP_MAX_PIDS + 1);
@@ -157,12 +164,13 @@ static int bind_target(intp_target_t *t, const char *pids, const char *comm)
         fprintf(stderr, "cannot read the cgroup %s: %s\n", arg, strerror(-rc));
         return -1;
     }
-    if (((arg = t->iface) != NULL && !(t->iface = intp_iface_name(arg, iface))) ||
-        ((arg = t->tap_iface) != NULL &&
-         !(t->tap_iface = intp_iface_name(arg, tap)))) {
+    if (((arg = t->iface) != NULL && procutil_iface_name(arg, iface) != 0) ||
+        ((arg = t->tap_iface) != NULL && procutil_iface_name(arg, tap) != 0)) {
         fprintf(stderr, "no such network interface: %s\n", arg);
         return -1;
     }
+    if (t->iface)     t->iface     = iface;
+    if (t->tap_iface) t->tap_iface = tap;
     if ((arg = t->disk) != NULL && !(t->disk = intp_disk_name(arg))) {
         fprintf(stderr, "no such block device: %s\n", arg);
         return -1;
@@ -185,6 +193,39 @@ static int parse_force(const char *spec, force_spec_t *out)
     out->metric[mlen] = '\0';
     snprintf(out->backend, sizeof(out->backend), "%s", colon + 1);
     return 0;
+}
+
+#define MAX_CHOICES 16
+
+/* What --force-backend and --disable-metric say. */
+typedef struct {
+    force_spec_t forces[MAX_CHOICES];
+    char         disabled[MAX_CHOICES][16];
+    int          n_forces, n_disabled;
+} choices_t;
+
+/* Probe and select a backend for each metric. */
+static void choose_all(metric_t **all, int n, const choices_t *c)
+{
+    for (int i = 0; i < n; i++) {
+        metric_t   *m      = all[i];
+        const char *forced = NULL;
+        int is_disabled = 0;
+
+        for (int j = 0; j < c->n_disabled && !is_disabled; j++)
+            is_disabled = strcmp(c->disabled[j], m->metric_name) == 0;
+        if (is_disabled) { m->active = NULL; continue; }
+
+        for (int j = 0; j < c->n_forces && !forced; j++)
+            if (strcmp(c->forces[j].metric, m->metric_name) == 0)
+                forced = c->forces[j].backend;
+        if (forced && metric_force_backend(m, forced) == 0) continue;
+        if (forced)
+            fprintf(stderr,
+                    "warning: --force-backend %s:%s failed (probe rejected)\n",
+                    m->metric_name, forced);
+        metric_select_backend(m);
+    }
 }
 
 static const char *metric_order_names[] = {
@@ -244,8 +285,8 @@ static void emit_header_tsv(FILE *out, int want_portable)
             fprintf(out, "# cpu normalization: cgroup, %.2f CPUs\n",
                     procutil_cgroup_cpu_capacity(t->cgroup_path));
         else
-            fprintf(out, "# cpu normalization: online, %ld CPUs\n",
-                    sysconf(_SC_NPROCESSORS_ONLN));
+            fprintf(out, "# cpu normalization: online, %d CPUs\n",
+                    procutil_online_cpus());
     }
     if (want_portable)
         fprintf(out, "# portable metrics (C26 / DESIGN §10; SEPARATE benchmark): "
@@ -318,6 +359,27 @@ static void emit_prometheus(FILE *out, metric_sample_t samples[7],
     }
 }
 
+/* Open the selected backend of each metric, and choose and open one for each
+ * of the portable ones. Returns whether there is any. */
+static int open_all(metric_t **all, int n, metric_t **port, int n_port)
+{
+    int any_ok = 0;
+
+    for (int i = 0; i < n; i++)
+        if (all[i]->active && metric_init(all[i]) == 0) any_ok = 1;
+    for (int i = 0; i < n_port; i++) {
+        metric_select_backend(port[i]);
+        if (port[i]->active && metric_init(port[i]) == 0) any_ok = 1;
+    }
+    return any_ok;
+}
+
+static void close_all(metric_t **all, int n, metric_t **port, int n_port)
+{
+    for (int i = 0; i < n; i++)      metric_cleanup(all[i]);
+    for (int i = 0; i < n_port; i++) metric_cleanup(port[i]);
+}
+
 static void timespec_add_sec(struct timespec *ts, double secs)
 {
     long whole = (long)secs;
@@ -340,6 +402,48 @@ static void next_wake(struct timespec *wake, const struct timespec *now,
     double late = (double)(now->tv_sec - wake->tv_sec)
                 + (double)(now->tv_nsec - wake->tv_nsec) / 1.0e9;
     timespec_add_sec(wake, (floor(late / interval_sec + 0.5) + 1) * interval_sec);
+}
+
+/* A metric that was opened again, or a reading that was held up, has its
+ * baseline at the end of this sample, whose readings started at `began`. Leave
+ * at least half an interval until the next one: over next to no time a metric
+ * reads 0 or its maximum. Readings that always take long are no reason to:
+ * those of the next sample come as late (D45). */
+static void leave_time(struct timespec *wake, double interval_sec, double began)
+{
+    static double took;                 /* what the last readings took */
+    double now    = intp_now();
+    double before = intp_was_reopened() ? 0.0 : took;
+    double left   = (double)wake->tv_sec + (double)wake->tv_nsec / 1.0e9 - now;
+
+    took = now - began;
+    if (left <= 0.0 || left + before < interval_sec / 2)
+        timespec_add_sec(wake, (floor((interval_sec / 2 - left) / interval_sec) + 1)
+                               * interval_sec);
+}
+
+/* See which processes of the target have ended, and say when none is left,
+ * once: what is measured from then on is nothing. Another program can get the
+ * ID of one that is gone, so the backends get one that no process has. */
+static void look_at_target(intp_target_t *t)
+{
+    static int n_ended;
+    int gone = 0;
+
+    if (t->cgroup_path) return;
+    for (int i = 0; i < t->n_pids; i++)
+        if (t->pids[i] != INTP_NO_PID && kill(t->pids[i], 0) != 0 &&
+            errno == ESRCH) {
+            t->pids[i] = INTP_NO_PID;
+            gone = 1;
+        }
+    if (gone) intp_target_set(t);
+    if (n_ended == t->n_pids) return;
+    while (n_ended < t->n_pids && procutil_process_has_ended(t->pids[n_ended]))
+        n_ended++;
+    if (n_ended == t->n_pids)
+        fprintf(stderr, "warning: the target has ended; what starts later is not "
+                        "measured (--cgroup follows a service that restarts)\n");
 }
 
 /* Read every metric, in the order of the output. metric_read fills UNAVAILABLE
@@ -372,11 +476,8 @@ int main(int argc, char *argv[])
     const char *pids       = NULL;        /* --pids and --comm */
     const char *comm       = NULL;
 
-    force_spec_t forces[16];
-    int n_forces = 0;
-
-    char disabled[16][16];
-    int n_disabled = 0;
+    choices_t choices;
+    memset(&choices, 0, sizeof(choices));
 
     enum { OPT_PIDS = 1000, OPT_COMM, OPT_CGROUP, OPT_INTERVAL, OPT_DURATION,
            OPT_OUTPUT, OPT_HEADER, OPT_NO_HEADER, OPT_FORCE, OPT_DISABLE,
@@ -437,20 +538,18 @@ int main(int argc, char *argv[])
         case OPT_HEADER:    want_header = 1; break;
         case OPT_NO_HEADER: want_header = 0; break;
         case OPT_FORCE:
-            if (n_forces < (int)(sizeof(forces)/sizeof(forces[0])) &&
-                parse_force(optarg, &forces[n_forces]) == 0) {
-                n_forces++;
+            if (choices.n_forces < MAX_CHOICES &&
+                parse_force(optarg, &choices.forces[choices.n_forces]) == 0) {
+                choices.n_forces++;
             } else {
                 fprintf(stderr, "bad --force-backend spec: %s\n", optarg);
                 return 1;
             }
             break;
         case OPT_DISABLE:
-            if (n_disabled < (int)(sizeof(disabled)/sizeof(disabled[0]))) {
-                snprintf(disabled[n_disabled], sizeof(disabled[n_disabled]),
-                         "%s", optarg);
-                n_disabled++;
-            }
+            if (choices.n_disabled < MAX_CHOICES)
+                snprintf(choices.disabled[choices.n_disabled++],
+                         sizeof(choices.disabled[0]), "%s", optarg);
             break;
         case OPT_LIST:        list_backends = 1; break;
         case OPT_PORTABLE:    want_portable = 1; break;
@@ -485,45 +584,18 @@ int main(int argc, char *argv[])
 
     if (bind_target(&target, pids, comm) != 0) return 1;
     intp_target_set(&target);
+    ino_t cgroup = intp_target_cgroup();
     setvbuf(stdout, NULL, _IOLBF, 0);
 
     system_capabilities_t caps;
     detect_all(&caps);
 
-    /* Probe and select backends per metric, applying --disable and --force. */
     int n_metrics;
     metric_t **all = intp_all_metrics(&n_metrics);
-
-    for (int i = 0; i < n_metrics; i++) {
-        metric_t *m = all[i];
-
-        int is_disabled = 0;
-        for (int j = 0; j < n_disabled; j++) {
-            if (strcmp(disabled[j], m->metric_name) == 0) { is_disabled = 1; break; }
-        }
-        if (is_disabled) { m->active = NULL; continue; }
-
-        const char *forced = NULL;
-        for (int j = 0; j < n_forces; j++) {
-            if (strcmp(forces[j].metric, m->metric_name) == 0) {
-                forced = forces[j].backend;
-                break;
-            }
-        }
-        if (forced) {
-            if (metric_force_backend(m, forced) != 0) {
-                fprintf(stderr,
-                        "warning: --force-backend %s:%s failed (probe rejected)\n",
-                        m->metric_name, forced);
-                metric_select_backend(m);
-            }
-        } else {
-            metric_select_backend(m);
-        }
-    }
+    choose_all(all, n_metrics, &choices);
 
     if (list_backends) {
-        print_capabilities(&caps, stdout);
+        print_capabilities(&caps, "V2.1 (" INTP_VERSION ")", stdout);
         printf("\n# selected backends:\n");
         for (int i = 0; i < n_metrics; i++) {
             metric_t *m = all[i];
@@ -547,30 +619,34 @@ int main(int argc, char *argv[])
         return 0;
     }
 
-    /* Init each selected backend. */
+    /* The 8 portable and regime metrics (--portable-metrics, C26) are a SEPARATE
+     * list from the canonical 7, so the fingerprint path is unchanged when the
+     * flag is off. A metric that probes/inits to nothing reads "--". */
+    int n_port = 0;
+    metric_t **port = want_portable ? intp_portable_metrics(&n_port) : NULL;
+
     raise_fd_limit();
-    int any_ok = 0;
-    for (int i = 0; i < n_metrics; i++) {
-        metric_t *m = all[i];
-        if (!m->active) continue;
-        if (metric_init(m) == 0) any_ok = 1;
+    int any_ok = open_all(all, n_metrics, port, n_port);
+
+    /* To open the counters takes a while, and a service may restart just then.
+     * What was opened is of the old cgroup, or was chosen while there was none,
+     * for the whole host: start over with the new one. Not without end: one that
+     * cannot start may be restarted all the time (D45). */
+    for (int i = 0; target.cgroup_path && intp_target_cgroup() != cgroup; i++) {
+        close_all(all, n_metrics, port, n_port);
+        if (i == 4 || intp_target_set_cgroup(&target, target.cgroup_path) != 0) {
+            fprintf(stderr, "the cgroup went away while its counters were "
+                            "opened: %s\n", target.cgroup_path);
+            return 1;
+        }
+        intp_target_set(&target);
+        cgroup = intp_target_cgroup();
+        choose_all(all, n_metrics, &choices);
+        any_ok = open_all(all, n_metrics, port, n_port);
     }
     if (!any_ok) {
         fprintf(stderr, "no metric backend could be initialized\n");
         return 1;
-    }
-
-    /* Probe + init the 8 portable and regime metrics (--portable-metrics, C26). A
-     * SEPARATE list from the canonical 7 so the fingerprint path is unchanged
-     * when the flag is off. A metric that probes/inits to nothing reads "--". */
-    int n_port = 0;
-    metric_t **port = NULL;
-    if (want_portable) {
-        port = intp_portable_metrics(&n_port);
-        for (int i = 0; i < n_port; i++) {
-            metric_select_backend(port[i]);
-            if (port[i]->active) metric_init(port[i]);
-        }
     }
 
     signal(SIGINT,  on_signal);
@@ -585,18 +661,21 @@ int main(int argc, char *argv[])
     }
     if (is_tsv && want_header) emit_header_tsv(stdout, want_portable);
 
+    intp_print_caveats(stderr, all, n_metrics, port, n_port);
+
     metric_sample_t samples[7];
     metric_sample_t port_samples[INTP_N_PORTABLE];
     struct timespec start, wake;
-    clock_gettime(CLOCK_MONOTONIC, &start);
-    wake = start;
-    timespec_add_sec(&wake, interval_sec);
 
     /* Start the first interval now, for every metric at once. A backend takes
      * its baseline when it starts, but opening the counters of a process with
      * many threads takes a while: the first sample covered more than an
-     * interval, and read high (D34). The values read here are discarded. */
+     * interval, and read high (D34). The values read here are discarded. The
+     * readings can take a while themselves, so the interval starts after them. */
     read_all(all, n_metrics, samples, port, n_port, port_samples);
+    clock_gettime(CLOCK_MONOTONIC, &start);
+    wake = start;
+    timespec_add_sec(&wake, interval_sec);
 
     while (g_running) {
         if (clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &wake, NULL) != 0) {
@@ -609,7 +688,10 @@ int main(int argc, char *argv[])
         double t = (double)(now.tv_sec - start.tv_sec)
                  + (double)(now.tv_nsec - start.tv_nsec) / 1.0e9;
 
+        double began = intp_now();
         read_all(all, n_metrics, samples, port, n_port, port_samples);
+        look_at_target(&target);
+        leave_time(&wake, interval_sec, began);
 
         if (is_tsv)  emit_tsv(stdout, samples, port_samples, n_port);
         if (is_json) emit_json(stdout, samples, t, port_samples, n_port);
@@ -618,7 +700,6 @@ int main(int argc, char *argv[])
         if (duration_sec > 0 && t >= duration_sec) break;
     }
 
-    for (int i = 0; i < n_metrics; i++) metric_cleanup(all[i]);
-    for (int i = 0; i < n_port; i++)    metric_cleanup(port[i]);
+    close_all(all, n_metrics, port, n_port);
     return 0;
 }

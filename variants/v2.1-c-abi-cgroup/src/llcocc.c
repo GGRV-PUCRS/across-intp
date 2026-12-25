@@ -11,32 +11,31 @@
  * value when at least perf is available.
  */
 
-#include "backend.h"
-#include "detect.h"
-#include "resctrl.h"
-
+#include <errno.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
 
-extern double intp_llcmr_last_value(void);  /* defined in llcmr.c */
-
+#include "backend.h"
+#include "detect.h"
+#include "resctrl.h"
 
 static struct {
-    int   valid;
-    char  group[64];
-    long  llc_size_bytes;
+    int valid;
+    struct resctrl_event occupancy;
+    long llc_size_bytes;
 } st;
 
 static long resolve_llc_bytes(void)
 {
     const intp_target_t *t = intp_target_get();
+
     if (t && t->llc_size_bytes_override > 0) return t->llc_size_bytes_override;
-    /* The occupancy is a sum over every L3 domain, so the capacity is the sum
-     * over every L3. This used to be the L3 of CPU 0 times the sockets, but a
-     * socket of an AMD EPYC has several (D34). */
+
+    /* The occupancy is a sum over every L3 domain, so the capacity is the
+     * sum over every L3: a socket of an AMD EPYC has several (D34). */
     return detect_cached()->llc_size_bytes;
 }
 
@@ -45,27 +44,41 @@ static long resolve_llc_bytes(void)
 static int resctrl_probe(void)
 {
     const system_capabilities_t *c = detect_cached();
+
     if (!c->resctrl_usable) return -1;
     if (!c->has_rdt_cmt && !c->has_amd_qos && !c->has_arm_mpam) return -1;
     if (resolve_llc_bytes() <= 0) return -1;
     return 0;
 }
 
+/* What the lines of the target take in every L3 cache. */
+static int read_occupancy(unsigned long long *bytes)
+{
+    double per_sec; /* of no meaning for an occupancy */
+
+    return resctrl_read_event("llc_occupancy", &st.occupancy, 0, 1, bytes,
+                              &per_sec) < 0
+               ? -1
+               : 0;
+}
+
 static int resctrl_init_(void)
 {
-    /* Same logic as mbw.c: scoped mon_group when --pid is set, root group
-     * otherwise, so co-runners are visible when the profiler runs system-wide. */
-    /* Share the per-target mon_group with mbw.c (D12): both read the same
-     * RMID's mon_data, and a cgroup/PID target's tasks can be in only one
-     * RMID, so a private group would steal them from mbw (or vice versa). */
+    /* Share the per-target mon_groups with the mbw backend: both read
+     * the same RMIDs' mon_data (llc_occupancy here, mbm_total_bytes
+     * there), and a cgroup/PID target's tasks can be in only one RMID,
+     * so a private group would steal them from mbw (or vice versa). */
     const intp_target_t *t = intp_target_get();
+    unsigned long long b;
+
     if (resctrl_target_group_acquire(t ? t->pids : NULL,
-                                     t ? (size_t)t->n_pids : 0,
-                                     t ? t->cgroup_path : NULL,
-                                     st.group, sizeof(st.group)) != 0)
+                                     t ? (size_t)t->n_pids : 0, 0,
+                                     t ? t->cgroup_path : NULL) != 0)
         return -1;
-    long b = resctrl_read_llc_occupancy(st.group);
-    if (b < 0) { resctrl_target_group_release(); return -1; }
+    if (read_occupancy(&b) != 0) {
+        resctrl_target_group_release();
+        return -1;
+    }
     st.llc_size_bytes = resolve_llc_bytes();
     st.valid = 1;
     return 0;
@@ -75,24 +88,31 @@ static int resctrl_read_(metric_sample_t *out, double interval_sec)
 {
     (void)interval_sec;
     if (!st.valid || st.llc_size_bytes <= 0) return -1;
-    /* Re-sync the mon_group with the cgroup's live members. */
-    if (resctrl_target_group_rescan(intp_target_get()->cgroup_path) != 0)
+
+    /* Re-sync the shared mon_groups with the target's live members (no-op
+     * for the whole host). The lines that a thread brought in outside the
+     * group are not in its occupancy. */
+    int held = resctrl_target_group_rescan(&st.occupancy);
+    unsigned long long b;
+
+    if (read_occupancy(&b) != 0 || st.occupancy.counting == 0 || held != 0)
         return -1;
-    long b = resctrl_read_llc_occupancy(st.group);
-    if (b < 0) return -1;
+
     double v = (double)b / (double)st.llc_size_bytes * 100.0;
-    if (v < 0.0)  v = 0.0;
+
+    if (v < 0.0) v = 0.0;
     if (v > 99.0) v = 99.0;
-    out->value      = v;
-    out->status     = METRIC_STATUS_OK;
+    out->value = v;
+    out->status = METRIC_STATUS_OK;
     out->backend_id = "resctrl";
-    out->note       = NULL;
+    out->note = NULL;
     return 0;
 }
 
 static void resctrl_cleanup_(void)
 {
     if (st.valid) {
+        resctrl_event_free(&st.occupancy);
         resctrl_target_group_release();
         st.valid = 0;
     }
@@ -102,30 +122,46 @@ static void resctrl_cleanup_(void)
 
 static int proxy_probe(void)
 {
-    /* Proxy is usable when llcmr's primary backend is. We avoid reaching
-     * into llcmr's probe directly; instead we require perf availability,
-     * which is necessary for any miss-ratio backend. */
+    /* Proxy is usable when llcmr's primary backend is. We avoid
+     * reaching into llcmr's probe directly; instead we require perf
+     * availability, which is necessary for any miss-ratio backend. */
     const system_capabilities_t *c = detect_cached();
+
     return c->perf_usable ? 0 : -1;
 }
 
-static int proxy_init(void) { return 0; }
+static int proxy_init(void)
+{
+    /* The proxy has nothing to repeat unless llcmr opened perf counters.
+     * It initialises first (metric order). */
+    if (metric_llcmr()->active) return 0;
+    errno = ENODATA;
+    return -1;
+}
 
+/* Repeats the llcmr value read earlier in the same sample (llcmr comes
+ * before llcocc in the metric order). The proxy used to read the counters of
+ * llcmr a second time and consume their deltas, so it measured only the
+ * microseconds since llcmr had read them (D29). */
 static int proxy_read(metric_sample_t *out, double interval_sec)
 {
     (void)interval_sec;
-    double miss = intp_llcmr_last_value();
+
+    double miss = metric_llcmr()->last;
+
     if (isnan(miss)) return -1;
-    if (miss < 0.0)  miss = 0.0;
+    if (miss < 0.0) miss = 0.0;
     if (miss > 99.0) miss = 99.0;
-    out->value      = miss;
-    out->status     = METRIC_STATUS_PROXY;
+    out->value = miss;
+    out->status = METRIC_STATUS_PROXY;
     out->backend_id = "proxy_from_miss_ratio";
-    out->note       = "directional_only";
+    out->note = "directional_only";
     return 0;
 }
 
-static void proxy_cleanup(void) { }
+static void proxy_cleanup(void)
+{
+}
 
 static backend_t b_resctrl = {
     .backend_id  = "resctrl",
@@ -136,9 +172,10 @@ static backend_t b_resctrl = {
 
 static backend_t b_proxy = {
     .backend_id  = "proxy_from_miss_ratio",
+    .note        = "repeats llcmr, it is not the occupancy of the cache",
     .description = "directional-only proxy: llcmr percentage",
     .probe = proxy_probe, .init = proxy_init,
-    .read  = proxy_read,   .cleanup = proxy_cleanup,
+    .read  = proxy_read, .cleanup = proxy_cleanup,
 };
 
 static metric_t m = {

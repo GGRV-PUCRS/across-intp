@@ -5,15 +5,17 @@ SCRIPTS := scripts/netp.bt scripts/nets.bt scripts/blk.bt scripts/cpu.bt scripts
 
 BPFTRACE ?= bpftrace
 
-.PHONY: all validate deps test test-scripts test-format clean help
+.PHONY: all validate deps test test-scripts test-format test-orchestrator \
+	test-live clean help
 
 all: validate
 
 help:
 	@echo "V3.1 bpftrace targets:"
 	@echo "  make deps          check bpftrace, BTF, resctrl availability"
-	@echo "  make validate      dry-run compile every .bt script (bpftrace -d ast)"
-	@echo "  make test          run validation + output format tests"
+	@echo "  make validate      dry-run compile every .bt script"
+	@echo "  make test          run validation + output format + orchestrator tests"
+	@echo "  make test-live     run V3.1 for some seconds (root)"
 	@echo "  make clean         remove temp files"
 
 # Dry-run compilation check for each bpftrace script.
@@ -27,7 +29,7 @@ deps:
 	@command -v python3 >/dev/null 2>&1 || { echo "python3 not installed"; exit 1; }
 	@echo "Dependencies OK"
 
-test: test-scripts test-format
+test: test-scripts test-format test-orchestrator
 
 test-scripts:
 	@bash tests/validate-scripts.sh $(BPFTRACE) $(SCRIPTS)
@@ -35,8 +37,12 @@ test-scripts:
 test-format:
 	@bash tests/test-output-format.sh
 
+test-orchestrator:
+	@python3 -B tests/test_orchestrator.py
+
+test-live:
+	@bash tests/test-live.sh
+
 clean:
 	@rm -rf /tmp/intp-bpftrace-* 2>/dev/null || true
-	@[ -d /sys/fs/resctrl/mon_groups/intp-v3.1 ] && \
-		rmdir /sys/fs/resctrl/mon_groups/intp-v3.1 2>/dev/null || true
-	@echo "Cleaned temporary files and resctrl mon_groups"
+	@echo "Cleaned temporary files"

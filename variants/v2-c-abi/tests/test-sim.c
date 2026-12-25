@@ -2,8 +2,9 @@
  * test-sim.c -- the backends on simulated /proc and /sys files.
  *
  * Each case is a defect that needs a host the build machine is not: many
- * disks, an interface that goes away, a cgroup that is created again. All of
- * them were found by a load test of intp and ported from its 0.11.0 (D34).
+ * disks, many interfaces, the statistics of a partition. All of them were
+ * found by a load test of intp and ported from its 0.11.0 (D34).
+ * test-proc-counters.c has the rest of what is read from these files.
  */
 
 #include "backend.h"
@@ -13,7 +14,6 @@
 #include "sandbox.h"
 
 #include <math.h>
-#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -75,6 +75,8 @@ static void put_diskstats(unsigned sda, unsigned sdb)
 
 static int test_many_disks(void)
 {
+    /* The host can have an sda of its own, with other counters. */
+    ASSERT(sandbox_dir("/sys/class/block") == 0);
     ASSERT(sandbox_file("/proc/diskstats", "") == 0);
     put_diskstats(1000, 5000);
     metric_t *m = start(metric_blk(), "diskstats");
@@ -96,11 +98,14 @@ static int test_many_disks(void)
     put_diskstats(1900, 5300);
     ASSERT(near(sample(m), 10.0));
 
-    /* Its line is not there for a while. */
+    /* Its line is not there for a while. What it counted meanwhile cannot be
+     * told from what it had counted before. */
     ASSERT(sandbox_write("/proc/diskstats",
                          "8 0 sda 1 0 2 3 4 0 5 6 0 1900 7 0 0 0 0\n") == 0);
     ASSERT(isnan(sample(m)));
     put_diskstats(1900, 5900);
+    ASSERT(isnan(sample(m)));
+    put_diskstats(1900, 6200);
     ASSERT(near(sample(m), 30.0));
     return 0;
 }
@@ -169,67 +174,10 @@ static int test_partition(void)
     out_of_files(1);
     ASSERT(isnan(sample(m)));
     out_of_files(0);
+    /* The 3 have ended, after 700 ms in all. */
     ASSERT(sandbox_write("/tmp/dev/sda/sda1/stat",
-                         "1 0 2 3 4 0 5 6 0 1500 7\n") == 0);
+                         "4 0 2 703 4 0 5 6 0 1500 707\n") == 0);
     ASSERT(near(sample(m), 15.0));
-    return 0;
-}
-
-/* Two processes, in place of two that run. */
-static pid_t busy, idle;
-
-static int put_processes(unsigned long total, unsigned long busy_used,
-                         unsigned long idle_used)
-{
-    char path[64], text[256];
-    const pid_t p[2] = { busy, idle };
-    const unsigned long used[2] = { busy_used, idle_used };
-    snprintf(text, sizeof(text), "cpu  %lu 0 0 0 0 0 0 0 0 0\n", total);
-    ASSERT(sandbox_write("/proc/stat", text) == 0);
-    for (int i = 0; i < 2; i++) {
-        snprintf(path, sizeof(path), "/proc/%d/stat", (int)p[i]);
-        snprintf(text, sizeof(text), "%d (x) S 1 1 1 0 -1 0 0 0 0 0 %lu 0 0 0\n",
-                 (int)p[i], used[i]);
-        if (used[i]) ASSERT(sandbox_write(path, text) == 0);
-        else         umount2(path, MNT_DETACH);
-    }
-    return 0;
-}
-
-/* One process of a list ends: the CPU time of the others still counts. */
-static int test_process_ends(void)
-{
-    char path[64];
-    busy = sandbox_process(0);
-    idle = sandbox_process(0);
-    ASSERT(busy > 0 && idle > 0 && sandbox_file("/proc/stat", "") == 0);
-    snprintf(path, sizeof(path), "/proc/%d/stat", (int)busy);
-    ASSERT(sandbox_file(path, "") == 0);
-    snprintf(path, sizeof(path), "/proc/%d/stat", (int)idle);
-    ASSERT(sandbox_file(path, "") == 0);
-
-    intp_target_t t = { .pids = { idle, busy }, .n_pids = 2 };
-    intp_target_set(&t);
-    ASSERT(put_processes(10000, 500, 4000) == 0);
-    metric_t *m = start(metric_cpu(), "procfs_pid");
-    ASSERT(m != NULL);
-    ASSERT(put_processes(11000, 700, 4100) == 0);
-    ASSERT(near(sample(m), 30.0));
-
-    /* The total cannot be read once: the next sample has the CPU time of the
-     * processes since the last one, not only the last part of it (D35). */
-    ASSERT(put_processes(12000, 1000, 4100) == 0);
-    ASSERT(sandbox_write("/proc/stat", "") == 0);
-    ASSERT(isnan(sample(m)));
-    ASSERT(put_processes(13000, 1000, 4500) == 0);
-    ASSERT(near(sample(m), 35.0));
-
-    kill(idle, SIGKILL);
-    waitpid(idle, NULL, 0);
-    ASSERT(put_processes(14000, 1250, 0) == 0);
-    ASSERT(near(sample(m), 25.0));
-    ASSERT(put_processes(15000, 1450, 0) == 0);
-    ASSERT(near(sample(m), 20.0));
     return 0;
 }
 
@@ -239,7 +187,6 @@ int main(void)
         { "many disks", test_many_disks },
         { "many interfaces", test_many_interfaces },
         { "partition", test_partition },
-        { "process that ends", test_process_ends },
     };
     int n = (int)(sizeof(cases) / sizeof(cases[0])), skipped = 0;
     for (int i = 0; i < n; i++) {

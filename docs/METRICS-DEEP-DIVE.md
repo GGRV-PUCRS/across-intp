@@ -278,10 +278,10 @@ the most portable of the seven.
 
 ### Known limitations
 
-- ARM `PERF_COUNT_HW_CACHE_LL` is mapped on Neoverse but returns 0 on
-  many Cortex designs; that is why C-ABI/ebpf-ring add a vendor-specific
-  `perf_raw` fallback (Intel `0x412E/0x4F2E`, AMD `0x06/0x04`,
-  ARM `0x37/0x32`).
+- The kernel may not map `PERF_COUNT_HW_CACHE_LL`. The variants then take its
+  generic cache events. On AMD those are of the L2, and on ARM designs without
+  last-level events of the L1, so `llcmr` is `degraded` there and a note says so
+  (D45). On Intel, v2 and v2.1 also have the raw codes (`0x412E/0x4F2E`).
 
 ---
 

@@ -32,6 +32,8 @@ keeping the canonical 7 intact.
 - `plot/plot-intp-bench.py` -- reproduces the figures.
 - `analyze-faithfulness.py` -- adjudicates the canonical 7 metrics vs `groundtruth.tsv` (W4).
 - `analyze-portable.py` -- adjudicates the VM-portable metrics (the `--portable-metrics` benchmark) vs ground truth.
+- `analyze-article-text.py` -- numbers of the JSA article's text that come straight from the archive, not from a figure or table.
+- `cause-tests/README.md` -- tests for the causes of differences in the campaign, with their readings; `analyze-cause-tests.py` prints the numbers.
 - `hibench/README.md` -- Track B (HiBench Spark subset) for fidelity checks.
 - `findings/README.md` -- canonical index of benchmark findings and diagnoses.
 
