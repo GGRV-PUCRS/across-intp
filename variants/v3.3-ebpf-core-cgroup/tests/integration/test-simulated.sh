@@ -151,6 +151,12 @@ $(cat "$out")"
 $(cat "$out")"
 }
 
+# The time of all requests of the disks until now, in ms.
+disk_ms()
+{
+    awk 'FILENAME !~ /\/(loop|dm-|md)/ { ms += $11 } END { print ms + 0 }' /sys/block/*/stat
+}
+
 # The requests of a loop device show up again at the disk below it. They are the
 # work of who sent them, but the host has them twice. Here the file of the device
 # is in memory, so that no disk is busy.
@@ -169,10 +175,22 @@ while True:
     run --no-resctrl --cgroup "$CG/disk"
     between 3 50 100 || fail "blk of a cgroup that reads from a loop device:
 $(cat "$out")"
-    run --no-resctrl
-    # One low sample is enough, since another program can use a disk for a moment.
-    # The requests of the loop device would be in every sample.
-    { between 3 0 100 && ! between 3 41 100; } || fail "blk of the host, with the requests of a loop device:
+    # The host has the requests of its disks, which other programs use too: not
+    # more time than the kernel counts there. Those of the loop device would fill
+    # every sample. Disks in use would hide that, so wait for them to be free.
+    local before disks
+    for _ in 1 2 3 4 5; do
+        before=$(disk_ms)
+        run --no-resctrl
+        disks=$(($(disk_ms) - before))
+        [ $disks -ge 400 ] || break
+    done
+    [ $disks -lt 400 ] || echo "note: the disks are in use, a loop device would not show in blk of the host"
+    awk -v disks=$disks '
+        $3 !~ /^[0-9]+$/ { bad = 1 }
+        { blk += $3 * 5 }   # ms in half a second
+        END { exit bad || NR < 3 || blk > disks + 800 }' "$out" ||
+        fail "blk of the host, with the requests of a loop device ($disks ms at the disks):
 $(cat "$out")"
 }
 
