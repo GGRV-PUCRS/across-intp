@@ -53,6 +53,7 @@ struct perfev_set {
     /* What perfev_set_outdated() goes by. */
     bool per_cpu;
     bool steady;        /* their times do not stand still for long */
+    bool stops_count;   /* what happens while they do is not counted */
     char *online;       /* the CPUs that were there, or NULL if unknown */
     double slept;       /* how long (s) the machine had been suspended */
 };

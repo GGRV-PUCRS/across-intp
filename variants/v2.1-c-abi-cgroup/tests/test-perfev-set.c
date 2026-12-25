@@ -709,6 +709,11 @@ static void test_cpus_changed(void)
         INTP_EXPECT(!perfev_set_outdated(&s));
         count(0, 0, 5, 5);
         if (whole) INTP_EXPECT(perfev_set_outdated(&s));
+        /* It goes on, but did not count, as on some kernels. */
+        count(0, 0, 6, 6);
+        s.stops_count = true;
+        INTP_EXPECT(perfev_set_outdated(&s) == (whole != 0));
+        s.stops_count = false;
         close(wr[0]);
         s.v[1].stood = 0;
 

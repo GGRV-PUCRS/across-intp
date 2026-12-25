@@ -26,6 +26,7 @@
 #include <string.h>
 #include <sys/ioctl.h>
 #include <sys/syscall.h>
+#include <sys/utsname.h>
 #include <unistd.h>
 
 #define ASSERT(cond)                                                    \
@@ -70,6 +71,9 @@ static int (*refuse)(pid_t pid, int cpu);    /* errno for an event, or 0 */
 static int   read_fails_on_cpu = -1;
 static int   no_ll_events;                   /* the kernel has none for the CPU */
 static double share = 1;                     /* of the time that events count */
+static double behind;                        /* s, that the times of the events
+                                              * lose in each one, but go on */
+static const char *kernel;                   /* that uname() names, or NULL */
 uid_t geteuid(void) { return 0; }
 
 long syscall(long number, ...)
@@ -107,6 +111,15 @@ int ioctl(int fd, unsigned long request, ...)
     return -1;
 }
 
+int uname(struct utsname *u)
+{
+    static int (*next)(struct utsname *);
+    if (!next) *(void **)&next = dlsym(RTLD_NEXT, "uname");
+    int rc = next(u);
+    if (rc == 0 && kernel) snprintf(u->release, sizeof(u->release), "%s", kernel);
+    return rc;
+}
+
 int close(int fd)
 {
     static int (*next)(int);
@@ -121,6 +134,7 @@ ssize_t read(int fd, void *buf, size_t n)
     if (!next) *(void **)&next = dlsym(RTLD_NEXT, "read");
     if (fd < 0 || fd >= MAX_FD || !ev[fd].open) return next(fd, buf, n);
     if (ev[fd].cpu >= 0 && ev[fd].cpu == read_fails_on_cpu) return 0;
+    if (behind) { ev[fd].enabled += 1000; ev[fd].running += 1000; }
     uint64_t r[3] = { ev[fd].value, ev[fd].enabled, ev[fd].running };
     if (n > sizeof(r)) n = sizeof(r);
     memcpy(buf, r, n);
@@ -168,8 +182,8 @@ static void pass(void)
 {
     clock_sec += 1;
     for (int i = 0; i < MAX_FD; i++) {
-        ev[i].enabled += 1000000000;
-        ev[i].running += (uint64_t)(share * 1e9);
+        ev[i].enabled += (uint64_t)((1 - behind) * 1e9);
+        ev[i].running += (uint64_t)((1 - behind) * share * 1e9);
     }
 }
 
@@ -750,6 +764,37 @@ static int test_uncore_read(void)
     return 0;
 }
 
+/* While any program counts a cgroup, the kernel stops the times of the counters
+ * of a CPU at each change from one cgroup to another. Linux 6.2 to 6.6.1 does
+ * not count the memory in the meantime: no value there, rather than one that is
+ * too low (D48). */
+static int check_behind(const char *release, int counts)
+{
+    kernel = release;
+    ASSERT(sandbox_dir(PMUS) == 0);
+    pmu("uncore_imc_0", "0,8\n", NULL, NULL);
+    ASSERT(on_intel() == 0);
+    intp_target_t t = { .mem_bw_max_bps_override = 64000000 };
+    intp_target_set(&t);
+    metric_t *bw = start(metric_mbw(), "perf_uncore_imc");
+    ASSERT(bw != NULL && n_open() == 4);
+    behind = 0.01;
+    for (int i = 0; i < 2; i++) {
+        count(0, 8, 250000, 250000);
+        double v = sample(bw);
+        ASSERT(counts ? fabs(v - 50.0) < 0.01 : isnan(v));
+    }
+    behind = 0;
+    count(0, 8, 250000, 250000);
+    ASSERT(fabs(sample(bw) - 50.0) < 0.01);
+    metric_cleanup(bw);
+    ASSERT(n_open() == 0);
+    return 0;
+}
+
+static int test_behind(void)      { return check_behind("7.0.0-44-generic", 1); }
+static int test_behind_6_5(void)  { return check_behind("6.5.0-45-generic", 0); }
+
 int main(void)
 {
     static const struct { const char *name; int (*fn)(void); } cases[] = {
@@ -757,6 +802,8 @@ int main(void)
         { "process target", test_process },
         { "every online CPU", test_every_online_cpu },
         { "uncore counters", test_uncore_read },
+        { "uncore counters next to a cgroup counter", test_behind },
+        { "the same on Linux 6.5", test_behind_6_5 },
         { "memory of AMD Zen 2", test_amd_rome },
         { "memory of AMD Zen 3", test_amd_milan },
         { "memory of AMD Zen 4", test_amd_genoa },

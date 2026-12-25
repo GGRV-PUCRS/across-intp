@@ -159,6 +159,7 @@ static int pu_adopt(int *fds, int n, const char *id, double beat_bytes)
     pu.encoding_note = NULL;
     pu.valid = 1;
     perfev_set_watch_cpus(&pu.set, true);
+    pu.set.stops_count = detect_cgroup_stops_uncore();
     return 0;
 }
 

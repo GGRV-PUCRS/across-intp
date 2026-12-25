@@ -60,6 +60,11 @@ bool detect_disk_time_late(void);
 /* Linux before 5.0 looks at each start and end of a request whether the disk
  * has any, for which some versions look at the wrong ones. */
 bool detect_disk_time_old(void);
+/* Whether the kernel can stop the counters of the memory controllers, and not
+ * only their times, while the CPU that reads them changes from one cgroup to
+ * another. Linux 6.2 to 6.6.1 does if any program counts a cgroup. Also true
+ * before 6.2, which stops neither. */
+bool detect_cgroup_stops_uncore(void);
 bool detect_nohz_full(void); /* CPUs without a clock tick while one task runs */
 bool detect_nohz_off(void);  /* a clock tick on idle CPUs, too */
 exec_env_t   detect_execution_environment(void);

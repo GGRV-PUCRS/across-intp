@@ -108,6 +108,11 @@ second profiler, so no published row changes. v0.3.0 has none of them: D39 and
 D42 fixed a part, and D45 the rest, with the corrections of intp 0.12.0. D45
 also corrects v3.1.
 
+All releases up to v0.3.0 have one more (D48). While another program counts a
+cgroup, `mbw` of the whole host can read too low in v2 and v2.1 on Linux 6.2 to
+6.6.1, and 0 where the hardware watchdog of the kernel is off. The campaigns had
+no such program, so no published row changes.
+
 ### SBAC-PAD 2026 paper
 
 DOI: [10.1109/SBAC-PAD70266.2026.00014](https://doi.org/10.1109/SBAC-PAD70266.2026.00014).
