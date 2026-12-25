@@ -1,6 +1,6 @@
 /*
- * test-target.c -- which processes --pids and --cgroup name, and that the
- * kernel side's list gets all of them.
+ * test-target.c -- which processes --pids and --cgroup name, that the kernel
+ * side's list gets all of them, and when the last one has ended.
  *
  * /proc and the cgroups are files of the test; this file stands in for the BPF
  * map, for kill() and for what the fork and free programs do to the map.
@@ -24,6 +24,9 @@ static int  n_map, map_size;
 static int  hidden;                     /* it runs, but /proc does not show it */
 static int  adds;                       /* updates so far */
 static void (*on_add)(int pid);         /* what happens right before one */
+static void (*on_next)(int pid);        /* ... before the one after it is asked */
+static void (*on_kill)(int pid);        /* ... before one looks whether it lives */
+static __u64 started;                   /* by the target, see the fork program */
 
 static int alive(int pid)
 {
@@ -35,6 +38,7 @@ static int alive(int pid)
 int kill(pid_t pid, int sig)
 {
     (void)sig;
+    if (on_kill) on_kill(pid);
     if (pid != hidden && (pid == 0 || alive(pid))) return 0;
     errno = pid == hidden ? EPERM : ESRCH;
     return -1;
@@ -71,6 +75,19 @@ int bpf_map_delete_elem(int fd, const void *key)
     return 0;
 }
 
+/* In the order of their IDs. The kernel starts over when `key` is gone. */
+int bpf_map_get_next_key(int fd, const void *key, void *next)
+{
+    unsigned pid = key ? *(const unsigned *)key : 0;
+    if (fd != MAP_FD || pid >= MAX_PID) abort();
+    if (on_next) on_next((int)pid);
+    pid = map[pid] ? pid + 1 : 0;
+    while (pid < MAX_PID && !map[pid]) pid++;
+    if (pid == MAX_PID) { errno = ENOENT; return -1; }
+    *(unsigned *)next = pid;
+    return 0;
+}
+
 /* Every process from `first` on, `n` of them, is in the map. */
 static int tracked(int first, int n)
 {
@@ -81,6 +98,18 @@ static int tracked(int first, int n)
 
 /* ---- files --------------------------------------------------------------- */
 
+/* 'Z' is one that has ended, and that nobody has waited for. The kernel shows no
+ * thread for one that it is about to drop. */
+static void set_state_of(int id, char state, int threads)
+{
+    char p[64];
+    snprintf(p, sizeof(p), "/proc/%d/stat", id);
+    put_file(p, "%d (x) %c 1 1 1 0 -1 0 0 0 0 0 0 0 0 0 20 0 %d 0 100 0 0\n", id,
+             state, threads);
+}
+
+static void set_state(int id, char state) { set_state_of(id, state, 1); }
+
 /* The process `pid`, or its thread `id`. */
 static void add_task(int id, int pid)
 {
@@ -89,6 +118,7 @@ static void add_task(int id, int pid)
     put_file(p, "%s", "");
     snprintf(p, sizeof(p), "/proc/%d/status", id);
     put_file(p, "Name:\tx\nTgid:\t%d\nPid:\t%d\n", pid, id);
+    set_state(id, 'S');
 }
 
 /* The thread `tid` of the process `pid` has started first, first + 1, ... */
@@ -128,7 +158,8 @@ static void start(void)
     n_map    = adds = 0;
     map_size = TARGET_MAX_PROCESSES;
     hidden   = -1;
-    on_add   = NULL;
+    on_add   = on_next = on_kill = NULL;
+    started  = 0;
 }
 
 /* first, first + 1, ... with a separator, in a buffer of its own */
@@ -176,8 +207,16 @@ static int do_follow(const char *a, const char *b)
     return target_follow(&t, MAP_FD);
 }
 
+static int do_see_end(const char *a, const char *b)
+{
+    (void)a, (void)b;
+    target_see_end(&t, MAP_FD, &started);
+    return t.ended;
+}
+
 static int set(const char *pids, const char *cgroup) { return hear(do_set, pids, cgroup); }
 static int follow(void) { return hear(do_follow, NULL, NULL); }
+static int has_ended(void) { return hear(do_see_end, NULL, NULL); }
 
 static int pids_are(int n, int first)
 {
@@ -309,6 +348,108 @@ static void test_follow(void)
     CHECK(follow() == -1 && strstr(said, "more than") != NULL);
 }
 
+/* A process of the target starts another one, and the kernel side sees it. */
+static void start_child(int pid, int child)
+{
+    add_children(pid, pid, child, 1);
+    map[child] = 1;
+    n_map++;
+    started++;
+}
+
+/* The kernel frees one that has ended. */
+static void free_task(int pid)
+{
+    end_task(pid);
+    map[pid] = 0;
+    n_map--;
+}
+
+/* 3000 starts one after 2000 has been looked at, and ends. */
+static void leave_one_behind(int pid)
+{
+    if (pid != 2000 || map[1500]) return;
+    start_child(3000, 1500);
+    set_state(3000, 'Z');
+}
+
+static void free_it(int pid)
+{
+    if (pid == 2000 && map[2000]) free_task(2000);
+}
+
+/* Another thread of 2000 has called exec(), and gets the ID of the first one. */
+static void finish_exec(int pid)
+{
+    static int looks;
+    if (pid == 2000 && ++looks == 2) set_state(2000, 'S');
+}
+
+/* The metrics of a target that has ended went on as 0 (D49). */
+static void test_end(void)
+{
+    start();
+    CHECK(set(NULL, NULL) == 0 && !has_ended());        /* the whole host */
+
+    add_task(1000, 1000);
+    add_task(2000, 2000);
+    CHECK(set("1000,2000", NULL) == 0 && follow() == 0);
+    CHECK(!has_ended() && !*said);
+    free_task(1000);
+    CHECK(!has_ended());
+
+    /* What a process has started is of the target after its end, too. */
+    start_child(2000, 3000);
+    set_state(2000, 'Z');
+    CHECK(!has_ended());
+    free_task(2000);
+    CHECK(!has_ended() && !*said);
+    set_state(3000, 'Z');
+    CHECK(has_ended() && strstr(said, "the target has ended") != NULL);
+
+    /* It stays so, and is said once: another one can get the ID. */
+    set_state(3000, 'S');
+    CHECK(has_ended() && !*said);
+
+    /* The last one is gone from the map as well. */
+    start();
+    add_task(1000, 1000);
+    CHECK(set("1000", NULL) == 0 && follow() == 0);
+    free_task(1000);
+    CHECK(has_ended() && *said);
+}
+
+/* The map changes while it is read. */
+static void test_end_in_between(void)
+{
+    start();
+    add_task(2000, 2000);
+    add_task(3000, 3000);
+    CHECK(set("2000,3000", NULL) == 0 && follow() == 0);
+    set_state(2000, 'Z');
+
+    /* The last process starts one, whose place in the map has been passed, and
+     * ends. Without a look at `started` nothing would seem to be left. */
+    on_next = leave_one_behind;
+    CHECK(!has_ended() && !*said && map[1500]);
+    on_next = NULL;
+    CHECK(!has_ended());
+
+    /* The kernel frees the one after which the next is asked for. */
+    set_state(1500, 'Z');
+    on_next = free_it;
+    CHECK(has_ended() && !map[2000]);
+
+    start();
+    add_task(2000, 2000);
+    CHECK(set("2000", NULL) == 0 && follow() == 0);
+    set_state_of(2000, 'X', 0);
+    on_kill = finish_exec;
+    CHECK(!has_ended());
+    set_state_of(2000, 'X', 0);
+    CHECK(has_ended());
+}
+
 /* The IDs of a container are not those that the BPF programs see. */
 static void test_other_namespace(void)
 {
@@ -327,6 +468,8 @@ int main(void)
     test_pid_list();
     test_cgroup();
     test_follow();
+    test_end();
+    test_end_in_between();
     test_other_namespace();
     target_free(&t);
     files_end();

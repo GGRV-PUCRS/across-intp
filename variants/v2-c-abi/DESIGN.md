@@ -202,7 +202,9 @@ and to the per-PID `cpu`/`llcmr` backends. A process that enters later counts
 only when one of them started it, and then in `llcmr`, `membw_est`, `mbw` and
 `llcocc` but not in `cpu` and `schedlat`, which read the listed processes. Up to
 4096 processes are taken. A target that does not exist, or a cgroup without a
-process, is an error (D34).
+process, is an error (D34). When all of the listed processes have ended, the
+metrics of the target have no value from the next sample on, also when what they
+started still runs (D49).
 
 mbw and llcocc follow the target at every sample: threads that somebody moved
 out of the mon_group are put back, and so are those that a member started right

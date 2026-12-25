@@ -175,7 +175,8 @@ eBPF-CORE fixes both halves:
 Inherited from ebpf-ring unchanged in machinery (its DESIGN.md §7.1 has
 the reasons):
 
-- `target_pids` static array, with the first 64 processes of the target.
+- `target_pids` static array, with the first 64 processes of the target, until
+  the next map has all of them (D49).
 - `descendant_tgids` hash map populated by:
   - `sched_process_fork` (`tp_btf`): processes that start after the
     attach, not threads.
@@ -184,6 +185,8 @@ the reasons):
     pre-existing fork tree from `/proc`.
 - `sched_process_free` (`tp_btf`) takes a TGID out when the kernel frees
   the process (D35).
+- `target_see_end()` looks after each sample whether a process in the map still
+  runs (D49).
 
 The same list goes to the cache counters and to resctrl, so that all metrics of
 the target are of the same processes (D45). A counter of a thread also counts

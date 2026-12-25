@@ -161,6 +161,12 @@ static void take_sample(struct run *r, intp_sample_t *s)
         s->mbw = h.mbm_bps / (double)r->caps.mem_bw_max_bps * 100.0;
         if (s->mbw > 99.0) s->mbw = 99.0;   /* as V0 does */
     }
+
+    /* When the target has ended since the last sample, these are the values of
+     * the time up to then. After that there is nothing to measure, and 0 is what
+     * a target at rest reads (D49). */
+    if (r->target.ended) sample_drop_target(s);
+    else                 programs_see_end(&r->programs, &r->target);
 }
 
 /* ------------------------------------------------------------------ main */
@@ -231,6 +237,7 @@ static int open_all(struct run *r)
     hw_read(&r->hw, &h);
     look_at_cpus(r);
     programs_read(p, &c);
+    programs_see_end(p, &r->target);
     return 0;
 }
 

@@ -197,8 +197,10 @@ receives read 0.
 
 The target is the list of `--pids` or the processes that `--cgroup` and
 the cgroups below it have at the start, up to 8192 (`common/target.c`). The
-static `target_pids` array gets the first 64 of them and
-`descendant_tgids` all of them. Real workloads almost never stay as a single TGID:
+static `target_pids` array gets the first 64 of them, until
+`descendant_tgids` has all: it would go on with the ID of a process that has
+ended, which another program can get (D49). Real workloads almost never stay as a
+single TGID:
 stress-ng `--cache 24` forks 24 stressor children, HiBench's Spark
 launches one driver process plus per-task executor processes,
 HDFS DataNode forks worker processes at startup. Each child has a
@@ -243,6 +245,12 @@ fork that races with the userspace seed is captured by the dynamic
 path even if the userspace walk missed it (e.g. if the workload
 forked between `intp_bpf__attach()` returning and the
 `/proc` traversal starting).
+
+After each sample, `target_see_end()` goes through `descendant_tgids` until it
+finds a process that runs. When it finds none, the target has ended, and its
+metrics have no value from the next sample on (D49). A process that starts while
+the map is read can be missed, so the fork program counts each process that the
+target starts, and the number must be the same before and after.
 
 The map is sized at 8192 entries -- sufficient for stress-ng
 (≤ 32 stressors), HiBench (≤ a few hundred Spark executor TGIDs after

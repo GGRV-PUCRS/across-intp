@@ -67,6 +67,7 @@ typedef enum {
 typedef struct {
     pid_t       pids[INTP_MAX_PIDS];
     int         n_pids;
+    bool        ended;                  /* all of them, without a cgroup      */
     const char *cgroup_path;            /* may be NULL                        */
     const char *iface;                  /* may be NULL = autodetect           */
     const char *disk;                   /* may be NULL = autodetect           */
@@ -128,7 +129,8 @@ int  metric_init(metric_t *m);
  * of a container. While it is gone there is nothing to read. Then its counters
  * start from zero, and what was opened for the one before, such as perf events,
  * counts nothing more: the backend is opened again, and has no value for that
- * sample (D45). */
+ * sample (D45). When the target is processes, what is measured of them has none
+ * once all have ended: 0 is what a target at rest reads (D49). */
 void metric_read(metric_t *m, metric_sample_t *out);
 
 /* Whether the active backend measures the whole host although the target is not

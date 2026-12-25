@@ -264,6 +264,12 @@ static void take_sample(struct run *r, intp_sample_t *s)
     s->psi_mem  = stall_read(&r->psi_mem);
     s->psi_io   = stall_read(&r->psi_io);
     s->steal    = stall_read(&r->steal);
+
+    /* When the target has ended since the last sample, these are the values of
+     * the time up to then. After that there is nothing to measure, and 0 is what
+     * a target at rest reads (D49). */
+    if (r->target.ended) sample_drop_target(s);
+    else                 programs_see_end(&r->programs, &r->target);
 }
 
 /* ------------------------------------------------------------------ main */
@@ -340,10 +346,13 @@ static int open_all(struct run *r)
     hw_read(&r->hw, &h);
     look_at_cpus(r);
     r->start = intp_now();
-    if (programs_read(p, &c) == 0) return 0;
-    fprintf(stderr, "cannot read what the BPF programs count: %s\n",
-            strerror(errno));
-    return -1;
+    if (programs_read(p, &c) != 0) {
+        fprintf(stderr, "cannot read what the BPF programs count: %s\n",
+                strerror(errno));
+        return -1;
+    }
+    programs_see_end(p, &r->target);
+    return 0;
 }
 
 static void close_all(struct run *r)

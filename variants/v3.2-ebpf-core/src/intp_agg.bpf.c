@@ -26,8 +26,9 @@ char LICENSE[] SEC("license") = "Dual MIT/GPL";
 
 /* ------------------------------------------------------------------ Maps */
 
-/* Config map: same shape as V3. Userspace populates this once at
- * attach time; probes read it on every invocation via intp_cfg(). */
+/* Config map: same shape as V3. Userspace writes it before the attach, and
+ * again without target_pids when descendant_tgids has every process of the
+ * target (D49); probes read it on every invocation via intp_cfg(). */
 struct {
     __uint(type, BPF_MAP_TYPE_ARRAY);
     __uint(max_entries, 1);
@@ -127,7 +128,9 @@ struct {
     __type(value, __u8);
 } descendant_tgids SEC(".maps");
 
-/* Processes that the map had no room for. */
+/* Processes that the target has started so far (D49), and those of them that the
+ * map had no room for. */
+__u64 started = 0;
 __u64 untracked = 0;
 
 /* -------------------------------------------------------------- Helpers */
@@ -147,7 +150,8 @@ static __always_inline int is_system_wide(void)
 /* Returns 1 if pid is to be observed under the current config.
  *
  * Lookup order: (a) system_wide short-circuit, (b) static target_pids
- * array from the config map, (c) dynamic descendant_tgids hash map.
+ * array from the config map, which is empty from when user space has put all
+ * processes in the next one (D49), (c) dynamic descendant_tgids hash map.
  * Same logic as V3. */
 static __always_inline int pid_in_filter(struct intp_config *cfg, __u32 pid)
 {
@@ -582,11 +586,13 @@ int BPF_PROG(tp_sched_process_fork, struct task_struct *parent,
      * not count (D35). */
     __u32 tgid = (__u32)BPF_CORE_READ(child, tgid);
     if ((__u32)BPF_CORE_READ(child, pid) != tgid) return 0;
-    if (!pid_in_filter(cfg, (__u32)BPF_CORE_READ(parent, tgid))) return 0;
+    if (!should_monitor_current()) return 0;
 
     __u8 one = 1;
     if (bpf_map_update_elem(&descendant_tgids, &tgid, &one, BPF_ANY) != 0)
         __sync_fetch_and_add(&untracked, 1);
+    /* After the map: when this has not changed, none was added. */
+    __sync_fetch_and_add(&started, 1);
     return 0;
 }
 

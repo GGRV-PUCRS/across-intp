@@ -101,7 +101,9 @@ struct {
     __type(value, __u8);
 } descendant_tgids SEC(".maps");
 
-/* Processes that the map had no room for. */
+/* Processes that the target has started so far (D49), and those of them that the
+ * map had no room for. */
+__u64 started = 0;
 __u64 untracked = 0;
 
 /* Events that the ring buffer had no room for. */
@@ -119,10 +121,9 @@ static __always_inline struct intp_config *intp_cfg(void)
  *
  * Lookup order: (a) system_wide short-circuit, (b) static target_pids
  * array from the config map, (c) dynamic descendant_tgids hash map.
- * The descendant map is checked last because (b) is the common case for
- * the workload's parent and the array scan finishes in <= INTP_MAX_PIDS
- * iterations, which is cheaper than a hash lookup when the parent itself
- * is what fired the probe. */
+ * The array is empty from when user space has put all processes in the map:
+ * it would count another program that gets the ID of one that has ended
+ * (D49). */
 static __always_inline int pid_in_filter(struct intp_config *cfg, __u32 pid)
 {
     if (!cfg)              return 1;
@@ -662,6 +663,8 @@ int BPF_PROG(tp_sched_process_fork, struct task_struct *parent,
     __u8 one = 1;
     if (bpf_map_update_elem(&descendant_tgids, &tgid, &one, BPF_ANY) != 0)
         __sync_fetch_and_add(&untracked, 1);
+    /* After the map: when this has not changed, none was added. */
+    __sync_fetch_and_add(&started, 1);
     return 0;
 }
 

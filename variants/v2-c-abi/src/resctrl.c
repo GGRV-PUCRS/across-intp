@@ -841,7 +841,7 @@ static int enrol(pid_t *tids, size_t n)
         memcpy(tids, others, rest * sizeof(*tids));
         n = rest;
     }
-    /* A target that has ended has a group too: it counts 0. */
+    /* A target that has just ended has a group too, for its last sample. */
     if (!refused && g_tgt.ctrl.n == 0 && add_group(".") != 0) refused = errno;
     free(others);
     free(l.v);

@@ -56,7 +56,9 @@ When it starts, the profiler says on stderr which values are not what their
 column seems to say, in lines that begin with `note:`: those of the whole host
 although there is a target, those whose 100 % is a guess, and those that go by
 the clock tick of the kernel (D45). The lines that begin with `warning:` are
-about something that went wrong, such as a target that has ended.
+about something that went wrong, such as a target that has ended or a cgroup that
+is gone. What is measured of the first has no value from the next sample on, and of
+the second until it is there again (D45, D49).
 
 `--portable-metrics` appends eight portable and regime columns
 (`schedlat psi_mem membw_est psi_io schedthr steal psp idle_preempt`) AFTER the

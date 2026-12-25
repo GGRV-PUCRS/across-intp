@@ -12,6 +12,8 @@ The rules are those of the C variants (src/resctrl.c of v2.1, D45), in short:
   is not in the counters, and the sample has no value.
 - A thread that another IntP measures stays in the group of that one, and there
   is no value either.
+- After the sample in which the last thread ends there is no value any more: 0 is
+  what a process at rest reads (D49).
 
 What cannot be measured is None, never 0.
 """
@@ -121,6 +123,25 @@ def _runs(group: Path) -> bool | None:
     return False
 
 
+def _stat(tid: int) -> list[str]:
+    """What /proc has of a thread, from its state on. Nothing when it is gone."""
+    try:  # the kernel cuts a long name, also in the middle of a letter
+        text = (PROC / str(tid) / "stat").read_text(errors="replace")
+        return text.rpartition(")")[2].split()
+    except OSError:
+        return []
+
+
+def _has_ended(tid: int) -> bool:
+    """Also when nobody has waited for it yet."""
+    return _stat(tid)[:1] in ([], ["Z"], ["X"])
+
+
+def _started_at(pid: int) -> str:
+    """When, in clock ticks since boot. "" when it is gone."""
+    return "".join(_stat(pid)[19:20])
+
+
 def _process_tree(roots: set[int]) -> set[int]:
     """The threads of these processes and of all that they started. Any thread
     stands for its process."""
@@ -149,6 +170,8 @@ class ResctrlReader:
             f"{PREFIX}{os.getpid()}_ns{(PROC / 'self/ns/pid').stat().st_ino}")
         self._groups: dict[Path, int] = {}  # and the lock on each
         self._outside = False  # a thread could not join one
+        self._started_at = _started_at(pid) if pid else ""
+        self._ended = False
         self._told: set[str] = set()
         self._traffic: dict[Path, tuple[int, float]] | None = None
 
@@ -162,15 +185,17 @@ class ResctrlReader:
                         remove_group(group)
         self._sync()
         self._traffic = self._read("mbm_total_bytes")
+        self._see_end()
 
     def sample(self) -> tuple[float | None, int | None]:
         """Bytes per second of memory traffic since the last sample, and bytes in
         the cache now."""
-        if not self.available:
+        if not self.available or self._ended:
             return None, None
         whole = self._sync()
         held = self._read("llc_occupancy")
         before, self._traffic = self._traffic, self._read("mbm_total_bytes")
+        self._see_end()
         if not whole:
             return None, None
         return (self._rate(before, self._traffic),
@@ -212,6 +237,34 @@ class ResctrlReader:
                     return None
         return values or None
 
+    def _inside(self) -> set[int]:
+        """The threads in the groups."""
+        return set().union(*map(_ids, self._groups))
+
+    def _target(self, inside: set[int]) -> set[int]:
+        """These, and what /proc has of the target next to them."""
+        # Those that have lost their parent are still in the groups. Another
+        # program can get the ID of the first process.
+        first = {self.pid} if _started_at(self.pid) == self._started_at else set()
+        return inside | _process_tree(first | inside)
+
+    def _one_is_left(self) -> bool:
+        threads, seen = self._inside(), None
+        # One of them may have started another just before it ended.
+        while threads != seen:
+            if not all(map(_has_ended, threads)):
+                return True
+            threads, seen = self._target(self._inside()), threads
+        return False
+
+    def _see_end(self) -> None:
+        """Say so when no thread of the process is left."""
+        with contextlib.suppress(OSError):  # somebody has removed a group
+            if self.pid and not self._one_is_left():
+                self._ended = True
+                print("warning: the target has ended, as far as IntP could follow "
+                      "it; mbw and llcocc have no value any more", file=sys.stderr)
+
     def _sync(self) -> bool:
         """Put the threads of the process that are in none of its groups in one.
         False when one was outside since the last time, or still is."""
@@ -220,9 +273,8 @@ class ResctrlReader:
         whole = not self._outside
         for _ in range(5):  # one can start others while IntP looks
             try:
-                # Those that have lost their parent are still in the groups.
-                inside = set().union(*map(_ids, self._groups))
-                rest = _process_tree({self.pid} | inside) - inside
+                inside = self._inside()
+                rest = self._target(inside) - inside
                 if not rest and self._groups:
                     self._outside = False
                     return whole

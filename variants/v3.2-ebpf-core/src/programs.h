@@ -33,6 +33,9 @@ int programs_attach(struct programs *p);
 /* target_follow() with the list that the programs have. */
 int programs_follow(struct programs *p, target_t *t);
 
+/* target_see_end() with the same list. */
+void programs_see_end(const struct programs *p, target_t *t);
+
 /* What they counted since the last reading. Returns 0, or -1 when that cannot
  * be read, and the last reading stays. */
 int programs_read(struct programs *p, struct counted *since);

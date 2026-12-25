@@ -8,7 +8,6 @@
 #include <errno.h>
 #include <limits.h>
 #include <signal.h>
-#include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -189,6 +188,33 @@ int target_follow(target_t *t, int map_fd)
         }
     } while (added > 0);
     return added < 0 ? -1 : t->n - before;
+}
+
+void target_see_end(target_t *t, int map_fd, const __u64 *started)
+{
+    const __u64 before = __atomic_load_n(started, __ATOMIC_SEQ_CST);
+    unsigned int pid, last;
+
+    if (t->n == 0 || t->ended) return;
+    /* The map also has those that ended and that the kernel has not freed yet.
+     * It starts over from the first one when it has just freed the last. */
+    for (int i = 0; i < 2 * TARGET_MAX_PROCESSES; i++) {
+        if (bpf_map_get_next_key(map_fd, i > 0 ? &last : NULL, &pid) == 0) {
+            if (!procutil_process_has_ended((pid_t)pid)) return;
+            last = pid;
+            continue;
+        }
+        /* One that starts in the meantime can be missed: look again after the
+         * next sample. */
+        if (errno != ENOENT ||
+            __atomic_load_n(started, __ATOMIC_SEQ_CST) != before)
+            return;
+        t->ended = true;
+        fprintf(stderr, "warning: the target has ended, as far as IntP could "
+                        "follow it; its metrics have no value any more (v3.3 "
+                        "follows a cgroup)\n");
+        return;
+    }
 }
 
 void target_free(target_t *t)

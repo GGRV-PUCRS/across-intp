@@ -41,6 +41,9 @@ int programs_attach(struct programs *p);
 /* target_follow() with the list that the programs have. */
 int programs_follow(struct programs *p, target_t *t);
 
+/* target_see_end() with the same list. */
+void programs_see_end(const struct programs *p, target_t *t);
+
 /* Take events out of the ring buffer. Without any, wait for the next ones, for
  * `sec` seconds at most, and also return when a signal comes. */
 void programs_wait(struct programs *p, double sec);

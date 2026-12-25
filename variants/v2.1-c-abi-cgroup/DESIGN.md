@@ -259,6 +259,10 @@ resctrl mon_group / per-PID fallbacks from `cgroup.procs`. When a service
 restarts, its cgroup is a new one with the same path: every backend that has
 counters of the old one opens them again, and that sample has no value (D45).
 
+The target of `--pids` is the processes of the list. When all of them have ended,
+its metrics have no value from the next sample on, also when what they started
+still runs (D49).
+
 ## 5. RMID budget management
 
 resctrl exposes `/sys/fs/resctrl/info/L3_MON/num_rmids` -- typically 32-256

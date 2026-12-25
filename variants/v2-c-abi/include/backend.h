@@ -78,6 +78,7 @@ bool intp_was_reopened(void);
 typedef struct {
     pid_t       pids[INTP_MAX_PIDS];
     int         n_pids;
+    bool        ended;                  /* all of them                        */
     const char *cgroup_path;            /* may be NULL                        */
     unsigned long long listed_at;       /* when the processes of the cgroup were
                                          * listed, in clock ticks since boot; 0
@@ -129,7 +130,9 @@ int  metric_init(metric_t *m);
  *
  * A cgroup can be removed and created again, as at the restart of a service or
  * of a container. The new one has none of the processes of the target, so what
- * is read from the files of a cgroup has no value from then on (D45). */
+ * is read from the files of a cgroup has no value from then on (D45). Once all
+ * processes of the target have ended, nothing that is not of the whole host has
+ * one: 0 is what a target at rest reads (D49). */
 void metric_read(metric_t *m, metric_sample_t *out);
 
 /* Whether the active backend measures the whole host although the target is not

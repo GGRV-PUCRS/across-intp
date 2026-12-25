@@ -37,8 +37,9 @@
 #define INTP_AGG_HASH_MAX    8192
 
 /* Config map: userspace pushes one record into the single-entry array
- * before attaching programs. Same struct as V3 -- only the consumer side
- * differs in V3.2. */
+ * before attaching programs, and again without target_pids when
+ * descendant_tgids has every process of the target (D49). Same struct as V3 --
+ * only the consumer side differs in V3.2. */
 struct intp_config {
     __u32 target_pids[INTP_MAX_PIDS];
     __u32 num_target_pids;

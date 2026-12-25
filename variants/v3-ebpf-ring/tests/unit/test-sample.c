@@ -86,11 +86,32 @@ static void test_other_cpus(void)
     CHECK(b.cpu_left == 0.0);
 }
 
+/* The target has ended: what is of the whole host stays (D49). */
+static void test_without_target(void)
+{
+    struct sample_basis b = basis();
+    struct counted c = two_seconds();
+    intp_sample_t s;
+
+    sample_clear(&s);
+    sample_counted(&s, &c, &b);
+    s.mbw = s.llcmr = s.llcocc = 5.0;
+    sample_drop_target(&s);
+    NONE(s.blk);
+    NONE(s.mbw);
+    NONE(s.llcmr);
+    NONE(s.llcocc);
+    NONE(s.cpu);
+    NEAR(s.netp, 40.0);
+    NEAR(s.nets, 40.0);
+}
+
 int main(void)
 {
     test_all();
     test_blk_above();
     test_cpu_tick();
     test_other_cpus();
+    test_without_target();
     return report("test-sample");
 }

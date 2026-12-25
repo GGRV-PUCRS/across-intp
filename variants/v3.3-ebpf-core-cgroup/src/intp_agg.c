@@ -431,6 +431,17 @@ static void set_bandwidth(struct run *r, double bps, intp_sample_t *s)
     told = 1;
 }
 
+/* Say once that the cgroup of the target is gone (D49). */
+static void tell_gone(void)
+{
+    static bool told;
+
+    if (!told)
+        fprintf(stderr, "warning: the cgroup of the target is gone; what is "
+                        "measured of it has no value until it is there again\n");
+    told = true;
+}
+
 /* The metrics of the target. While its cgroup is not there they have no value,
  * and neither in the sample that finds another one with the same path. */
 static void sample_target_metrics(struct run *r, const struct counted *c,
@@ -440,7 +451,10 @@ static void sample_target_metrics(struct run *r, const struct counted *c,
     const __u64 id = cgroup ? cgroup_id(cgroup) : 0;
     struct hw_sample h;
 
-    if (cgroup && id == 0) return;
+    if (cgroup && id == 0) {
+        tell_gone();
+        return;
+    }
     if (id != r->cgroup) {
         (void)open_target(r);
         return;

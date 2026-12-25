@@ -89,3 +89,9 @@ void sample_counted(intp_sample_t *s, const struct counted *c,
         b->cpu_left = 0.0;
     }
 }
+
+void sample_drop_target(intp_sample_t *s)
+{
+    s->blk = s->mbw = s->llcmr = s->llcocc = s->cpu = NAN;
+    s->mbw_raw_mbps = s->membw_est = NAN;
+}
