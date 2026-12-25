@@ -2595,14 +2595,18 @@ line and came back between two samples (13), the counters of the whole host were
 opened again when the time of one of them fell behind. But the kernel also stops
 these times for a moment at each change from one cgroup to another, as soon as any
 program counts a cgroup. So `llcmr` and `membw_est` of the whole host could have no
-value for as long as another profiler measured a cgroup. Now a counter that fell
-behind is read once more, and only one that stands still is opened again. On a
-laptop with kernel 7.0, with v3.3 on a service that sleeps and a load that sleeps
-and wakes on one CPU, `llcmr` of the whole host had a value in none of five samples
-in all five variants, and has one in all of them now. The 2x Xeon Silver 4514Y host
-gives the same result. There v2.1 and v3.3 read 9 where `perf stat` has 9.5 %. In
-virtual machines with kernels 5.15, 6.8 and 7.0, a CPU that went and came back is
-still noticed, in 12 of 12 cases.
+value for as long as another profiler measured a cgroup. The same happened to `mbw`
+of v2 and v2.1 when a load slept and woke on a CPU that reads the memory controllers.
+Now a counter that fell behind is read once more, and only one that stands still is
+opened again. On a laptop with kernel 7.0, with v3.3 on a service that sleeps and a
+load that sleeps and wakes on one CPU, `llcmr` of the whole host had a value in none
+of five samples in all five variants, and has one in all of them now. The 2x Xeon
+Silver 4514Y host gives the same result. There v2.1 and v3.3 read 9 where `perf stat`
+has 9.5 %. With that load on CPU 0, one of the two that read the memory controllers
+of this host, `mbw` of v2 and v2.1 had no value in five samples either. Now it reads
+33 in all of them, where `perf stat` has 46.0 GB/s of 140.8, or 32.7 %. In virtual
+machines with kernels 5.15, 6.8 and 7.0, a CPU that went and came back is still
+noticed, in 12 of 12 cases.
 
 **Earlier entries.** Two statements of D39 no longer hold. `perf_raw` of `llcmr`
 is for Intel only now. And where the kernel has no last-level cache events, v2
@@ -2766,3 +2770,21 @@ the same profiler, on a host in the same state.
 The readings are `cache-misses-after-restart.tsv`,
 `cache-misses-after-memory-use.tsv` and `memory-use.tsv` in
 `bench/cause-tests/readings/`.
+
+## D47 - v0.3.0: the revised JSA manuscript's code release (2026-12-25)
+
+Supersedes D37. The manuscript now cites v0.3.0 for the code (version DOI
+10.5281/zenodo.25617184) instead of v0.2.8, because its supplement quotes readings
+of `bench/cause-tests/` (D40, D46), which no earlier release has. The data
+citation stays the v0.2.1 record, 10.5281/zenodo.23071202. The dissertation cites
+v0.3.0 too, for the same tests (D43, D44) and for the scripts and tables of
+`bench/plot/dissertation/`.
+
+No figure of the article changes: v0.2.8 and v0.3.0 render the same 21 figures
+from the archive, pixel by pixel, and the same derived tables. The profilers do
+change (D39, D42, D45), and the campaign was not repeated with them. The tag v0.2.0
+keeps the code that ran the campaigns.
+
+`CITATION.cff` takes the v0.3.0 DOI as its top-level `doi` and `0.3.0` as its
+version. The DOI of v0.2.8 stays among its identifiers. README.md and
+`PAPER-SYNC.md` say the same.
