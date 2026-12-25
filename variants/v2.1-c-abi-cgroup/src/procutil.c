@@ -657,9 +657,13 @@ int procutil_has_ended(pid_t id)
 int procutil_process_has_ended(pid_t pid)
 {
     int threads;
+    int over = ended(pid, &threads);
 
+    /* Another thread that calls exec() takes the place of the first one. For a
+     * moment the file is still that of the first, without any thread. */
+    if (over && threads == 0) over = ended(pid, &threads);
     /* The first one stays, as a zombie, while there are others. */
-    return ended(pid, &threads) && threads <= 1;
+    return over && threads <= 1;
 }
 
 long procutil_last_pid(void)

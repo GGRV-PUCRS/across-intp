@@ -7,10 +7,12 @@
  */
 
 #include <sys/stat.h>
+#include <sys/syscall.h>
 #include <sys/wait.h>
 
 #include <errno.h>
 #include <pthread.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -407,6 +409,60 @@ static void test_has_ended(void)
     close(fds[0]);
 }
 
+/* What happens right before a look at a process. */
+static void (*on_look)(void);
+
+int kill(pid_t pid, int sig)
+{
+    if (on_look) on_look();
+    return (int)syscall(SYS_kill, pid, sig);
+}
+
+static char stat_file[96];
+
+static void write_stat(char state, int threads)
+{
+    FILE *f = fopen(stat_file, "w");
+
+    INTP_EXPECT(f != NULL);
+    if (!f) return;
+    fprintf(f, "1 (x) %c 1 1 1 0 -1 0 0 0 0 0 0 0 0 0 20 0 %d 0 100\n", state,
+            threads);
+    fclose(f);
+}
+
+static void finish_exec(void)
+{
+    static int looks;
+
+    if (++looks == 2) write_stat('R', 1);
+}
+
+/* Another thread that calls exec() gets the ID of the first one. For a moment
+ * the file is still that of the first, without any thread (D49). */
+static void test_exec_in_thread(void)
+{
+    char top[] = "/tmp/intp-exec-XXXXXX", proc[64], process[80];
+
+    if (!mkdtemp(top)) {
+        INTP_EXPECT(0 && "mkdtemp failed");
+        return;
+    }
+    snprintf(proc, sizeof(proc), "%s/proc", top);
+    snprintf(process, sizeof(process), "%s/%d", proc, (int)getpid());
+    snprintf(stat_file, sizeof(stat_file), "%s/stat", process);
+    INTP_EXPECT(mkdir(proc, 0755) == 0 && mkdir(process, 0755) == 0);
+    procutil_set_root(top);
+    write_stat('X', 0);
+    INTP_EXPECT(procutil_process_has_ended(getpid()));
+    on_look = finish_exec;
+    INTP_EXPECT(!procutil_process_has_ended(getpid()));
+    on_look = NULL;
+    procutil_set_root("");
+    INTP_EXPECT(unlink(stat_file) == 0 && rmdir(process) == 0 &&
+                rmdir(proc) == 0 && rmdir(top) == 0);
+}
+
 int main(void)
 {
     INTP_TEST_BEGIN("test-procutil");
@@ -451,6 +507,7 @@ int main(void)
     test_ids_missing();
     test_cpu_capacity();
     test_has_ended();
+    test_exec_in_thread();
 
     return INTP_TEST_END();
 }

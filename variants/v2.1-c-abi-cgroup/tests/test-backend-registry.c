@@ -214,9 +214,35 @@ static int test_time_of_a_value(void)
     return 0;
 }
 
+/* Once all processes of the target have ended, what is measured of them has no
+ * value: 0 is what a target at rest reads (D49). */
+static int test_target_ended(void)
+{
+    static const struct { const char *scope; double want; } of[] = {
+        { NULL, -1 }, { "pid", -1 }, { "system", 10.0 }, { "vm", 10.0 },
+    };
+    static intp_target_t t;
+    t.n_pids = 1;
+    for (size_t i = 0; i < sizeof(of) / sizeof(of[0]); i++) {
+        backend_t b = fake;
+        metric_t  m = { .metric_name = "fake", .backends = { &b }, .n_backends = 1 };
+        b.scope = of[i].scope;
+        t.ended = false;
+        intp_target_set(&t);
+        ASSERT(metric_init(&m) == 0 && reads(&m, 1, 0, 10.0));
+        t.ended = true;
+        intp_target_set(&t);
+        ASSERT(reads(&m, 1, 0, of[i].want));
+    }
+    memset(&t, 0, sizeof(t));
+    intp_target_set(&t);
+    return 0;
+}
+
 int main(void)
 {
     if (test_time_of_a_value()             != 0) return 1;
+    if (test_target_ended()                != 0) return 1;
     if (test_metric_accessors_return_valid() != 0) return 1;
     if (test_backend_priority_order()      != 0) return 1;
     if (test_probe_init_cleanup_no_leak()  != 0) return 1;

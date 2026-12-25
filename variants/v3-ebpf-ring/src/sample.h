@@ -42,6 +42,9 @@ struct sample_basis {
 void sample_counted(intp_sample_t *s, const struct counted *c,
                     struct sample_basis *b);
 
+/* What is of the target has no value: it has ended (D49). */
+void sample_drop_target(intp_sample_t *s);
+
 /* num / den in percent, from 0 to 100, and 0 when den is not positive. */
 double safe_pct(double num, double den);
 

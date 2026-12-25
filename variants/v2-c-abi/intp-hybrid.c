@@ -391,27 +391,28 @@ static void leave_time(struct timespec *wake, double interval_sec, double began)
                                * interval_sec);
 }
 
-/* See which processes of the target have ended, and say when none is left,
- * once: what is measured from then on is nothing. Another program can get the
- * ID of one that is gone, so the backends get one that no process has. */
+/* See which processes of the target have ended, and say when none is left. From
+ * the next sample on there is nothing to measure then (D49). Another program can
+ * get the ID of one that is gone, so the backends get one that no process has. */
 static void look_at_target(intp_target_t *t)
 {
     static int n_ended;
-    int gone = 0;
+    bool gone = false;
 
     for (int i = 0; i < t->n_pids; i++)
         if (t->pids[i] != INTP_NO_PID && kill(t->pids[i], 0) != 0 &&
             errno == ESRCH) {
             t->pids[i] = INTP_NO_PID;
-            gone = 1;
+            gone = true;
         }
-    if (gone) intp_target_set(t);
-    if (n_ended == t->n_pids) return;
     while (n_ended < t->n_pids && procutil_process_has_ended(t->pids[n_ended]))
         n_ended++;
-    if (n_ended == t->n_pids)
-        fprintf(stderr, "warning: the target has ended; what starts later is not "
-                        "measured (v2.1 follows a cgroup)\n");
+    if (!t->ended && t->n_pids > 0 && n_ended == t->n_pids) {
+        t->ended = gone = true;
+        fprintf(stderr, "warning: the target has ended; what it started is not "
+                        "measured any more (v2.1 follows a cgroup)\n");
+    }
+    if (gone) intp_target_set(t);
 }
 
 /* Read every metric, in the order of the output. metric_read fills UNAVAILABLE
@@ -609,6 +610,7 @@ int main(int argc, char *argv[])
      * interval, and read high (D34). The values read here are discarded. The
      * readings can take a while themselves, so the interval starts after them. */
     read_all(all, n_metrics, samples, port, n_port, port_samples);
+    look_at_target(&target);
     clock_gettime(CLOCK_MONOTONIC, &start);
     wake = start;
     timespec_add_sec(&wake, interval_sec);

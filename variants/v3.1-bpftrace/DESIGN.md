@@ -126,7 +126,8 @@ thread of each process: until D45 only the main thread of each went in. New
 forks after this point inherit the group through the normal kernel path. The
 walk is repeated at each sample. When it finds a thread outside of the group,
 what that did there is not in the counters, and the sample has no `mbw` and no
-`llcocc`.
+`llcocc`. Neither has any sample after the one in which the last thread ends
+(D49).
 
 ### Several profilers and control groups
 

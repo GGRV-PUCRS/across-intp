@@ -672,9 +672,9 @@ the userspace binary is a normal native build.
    `stress-ng --cpu 24` (or any workload that forks N stressors at
    launch) ran with the BPF programs filtering out every fork
    descendant — parent stayed in the array, children did the work, no
-   events captured. The fix follows `sched_process_fork` and adds
-   descendant PIDs to the target set. blk and cpu under-reporting in
-   pre-fix campaigns was traced to this. See
+   events captured. The fix follows each fork (at `sched_wakeup_new`,
+   since D50) and adds descendant PIDs to the target set. blk and cpu
+   under-reporting in pre-fix campaigns was traced to this. See
    `docs/EXPERIMENT-STRATEGY.md` § V3.
 
 **Relationship to other variants.** ebpf-ring sits at the "native eBPF" end

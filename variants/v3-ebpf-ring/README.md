@@ -71,9 +71,12 @@ measured with the same code as in v2.1 (`common/`).
 
 A metric that could not be measured in a sample reads `--`, never 0: `mbw` and
 `llcocc` when a thread of the target was outside the resctrl groups, and `cpu` when a
-CPU went offline or came online. On stderr the profiler says at the start, in lines
-with `note:`, which values are a guess, of the whole host, or leave something out, and
-later, once, if the ring buffer was full and events were lost (`--ringbuf-size`).
+CPU went offline or came online. After the sample in which the last process of the
+target ends, no metric of the target has a value (D49).
+
+On stderr the profiler says at the start, in lines with `note:`, which values are a
+guess, of the whole host, or leave something out. Later it says once if the ring
+buffer was full and events were lost (`--ringbuf-size`), and when the target has ended.
 
 ## Build requirements
 

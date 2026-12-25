@@ -156,9 +156,16 @@ class Resctrl(Case):
             (self.proc / str(pid) / "task" / str(tid) / "children").touch()
             if tid != pid:
                 (self.proc / str(tid)).symlink_to(str(pid))
+        self.state(pid, "S")
         if parent:
             with (self.proc / str(parent) / "task" / str(parent) / "children").open("a") as f:
                 f.write(f"{pid} ")
+
+    def state(self, pid, state, start=5):
+        # The kernel cuts a long name, here in the middle of an "ç".
+        fields = [state, *["0"] * 18, str(start), "0"]
+        (self.proc / str(pid) / "stat").write_bytes(
+            f"{pid} (a) b".encode() + b"\xc3) " + f"{' '.join(fields)}\n".encode())
 
     def reader(self, *args):
         reader = rdt.ResctrlReader(*args)
@@ -210,6 +217,56 @@ class Resctrl(Case):
         self.process(21, parent=20)
         self.assertEqual(r.sample(), (None, None))
         self.assertIn(21, self.tasks(self.group()))
+
+    def test_a_target_that_ends(self):
+        """It went on as 0, like one at rest."""
+        self.process(10, 11)
+        self.process(20, parent=10)
+        r = self.reader(10)
+        self.counts(self.group(), 0, 100)
+        self.state(10, "Z")  # nobody has waited for it
+        self.assertEqual(r.sample(), (0, 100))
+        (self.proc / "20").rename(self.proc / "gone")
+        with self.said("the target has ended"):
+            self.assertEqual(r.sample(), (0, 100))
+        with contextlib.redirect_stderr(io.StringIO()) as err:
+            self.assertEqual(r.sample(), (None, None))
+            self.state(10, "S")  # another program
+            self.assertEqual(r.sample(), (None, None))
+        self.assertEqual(err.getvalue(), "")
+
+    def test_a_target_that_has_ended_before_the_first_sample(self):
+        self.process(10)
+        self.state(10, "Z")
+        with self.said("the target has ended"):
+            r = self.reader(10)
+        self.assertEqual(r.sample(), (None, None))
+
+    def test_a_thread_that_starts_another_one_and_ends(self):
+        self.process(10)
+        r = self.reader(10)
+        has_ended = rdt._has_ended
+
+        def look(tid):
+            if tid == 10 and not (self.proc / "20").exists():
+                self.state(10, "Z")
+                self.process(20)
+                self.move_thread(self.group(), 20)  # by birth
+            return has_ended(tid)
+
+        self.replace(rdt, "_has_ended", look)
+        self.assertNotEqual(r.sample(), (None, None))
+        self.assertNotEqual(r.sample(), (None, None))
+
+    def test_another_program_with_the_id_of_the_target(self):
+        self.process(10)
+        self.process(20, parent=10)
+        r = self.reader(10)
+        self.state(10, "S", start=6)
+        self.process(30, parent=10)
+        (self.root / "mon_groups" / r._name / "tasks").write_text("20\n")
+        self.assertNotEqual(r.sample(), (None, None))
+        self.assertEqual(self.tasks(self.group()), {20})
 
     def test_a_target_in_two_control_groups(self):
         other = self.root / "half"

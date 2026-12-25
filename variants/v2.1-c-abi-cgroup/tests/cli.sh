@@ -6,6 +6,7 @@
 set -u
 BIN=${1:?usage: cli.sh BINARY}
 fails=0
+trap 'kill $(jobs -p) 2> /dev/null' EXIT        # also after Ctrl-C
 
 fail()
 {
@@ -73,13 +74,12 @@ test_first_interval()
     first=$(unshare -rm bash -s "$BIN" << 'EOF'
 # None of the disks of this host, one of which can have the name of ours.
 mount -t tmpfs none /sys/class/block || exit
-mount -t tmpfs none /mnt && mkfifo /mnt/disk /mnt/stat &&
+disk() { echo "8 0 sda 0 0 0 0 0 0 0 0 0 $((${EPOCHREALTIME/[.,]/} / 10000)) 0"; }
+mount -t tmpfs none /mnt && disk > /mnt/disk && mkfifo /mnt/stat &&
     mount --bind /mnt/disk /proc/diskstats && mount --bind /mnt/stat /proc/stat || exit
+# In place, and always as long as before.
+while :; do disk 1<> /mnt/disk; sleep 0.01; done &
 # A reader closes the FIFO before the next one is served.
-while :; do
-    { echo "8 0 sda 0 0 0 0 0 0 0 0 0 $((${EPOCHREALTIME/[.,]/} / 10000)) 0"; } > /mnt/disk
-    sleep 0.01
-done > /dev/null &
 while :; do
     { sleep 0.3; echo "cpu 1 0 1 1 0 0 0 0 0 0"; } > /mnt/stat
     sleep 0.01
@@ -115,10 +115,109 @@ test_held_up()
     rm -f "$out"
 }
 
+# After the sample in which the last process of the target ends, its metrics have
+# no value, and those of the whole host go on. cpu went on as 0, like that of a
+# target at rest (D49).
+test_target_ends()
+{
+    local d busy profiler parent zombie i
+    d=$(mktemp -d)
+    while :; do :; done &
+    busy=$!
+    "$BIN" --pids $busy --interval 0.2 --duration 2 --output json \
+        > "$d/busy" 2> "$d/busy.err" &
+    profiler=$!
+    wait_for 3 "$d/busy"
+    kill $busy
+    wait $profiler
+    said_once 'the target has ended' "$d/busy.err"
+    [[ $(cells cpu "$d/busy") =~ ^\+{3,}-{3,}$ ]] ||
+        fail "cpu of a target that ends: $(cells cpu "$d/busy")"
+    [[ $(cells nets "$d/busy") =~ ^[0+]{6,}$ ]] ||
+        fail "nets of the host, next to a target that ends: $(cells nets "$d/busy")"
+    "$BIN" --interval 0.1 --duration 0.1 2>&1 > /dev/null | grep 'has ended' &&
+        fail "said of the whole host"
+
+    # One that ended before the first sample, and that nobody has waited for: when
+    # it ends, its parent is not a shell any more.
+    (
+        exec 2> /dev/null
+        me=$BASHPID
+        until [ "$(cat /proc/$me/comm)" = sleep ]; do :; done &
+        echo $! > "$d/id"
+        exec sleep 9
+    ) &
+    parent=$!
+    wait_for 1 "$d/id"
+    read -r zombie < "$d/id"
+    for ((i = 0; i < 200; i++)); do
+        grep -q ') Z ' "/proc/$zombie/stat" && break
+        sleep 0.05
+    done
+    "$BIN" --pids "$zombie" --interval 0.1 --duration 0.3 --output json \
+        > "$d/zombie" 2> "$d/zombie.err"
+    "$BIN" --pids "$zombie,$$" --interval 0.1 --duration 0.3 --output json \
+        > "$d/other" 2> /dev/null
+    kill $parent
+    [[ $(cells cpu "$d/other") =~ ^[0+]{2,}$ ]] ||
+        fail "cpu of a target of which one process goes on: $(cells cpu "$d/other")"
+    said_once 'the target has ended' "$d/zombie.err"
+    [[ $(cells cpu "$d/zombie") =~ ^-+$ ]] ||
+        fail "cpu of a target that had ended: $(cells cpu "$d/zombie")"
+    rm -f "$d"/*
+    rmdir "$d"
+}
+
+# wait_for N FILE: until it has as many lines
+wait_for()
+{
+    local i
+    for ((i = 0; i < 200; i++)); do
+        [ -e "$2" ] && [ "$(wc -l < "$2")" -ge "$1" ] && return
+        sleep 0.05
+    done
+    fail "no $1 lines in $2"
+}
+
+# The values of a metric in the samples: "-" for none, "0", or "+" for more.
+cells()
+{
+    sed -n "s/.*\"$1\":{\"v\":\([^,]*\),.*/\1/p" "$2" |
+        sed 's/^null$/-/; t; s/^[0.]*$/0/; t; s/.*/+/' | tr -d '\n'
+}
+
+said_once()
+{
+    [ "$(grep -c "$1" "$2")" = 1 ] || fail "not said once: $1: $(cat "$2")"
+}
+
+# What is measured of a cgroup has no value while it is gone (D45), and the
+# profiler says so (D49). v2 measures the processes that it has at the start.
+test_cgroup_goes()
+{
+    local d profiler gone='the cgroup of the target is gone'
+    "$BIN" --help 2>&1 | grep -q -e --target-vm || return
+    d=$(mktemp -d)
+    mkdir "$d/cg"
+    : > "$d/cg/cgroup.procs"
+    "$BIN" --cgroup "$d/cg" --interval 0.1 --duration 1 --output json \
+        > "$d/out" 2> "$d/err" &
+    profiler=$!
+    wait_for 3 "$d/out"
+    grep -q "$gone" "$d/err" && fail "said while it was there: $gone"
+    mv "$d/cg" "$d/old"
+    wait $profiler
+    said_once "$gone" "$d/err"
+    rm -f "$d"/*/* "$d/out" "$d/err"
+    rmdir "$d/old" "$d"
+}
+
 test_descriptor_limit
 test_bad_targets
 test_first_interval
 test_held_up
+test_target_ends
+test_cgroup_goes
 
 [ "$fails" -eq 0 ] || exit 1
 echo "cli.sh: OK"

@@ -9,6 +9,11 @@
  *   exec     a process in which another thread than the first calls exec()
  *   short    processes of 0.3 ms, one after another
  *   many     a process that starts while 9000 others wait
+ *   relay    processes of 0.3 ms that each start the next one and end
+ *   urgent   the same, and each takes the CPU away from whoever has it
+ *
+ * With "ended" it prints the ID of a process that has ended and that it does not
+ * wait for. With "storm" it starts processes until it is stopped.
  */
 
 #include <pthread.h>
@@ -76,6 +81,26 @@ static int do_wait(void *arg)
     return 0;
 }
 
+/* No process is there to ask for the time of all of them. Before one that is
+ * urgent starts the next one, it leaves the CPU to others for a moment. */
+static int relay(int n, int urgent)
+{
+    const struct sched_param first = { .sched_priority = 1 };
+    double *used = mmap(NULL, sizeof(*used), PROT_READ | PROT_WRITE,
+                        MAP_SHARED | MAP_ANONYMOUS, -1, 0);
+    if (used == MAP_FAILED) return 1;
+    if (urgent && sched_setscheduler(0, SCHED_FIFO, &first) != 0) return 1;
+    while (n-- > 0) {
+        work(0.0003);
+        if (urgent) usleep(100);
+        *used += cpu_sec(RUSAGE_SELF);
+        pid_t pid = fork();
+        if (pid != 0) _exit(pid < 0);
+    }
+    printf("%.3f\n", *used);
+    return 0;
+}
+
 /* What the new process does. */
 static void child(const char *mode)
 {
@@ -94,17 +119,32 @@ static void child(const char *mode)
 int main(int argc, char **argv)
 {
     const char *mode = argc > 1 ? argv[1] : "";
-    int n = strcmp(mode, "short") == 0 ? 3000 : 1, waiting = 0, sig;
+    const int urgent = strcmp(mode, "urgent") == 0;
+    const int chain = urgent || strcmp(mode, "relay") == 0;
+    int n = chain || strcmp(mode, "short") == 0 ? 3000 : 1;
+    int waiting = 0, sig;
     sigset_t set;
     self = argv[0];
     if (strcmp(mode, "work") == 0) {        /* what "exec" runs */
         work(1);
         return 0;
     }
+    if (strcmp(mode, "ended") == 0) {
+        pid_t pid = fork();
+        if (pid == 0) _exit(0);
+        printf("%d\n", (int)pid);
+        fflush(stdout);
+        pause();
+    }
+    while (strcmp(mode, "storm") == 0) {
+        if (fork() == 0) _exit(0);
+        wait(NULL);
+    }
     sigemptyset(&set);
     sigaddset(&set, SIGUSR1);
     sigprocmask(SIG_BLOCK, &set, NULL);
     sigwait(&set, &sig);
+    if (chain) return relay(n, urgent);
 
     for (int i = 0; strcmp(mode, "threads") == 0 && i < 20000; i++) {
         pthread_t t;

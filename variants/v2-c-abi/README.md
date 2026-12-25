@@ -38,7 +38,8 @@ Per-PID monitoring, JSON line-delimited output:
 `--cgroup PATH` takes the processes that a cgroup and those below it have at
 that moment. It does not follow the cgroup (v2.1 does): a process that enters it
 later is not measured. What a process of the target starts later is in `llcmr`,
-`membw_est`, `mbw` and `llcocc`, and in no other metric.
+`membw_est`, `mbw` and `llcocc`, as long as one of the listed processes still runs
+(D49), and in no other metric.
 
 Prometheus exposition (intended for `textfile_collector`):
 
@@ -61,7 +62,8 @@ When it starts, the profiler says on stderr which values are not what their
 column seems to say, in lines that begin with `note:`: those of the whole host
 although there is a target, those whose 100 % is a guess, and those that go by
 the clock tick of the kernel (D45). The lines that begin with `warning:` are
-about something that went wrong, such as a target that has ended.
+about something that went wrong, such as a target of which no process runs any
+more. From the next sample on, what is measured of it has no value (D49).
 
 ## Privileges
 

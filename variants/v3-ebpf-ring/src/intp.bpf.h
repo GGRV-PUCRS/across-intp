@@ -80,7 +80,9 @@ struct intp_sched_event {
 
 /*
  * Config map: userspace pushes one record into the single-entry array
- * before attaching programs. The BPF side reads it on every event.
+ * before attaching programs, and again without target_pids when
+ * descendant_tgids has every process of the target (D49). The BPF side reads
+ * it on every event.
  *
  *   system_wide = 1 -> monitor everything, ignore target_pids.
  *   system_wide = 0 -> only emit the blk and cpu events of processes in

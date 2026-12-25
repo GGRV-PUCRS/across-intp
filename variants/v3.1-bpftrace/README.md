@@ -48,8 +48,9 @@ downstream classifiers already consume.
 
 What was not measured is `--` and not 0: the metrics of a script that still
 attaches or that has ended (a warning gives its error), `llcmr` when no event
-was sampled, and `mbw`/`llcocc` without resctrl or in an interval in which a
-thread of the process was in no monitoring group.
+was sampled, and `mbw`/`llcocc` without resctrl, in an interval in which a
+thread of the process was in no monitoring group, or after the process and all
+that it started have ended (a warning says so, D49).
 
 ## Quick start
 

@@ -174,6 +174,12 @@ static int read_active(metric_t *m, metric_sample_t *out)
     return rc == 0 && reopened ? METRIC_REBASED : rc;
 }
 
+/* Whether it measures the processes of the target. */
+static bool is_of_processes(const backend_t *b)
+{
+    return !b->scope || strcmp(b->scope, "system") != 0;
+}
+
 void metric_read(metric_t *m, metric_sample_t *out)
 {
     if (!out) return;
@@ -183,7 +189,8 @@ void metric_read(metric_t *m, metric_sample_t *out)
     out->note       = NULL;
 
     if (!m || !m->active || !m->active->read) return;
-    if (read_active(m, out) != 0) {
+    if ((g_target.ended && is_of_processes(m->active)) ||
+        read_active(m, out) != 0) {
         out->value      = NAN;
         out->status     = METRIC_STATUS_UNAVAILABLE;
         out->backend_id = m->active->backend_id;

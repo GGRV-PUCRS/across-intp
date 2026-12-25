@@ -53,7 +53,8 @@ the target while its cgroup does not exist, or in the sample that finds a new on
 with the same path (a service that restarted; it is measured from then on);
 `mbw` and `llcocc` when a thread was outside the resctrl groups; `cpu` when a CPU
 went offline or came online. On stderr the profiler says at the start, in lines
-with `note:`, which values are a guess, of the whole host, or leave something out.
+with `note:`, which values are a guess, of the whole host, or leave something out,
+and later, once, when the cgroup of the target is gone (D49).
 
 ## Canonical output
 

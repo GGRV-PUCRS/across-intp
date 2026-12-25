@@ -537,9 +537,9 @@ Operational implication: ebpf-ring data from before the per-fork patch
 under-reports every metric that depends on event capture from the
 forked stressors. blk and cpu were the most affected.
 
-Fix path (in ebpf-ring and bpftrace): the BPF programs now follow `sched_process_fork`
-and add descendant PIDs to the target set, propagating filtration to
-the whole process tree.
+Fix path (in ebpf-ring): the BPF programs now follow every fork (since D50 at
+`sched_wakeup_new`) and add descendant PIDs to the target set, propagating
+filtration to the whole process tree.
 
 ### LLC miss ratio context handling — the perf_event read bug
 

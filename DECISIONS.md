@@ -2863,3 +2863,122 @@ with times that fall behind, on both kinds of kernel (`test-perfev-set`,
 `test-counters`). Without any one of the corrections, at least one of them fails.
 All tests of the five variants pass on a laptop with kernel 7.0, those that need root
 too, with v2 and v2.1 built with gcc and with clang.
+
+## D49 - The metrics of a target that has ended (2026-12-25)
+
+After the last process of a target had ended, five variants went on with its
+metrics. `cpu`, `blk`, `mbw`, `llcmr` and `membw_est` read 0, which is what a target
+at rest reads, and `llcocc` read what the target had left in the cache. In v3.1 this
+is about `mbw` and `llcocc` only, since its other metrics are of the whole host.
+Every release up to v0.3.0 has these values. Only v0.3.0 of v2 and v2.1 said on stderr
+that the target had ended. A target of processes is affected, and no other: while the
+cgroup that v2.1 or v3.3 measures is gone, its metrics have no value since D45.
+
+Now the metrics of the target have no value from the next sample on, and those of
+the whole host go on. The sample in which the last process ends still has the values
+up to then, but for what `/proc` no longer has of it, such as `cpu` in v2 and v2.1
+(D45). One line on stderr says what happened. v2.1 and v3.3 also say when the cgroup
+of the target is gone. The rule is that of `intp` after its 0.12.0.
+
+**When a target has ended.** The target is the processes of `--pids`, and in v2, v3
+and v3.2 also those that the cgroup of `--cgroup` has at the start (D45). In v2 and
+v2.1 it ends with the last of them, and then what v2 reads from the files of that
+cgroup has no value either. In v3, v3.1 and v3.2 it is also what these have started,
+and it has ended when nothing of that runs any more. A process that nobody has waited
+for yet has ended too. When another thread than the first calls `exec()`, `/proc` can
+show for a moment a process without any thread, so the profilers look a second time.
+
+v3 and v3.2 go through the list that their BPF programs keep, which must have every
+process of the target (D50). One that starts while they do can be missed, so the program
+that adds it to the list also counts it, and the target has only ended when that number
+stayed the same. This was tried in virtual machines with kernels 5.15 and 7.0, on a
+target of 3,000 processes, each of which starts the next one and ends after 0.3 ms.
+Without the number the target seemed to end too early in 23 of 105 runs, and with it
+in none of 106.
+
+**Another program with the same ID.** The kernel gives the ID of a process that has
+ended to another one some time later. v3 and v3.2 had the first 64 processes of the
+target in a second list, which kept the IDs. A program that got one of them counted in
+`cpu` and `blk`, also after the target had ended, in a test with nearly all of its CPU
+time. The second list is now empty as soon as the first one is complete. v3.1 put such
+a program in its monitoring group. It now goes by the time at which the process
+started as well.
+
+**What remains.**
+
+- What the processes of `--pids` started can run longer than they do. In v2 and v2.1
+  it was in `mbw`, `llcocc`, `llcmr` and `membw_est` until its own end, but not in
+  `cpu`. Now none of them has a value, and the line on stderr says so. With a cgroup,
+  v2.1 measures all of it.
+- v2 and v2.1 count another program with the ID of a process that has ended when the
+  kernel gives the ID again within one interval. No line says so. This is rare, since
+  all other IDs come first.
+- A cgroup that v2.1 or v3.3 measures can still be there without a process, like that
+  of a load that the harness has not removed yet. Its metrics go on, `cpu` as 0, and no
+  line says so, since another process can enter it at any time.
+- v3 and v3.2 do not look at the processes that their list of 8,192 had no room for,
+  which a line on stderr tells. A target that starts a process and ends while v3, v3.1
+  or v3.2 is only starting has ended for them, since `/proc` no longer says whose
+  process that was. The line on stderr therefore says "as far as IntP could follow it".
+- The SystemTap variants (v0 to v1.1) go by the name of a program, which can start
+  again. They were not looked at.
+
+**The published data.** No profile shows a target that ended, since the loads of the
+campaigns run longer than the profiler. The samples agree. After an end there would be
+more zeros in a row than anywhere before. The archives of both articles have 4,844
+profiles without those of C42, and no `cpu` has that in 4,784 of them. In the other 60,
+loads over a veth pair, it is 0 from the start, but `llcocc` changes until the end. Nor
+has any `cpu` of v2 and v3 in the exploratory runs of May 2026
+(`bench/plot/dissertation/`), but for 60 of 1,634 that are 0 from the start. v3.1 is
+only in these runs. Its `mbw` is 0 from the start in 238 of 817 profiles. In 4 others
+it has more zeros at the end than before, but there it is 0 or 1 % all the time.
+
+**Tests.** The unit tests of v2, v2.1, v3 and v3.2 go through targets that end, also
+while the list is read, and `test_orchestrator.py` does so for v3.1. `cli.sh` (v2,
+v2.1), `test-process-tree.sh` (v3, v3.2) and `test-simulated.sh` (v3, v3.2, v3.3) end
+a real target next to the profiler. Without any one of the corrections at least one of
+them fails. Only the count of the started processes can be missing without a failure:
+it shows in some runs of `test-process-tree.sh`, and not in all.
+
+On a 2x Xeon Silver 4514Y host with kernel 7.3.8, a load of eight threads was ended
+while each variant measured it. From the next sample on, `mbw`, `llcmr` and `cpu`
+read 0 before in v2, v2.1, v3 and v3.2, and `mbw` in v3.1. Now they have no value.
+
+On that host, `make run-tests` of v2 and v2.1 passes with gcc, and with clang and
+`-Wno-c11-extensions` (D35). So do `make test-unit test` of v3, v3.2 and v3.3, and
+`make test test-live` of v3.1. The tests of v3, v3.2 and v3.3 that need root also pass
+in virtual machines with kernels 5.15, 6.8 and 7.0.
+
+## D50 - Processes that v3 and v3.2 missed since Linux 7.0 (2026-12-25)
+
+On Linux 7.0 and later, v3 and v3.2 did not see some of the processes that a target
+starts. Such a process was missing from `cpu` and `blk`, and so was all that it started
+later, without a warning. Every release up to v0.3.0 has this. The end of a target (D49)
+would also have been seen too early. `intp` does not have the defect: its BPF programs
+follow a cgroup, and need no list of processes.
+
+**The cause.** A BPF program adds each new process to the list of the target (D35). It
+ran at the tracepoint `sched_process_fork`. Up to Linux 6.19 a task cannot lose the CPU
+there, and since 7.0 it can. Until that task goes on, the kernel does not run the
+program for any other process that is started on that CPU, whoever starts it.
+
+**The correction.** The program now runs at `sched_wakeup_new`. The kernel gets there a
+moment later in the same fork, with the interrupts off, and before the new process can
+run.
+
+**How much was missing.** That depends on what the lost process goes on to do. In
+virtual machines with kernel 7.0, a target of twelve chains of processes that each
+start the next one lost some in 51 of 172 runs, and the least that `cpu` showed was 30 %
+of its CPU time. Shells that start pipelines of short commands lost 0.2 % at most, in 6
+of 15 runs. With the correction nothing was lost in 173 runs of the first load.
+
+**What remains.** The kernel can skip the programs that follow the requests to the disks
+in the same way, in v3, v3.2 and v3.3. With 32 readers of a loop device this happened to
+one of them 316 times in 4.78 million, and `blk` read 100 % all the same.
+
+**The published data.** Not affected. All captures, also those of May 2026, ran on Linux
+5.15, 6.8 or 6.17.
+
+**Tests.** `test-process-tree.sh` has a target that takes the CPU away from a program
+that starts processes all the time. On kernels 7.0 and 7.3.8 it fails in nearly all runs
+with the program at `sched_process_fork`, in both variants.

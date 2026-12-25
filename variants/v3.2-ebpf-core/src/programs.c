@@ -34,19 +34,24 @@ int programs_load(struct programs *p, bool verbose)
     return intp_agg_bpf__load(p->skel) == 0 ? 0 : fail("load BPF");
 }
 
-int programs_set_target(struct programs *p, const target_t *t)
+/* With the first n processes of the target, next to those in descendant_tgids. */
+static int write_config(struct programs *p, const target_t *t, int n)
 {
     struct intp_config cfg = { .system_wide = t->n == 0 };
     const __u32 key = 0;
 
-    /* The rest of a longer list is in descendant_tgids only. */
-    while (cfg.num_target_pids < INTP_MAX_PIDS && (int)cfg.num_target_pids < t->n) {
+    while (cfg.num_target_pids < INTP_MAX_PIDS && (int)cfg.num_target_pids < n) {
         cfg.target_pids[cfg.num_target_pids] = (__u32)t->pids[cfg.num_target_pids];
         cfg.num_target_pids++;
     }
     return bpf_map__update_elem(p->skel->maps.intp_cfg_map, &key, sizeof(key), &cfg,
                                 sizeof(cfg), BPF_ANY) == 0
                ? 0 : fail("write intp_config");
+}
+
+int programs_set_target(struct programs *p, const target_t *t)
+{
+    return write_config(p, t, t->n);
 }
 
 int programs_attach(struct programs *p)
@@ -56,7 +61,17 @@ int programs_attach(struct programs *p)
 
 int programs_follow(struct programs *p, target_t *t)
 {
-    return target_follow(t, bpf_map__fd(p->skel->maps.descendant_tgids));
+    const int later = target_follow(t, bpf_map__fd(p->skel->maps.descendant_tgids));
+
+    /* The map has all of them now, and loses each when it is gone. The list of
+     * the configuration would count another program that gets its ID (D49). */
+    return later < 0 || write_config(p, t, 0) != 0 ? -1 : later;
+}
+
+void programs_see_end(const struct programs *p, target_t *t)
+{
+    target_see_end(t, bpf_map__fd(p->skel->maps.descendant_tgids),
+                   &p->skel->bss->started);
 }
 
 /* agg_global (PERCPU_ARRAY[key=0]) of all CPUs. It is never set back to zero:

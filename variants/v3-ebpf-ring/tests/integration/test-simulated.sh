@@ -28,6 +28,7 @@ fail()
 CG=/sys/fs/cgroup/intp-test-$$
 RDT=/sys/fs/resctrl
 out=$(mktemp)
+err=$(mktemp)
 
 started=()
 loop=
@@ -36,7 +37,7 @@ cleanup()
     { kill "${started[@]}"; wait; } 2> /dev/null
     [ -z "$loop" ] || losetup --detach "$loop"
     find "$CG" -depth -type d -exec rmdir {} \;
-    rm -f "$out"
+    rm -f "$out" "$err"
 }
 
 mount -t tmpfs none /sys/fs || exit 1
@@ -151,6 +152,41 @@ $(cat "$out")"
 $(cat "$out")"
 }
 
+# After the sample in which the last process of the target ends, what is of the
+# target has no value (3 is blk), and what is of the whole host goes on (2 is
+# nets). All of it went on, blk and cpu as 0, like those of a target at rest
+# (D49).
+test_target_ends()
+{
+    local profiler i
+    mkdir "$CG/ends"
+    loops "$CG/ends"
+    : > "$out"
+    run --duration 5 --pids "$(IFS=,; echo "${loops[*]}")" 2> "$err" &
+    profiler=$!
+    for ((i = 0; i < 200; i++)); do
+        [ "$(wc -l < "$out")" -ge 3 ] && break
+        sleep 0.05
+    done
+    { kill "${loops[@]}"; wait "${loops[@]}"; } 2> /dev/null
+    wait $profiler
+    awk '
+        $2 !~ /^[0-9]+$/ { bad = 1 }
+        $7 == "--" { none++; if ($3 $4 $6 != "------") bad = 1; next }
+        none || $4 < 45 || $4 > 55 || $6 != 30 { bad = 1 }
+        $7 < 25 || $7 > 75 { last++ }       # the one in which it ends
+        END { exit bad || last > 1 || none < 3 || NR - none < 3 }' "$out" ||
+        fail "a target that ends:
+$(cat "$out")"
+    said_once "the target has ended"
+}
+
+said_once()
+{
+    [ "$(grep -c "$1" "$err")" = 1 ] || fail "not said once: $1:
+$(cat "$err")"
+}
+
 # The time of all requests of the disks until now, in ms.
 disk_ms()
 {
@@ -201,7 +237,7 @@ test_made_again()
     local cg="$CG/again" profiler
     mkdir "$cg"
     loops "$cg"
-    run --duration 8 --cgroup "$cg" &
+    run --duration 8 --cgroup "$cg" 2> "$err" &
     profiler=$!
     sleep 3.5
     { kill "${loops[@]}"; wait "${loops[@]}"; } 2> /dev/null
@@ -217,6 +253,7 @@ test_made_again()
         END { exit !(first && gone && is) }' "$out" ||
         fail "a cgroup that was removed and made again (columns 4 and 7):
 $(cat "$out")"
+    said_once "the cgroup of the target is gone"
     { kill "${loops[@]}"; wait "${loops[@]}"; } 2> /dev/null
 }
 
@@ -245,7 +282,10 @@ while True:
     time.sleep(0.001)
 PY
     started+=($!)
-    until grep -q tap0: /proc/net/dev; do sleep 0.01; done
+    until grep -q tap0: /proc/net/dev; do
+        kill -0 $! 2> /dev/null || { echo "SKIP: no tap can be made here"; return; }
+        sleep 0.01
+    done
     run --no-resctrl --nic-speed-bps 100000000 --target-vm tap0
     between 1 40 60 || fail "netp of a VM is not about 50 at every sample:
 $(cat "$out")"
@@ -261,7 +301,15 @@ test_slow_start
 test_bad_targets
 test_every_process
 test_loop_device
-[ $by_pid = 1 ] || { test_made_again && test_vm_tap; }
+# The next ones measure a load of their own.
+{ kill "${started[@]}"; wait "${started[@]}"; } 2> /dev/null
+started=()
+if [ $by_pid = 1 ]; then
+    test_target_ends
+else
+    test_made_again
+    test_vm_tap
+fi
 
 [ "$fails" -eq 0 ] || exit 1
 echo "OK: test-simulated.sh"
