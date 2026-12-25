@@ -400,6 +400,17 @@ bool detect_disk_time_late(void)
     return rhel9_build(u.release) < 503;
 }
 
+bool detect_cgroup_stops_uncore(void)
+{
+    struct utsname u;
+    int patch = 0;
+
+    /* Red Hat has the correction of Linux 6.7 since 9.5. */
+    return detect_kernel_before(6, 7) && uname(&u) == 0 &&
+           rhel9_build(u.release) < 503 &&
+           !(sscanf(u.release, "6.6.%d", &patch) == 1 && patch >= 2);
+}
+
 bool detect_nohz_full(void)
 {
     char list[4096];

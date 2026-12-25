@@ -10,7 +10,10 @@
  */
 
 #include <sys/stat.h>
+#include <sys/syscall.h>
+#include <sys/utsname.h>
 
+#include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -18,6 +21,18 @@
 
 #include "detect.h"
 #include "intp-test.h"
+
+/* The kernel that uname() names, or NULL for that of this machine. */
+static const char *kernel;
+
+int uname(struct utsname *u)
+{
+    int rc = (int)syscall(SYS_uname, u);
+
+    if (rc == 0 && kernel)
+        snprintf(u->release, sizeof(u->release), "%s", kernel);
+    return rc;
+}
 
 /* ---- fixtures for the mbw ceiling parsers ------------------------------- */
 
@@ -443,6 +458,35 @@ static void test_mbw_channels(void)
     INTP_EXPECT(detect_memory_bandwidth_is_fallback());
 }
 
+/* Whether the version tells which kernels stop the counters of the memory
+ * controllers. Where they do not, 6.5.12 for one, the answer may be yes. */
+static void test_cgroup_stops_uncore(void)
+{
+    static const struct {
+        const char *kernel;
+        bool stops;
+    } all[] = {
+        {"6.2.0", true},
+        {"6.5.0-45-generic", true},
+        {"6.6.1-arch1-1", true},
+        {"6.6.2", false},
+        {"6.6.13+bpo-amd64", false},
+        {"6.7.0", false},
+        {"6.12.0-124.8.1.el10_1.x86_64", false},
+        {"7.0.0-44-generic", false},
+        {"5.14.0-362.8.1.el9_3.x86_64", true},
+        {"5.14.0-427.13.1.el9_4.x86_64", true},
+        {"5.14.0-503.11.1.el9_5.x86_64", false},
+    };
+
+    for (size_t i = 0; i < sizeof(all) / sizeof(all[0]); i++) {
+        kernel = all[i].kernel;
+        if (detect_cgroup_stops_uncore() != all[i].stops)
+            INTP_FAIL_("%s: %d", kernel, !all[i].stops);
+    }
+    kernel = NULL;
+}
+
 int main(void)
 {
     INTP_TEST_BEGIN("test-detect");
@@ -496,6 +540,7 @@ int main(void)
     test_mbw_channels();
     test_topology();
     test_amd_generations();
+    test_cgroup_stops_uncore();
 
     return INTP_TEST_END();
 }

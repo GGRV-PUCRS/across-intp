@@ -2606,7 +2606,7 @@ has 9.5 %. With that load on CPU 0, one of the two that read the memory controll
 of this host, `mbw` of v2 and v2.1 had no value in five samples either. Now it reads
 33 in all of them, where `perf stat` has 46.0 GB/s of 140.8, or 32.7 %. In virtual
 machines with kernels 5.15, 6.8 and 7.0, a CPU that went and came back is still
-noticed, in 12 of 12 cases.
+noticed, in 12 of 12 cases. D48 corrects two cases that this left.
 
 **Earlier entries.** Two statements of D39 no longer hold. `perf_raw` of `llcmr`
 is for Intel only now. And where the kernel has no last-level cache events, v2
@@ -2788,3 +2788,78 @@ keeps the code that ran the campaigns.
 `CITATION.cff` takes the v0.3.0 DOI as its top-level `doi` and `0.3.0` as its
 version. The DOI of v0.2.8 stays among its identifiers. README.md and
 `PAPER-SYNC.md` say the same.
+
+## D48 - The counters of the whole host next to a program that counts a cgroup (2026-12-25)
+
+D45 left two cases in which another program that counts the events of a cgroup
+makes `mbw` of the whole host wrong without a warning, in v2 and v2.1. In the first
+one, all five variants can also lose `llcmr` of the whole host, and `membw_est` where
+they have it. Every release up to v0.3.0 has both. Without such a program nothing
+changes. A target that is a process or a cgroup is not affected, which was tried for
+both. The corrections are those that `intp` received after its 0.12.0.
+
+**It read 0.** Some programs have their cgroup counters on from the start. When one
+of them already counts, the kernel does not begin to count on that CPU before a task
+of another cgroup runs there, by the code of Linux, and a counter that is switched
+on after it was opened, as ours were, waits too. Since Linux 6.2 this includes the
+memory controllers. In virtual machines with invented ones, whose true `mbw` is 50,
+v2 and v2.1 had no value until such a task ran on the CPU that reads them, and 0 in
+every sample from then on, with kernel 6.8 and with 7.0. `llcmr` and `membw_est` had
+no value until then.
+
+This needs a CPU on which nothing else counts. The hardware watchdog of Linux has a
+counter on every CPU and hides the case: with a counter like that one, the same runs
+read 50. The 2x Xeon Silver 4514Y host has the watchdog, and there v0.3.0 reads 33
+next to such a program, where `perf stat` has 46.1 GB/s of 140.8. So the case is one
+of virtual machines and of hosts where the watchdog is off (`kernel.nmi_watchdog=0`).
+`perf stat -G`, v2.1 and v3.3 switch their cgroup counters on after they opened them,
+and do not cause it.
+
+Now the counters of a CPU are on from the start, and all these samples are right.
+The function that opens them was also tried with a software counter on kernels 5.15,
+6.1, 6.8, 6.12 and 7.0. Next to such a program it counted nothing before, and counts
+from the start now.
+
+**It read too low.** For this one any program that counts a cgroup is enough, v2.1 or
+v3.3 on a cgroup too, but only on Linux 6.2 to 6.6.1. At each change from one cgroup
+to another, these versions stop the counters of the memory controllers for a moment,
+and the traffic in the meantime is not counted. Later versions stop only their times.
+D45 accepts a counter whose time falls behind as long as it goes on, which is right
+for the later versions only. With kernel 6.8 and the change of cgroups of 6.2 to
+6.6.1, next to a load that sleeps and wakes every 200 us on the CPU that reads the
+memory controllers, `mbw` read 42 where 50 is true. Now it has no value there.
+`llcmr` is a ratio, and stays right.
+
+`detect_cgroup_stops_uncore()` goes by the name of the kernel. Its list is that of
+`intp`: Linux 6.2 to 6.6.1, and RHEL 9.3 and 9.4. It also says yes for some that do
+not need it, which are those before 6.2, where neither the counters nor their times
+stop, and 6.5.12, which has the correction.
+
+**What remains.**
+
+- On those kernels `mbw` of the whole host is missing next to such a program, when
+  tasks of different cgroups take turns on the CPU that reads the memory controllers.
+- When that CPU goes off line, the kernel moves the counters to another one. The
+  traffic until then is missing from the sample: 4 to 20 ms of it in the virtual
+  machines.
+- v1.1 was not changed. By its code, it has no check for the second case.
+
+**The published data.** None of it depends on this. In the archive of the JSA, all
+1,248 captures that have `mbw` take it from resctrl, and none from the memory
+controllers. In that of the SBAC-PAD paper, 817 captures of v2 read the memory
+controllers, on kernel 6.8, which does not have the second case. For the first one,
+nothing counted a cgroup: the harness ran one profiler at a time, next to a
+`perf stat` of a process or of whole CPUs. The readings show no sign of it either.
+Where the repetitions of a workload read 3 % or more, none is below 60 % of their
+median. The ten workloads and pairs for which v2 reads 0 have at most 0.6 % in the
+other variants, one of which, v3.2, takes `mbw` from resctrl. In the files of May 2026
+(`bench/plot/dissertation/`), `mbw` of v2 comes from resctrl, and the readings of
+`bench/cause-tests/` have no `mbw`. The 2x Xeon Silver 4514Y host has kernel 7.3.8 and
+the watchdog, so neither case reaches what was measured there.
+
+**Tests.** The unit tests see that the counters of a CPU are on from the start
+(`test-perfev-alias`), go through names of kernels (`test-detect`), and read `mbw`
+with times that fall behind, on both kinds of kernel (`test-perfev-set`,
+`test-counters`). Without any one of the corrections, at least one of them fails.
+All tests of the five variants pass on a laptop with kernel 7.0, those that need root
+too, with v2 and v2.1 built with gcc and with clang.

@@ -89,6 +89,11 @@ counts them in turns. `mbw`, `llcmr` and `membw_est` go by the time that each
 event was counted, and have no value for a sample in which one had no turn
 (D39, D45).
 
+On Linux 6.2 to 6.6.1, `mbw` of the whole host also has no value while another
+program counts a cgroup and tasks of different cgroups take turns on the CPU that
+reads the memory controllers: these kernels do not count all of the traffic then
+(D48).
+
 Normalised by `--mem-bw-max-bps` or `detect_memory_bandwidth_max_bps()`: the
 channels from EDAC, else the DIMMs of dmidecode (root), else the `uncore_imc`
 PMUs, else two; the speed from dmidecode, else DDR4-2400. A warning says when
