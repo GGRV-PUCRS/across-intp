@@ -88,7 +88,7 @@ struct {
  *      those children are invisible to the PID filter even though their
  *      parent is in target_pids.
  *
- *   2. The sched_process_fork tracepoint adds child TGIDs whenever a
+ *   2. The sched_wakeup_new tracepoint adds child TGIDs whenever a
  *      task already in the filter (config or this map) forks. New forks
  *      after attach therefore stay tracked without requiring polling.
  *
@@ -645,9 +645,13 @@ int tp_softirq_exit(struct trace_event_raw_softirq *ctx)
  * load time -- see target_follow() in common/target.c.
  * ===================================================================== */
 
-SEC("tp_btf/sched_process_fork")
-int BPF_PROG(tp_sched_process_fork, struct task_struct *parent,
-             struct task_struct *child)
+/* This used to be at sched_process_fork, where a task can lose the CPU since
+ * Linux 7.0. Until it goes on, the kernel runs the program for no other fork on
+ * that CPU: the process was lost, and with it all that it started (D50). Here,
+ * a moment later in the same fork, the interrupts are off, and the new process
+ * has not run yet. The current task is the one that starts it. */
+SEC("tp_btf/sched_wakeup_new")
+int BPF_PROG(tp_sched_wakeup_new, struct task_struct *child)
 {
     struct intp_config *cfg = intp_cfg();
     if (!cfg || cfg->system_wide) return 0;
@@ -658,7 +662,7 @@ int BPF_PROG(tp_sched_process_fork, struct task_struct *parent,
      * not count (D35). */
     __u32 tgid = (__u32)BPF_CORE_READ(child, tgid);
     if ((__u32)BPF_CORE_READ(child, pid) != tgid) return 0;
-    if (!pid_in_filter(cfg, (__u32)BPF_CORE_READ(parent, tgid))) return 0;
+    if (!should_monitor_current()) return 0;
 
     __u8 one = 1;
     if (bpf_map_update_elem(&descendant_tgids, &tgid, &one, BPF_ANY) != 0)

@@ -228,15 +228,17 @@ ebpf-ring maintains the fork tree in two passes:
    map cannot hold them all. See `target_follow()` in `common/target.c`.
 
 2. **Dynamic tracking via tracepoints** -- the
-   `tp_btf/sched_process_fork` BPF program runs for every new task. When
-   the task is the first of a process (`pid == tgid`) and the TGID of the
-   task that starts it is in either filter, it adds the new TGID. A new
+   `tp_btf/sched_wakeup_new` BPF program runs for every new task, before
+   it can run. When the task is the first of a process (`pid == tgid`) and
+   the TGID of the task that starts it, the current one, is in either
+   filter, it adds the new TGID. It used to run at `sched_process_fork`,
+   where the kernel leaves it out now and then since Linux 7.0 (D50). A new
    thread is left out: its process is in the filter already. A second
    program, on `tp_btf/sched_process_free`, takes a TGID out when the
    kernel frees the first task of the process. That comes after all of
    its threads have ended and after its last switch, so a process counts
    to its end, also when its first thread ends before the others or when
-   another thread calls `exec()`. See `tp_sched_process_fork` /
+   another thread calls `exec()`. See `tp_sched_wakeup_new` /
    `tp_sched_process_free` in `src/intp.bpf.c`, and D35 for what was lost
    with `sched_process_exit`.
 

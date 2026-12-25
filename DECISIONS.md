@@ -2889,7 +2889,7 @@ for yet has ended too. When another thread than the first calls `exec()`, `/proc
 show for a moment a process without any thread, so the profilers look a second time.
 
 v3 and v3.2 go through the list that their BPF programs keep, which must have every
-process of the target. One that starts while they do can be missed, so the program
+process of the target (D50). One that starts while they do can be missed, so the program
 that adds it to the list also counts it, and the target has only ended when that number
 stayed the same. This was tried in virtual machines with kernels 5.15 and 7.0, on a
 target of 3,000 processes, each of which starts the next one and ends after 0.3 ms.
@@ -2948,3 +2948,37 @@ On that host, `make run-tests` of v2 and v2.1 passes with gcc, and with clang an
 `-Wno-c11-extensions` (D35). So do `make test-unit test` of v3, v3.2 and v3.3, and
 `make test test-live` of v3.1. The tests of v3, v3.2 and v3.3 that need root also pass
 in virtual machines with kernels 5.15, 6.8 and 7.0.
+
+## D50 - Processes that v3 and v3.2 missed since Linux 7.0 (2026-12-25)
+
+On Linux 7.0 and later, v3 and v3.2 did not see some of the processes that a target
+starts. Such a process was missing from `cpu` and `blk`, and so was all that it started
+later, without a warning. Every release up to v0.3.0 has this. The end of a target (D49)
+would also have been seen too early. `intp` does not have the defect: its BPF programs
+follow a cgroup, and need no list of processes.
+
+**The cause.** A BPF program adds each new process to the list of the target (D35). It
+ran at the tracepoint `sched_process_fork`. Up to Linux 6.19 a task cannot lose the CPU
+there, and since 7.0 it can. Until that task goes on, the kernel does not run the
+program for any other process that is started on that CPU, whoever starts it.
+
+**The correction.** The program now runs at `sched_wakeup_new`. The kernel gets there a
+moment later in the same fork, with the interrupts off, and before the new process can
+run.
+
+**How much was missing.** That depends on what the lost process goes on to do. In
+virtual machines with kernel 7.0, a target of twelve chains of processes that each
+start the next one lost some in 51 of 172 runs, and the least that `cpu` showed was 30 %
+of its CPU time. Shells that start pipelines of short commands lost 0.2 % at most, in 6
+of 15 runs. With the correction nothing was lost in 173 runs of the first load.
+
+**What remains.** The kernel can skip the programs that follow the requests to the disks
+in the same way, in v3, v3.2 and v3.3. With 32 readers of a loop device this happened to
+one of them 316 times in 4.78 million, and `blk` read 100 % all the same.
+
+**The published data.** Not affected. All captures, also those of May 2026, ran on Linux
+5.15, 6.8 or 6.17.
+
+**Tests.** `test-process-tree.sh` has a target that takes the CPU away from a program
+that starts processes all the time. On kernels 7.0 and 7.3.8 it fails in nearly all runs
+with the program at `sched_process_fork`, in both variants.

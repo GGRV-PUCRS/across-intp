@@ -108,13 +108,14 @@ second profiler, so no published row changes. v0.3.0 has none of them: D39 and
 D42 fixed a part, and D45 the rest, with the corrections of intp 0.12.0. D45
 also corrects v3.1.
 
-All releases up to v0.3.0 have two more. While another program counts a cgroup,
+All releases up to v0.3.0 have three more. While another program counts a cgroup,
 `mbw` of the whole host can read too low in v2 and v2.1 on Linux 6.2 to 6.6.1, and
 0 where the hardware watchdog of the kernel is off (D48). After all processes of a
 target have ended, v2, v2.1, v3, v3.1 and v3.2 go on with its metrics, as 0 or,
-for `llcocc`, as what it left in the cache (D49). The campaigns had no other
-program that counts a cgroup, and no profile shows a target that ended, so no
-published row changes.
+for `llcocc`, as what it left in the cache (D49). On Linux 7.0 and later, v3 and
+v3.2 miss some of the processes that a target starts, so `cpu` and `blk` can read
+too low (D50). The campaigns had no other program that counts a cgroup and no such
+kernel, and no profile shows a target that ended, so no published row changes.
 
 ### SBAC-PAD 2026 paper
 

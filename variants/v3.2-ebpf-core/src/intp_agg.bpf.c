@@ -114,7 +114,7 @@ struct {
  *      those children are invisible to the PID filter even though their
  *      parent is in target_pids.
  *
- *   2. The sched_process_fork tracepoint adds child TGIDs whenever a
+ *   2. The sched_wakeup_new tracepoint adds child TGIDs whenever a
  *      task already in the filter (config or this map) forks. New forks
  *      after attach therefore stay tracked without requiring polling.
  *
@@ -573,9 +573,13 @@ int tp_softirq_exit(struct trace_event_raw_softirq *ctx)
  * after we attach (stress-ng --cache 24, Spark executors, etc.).
  * ===================================================================== */
 
-SEC("tp_btf/sched_process_fork")
-int BPF_PROG(tp_sched_process_fork, struct task_struct *parent,
-             struct task_struct *child)
+/* This used to be at sched_process_fork, where a task can lose the CPU since
+ * Linux 7.0. Until it goes on, the kernel runs the program for no other fork on
+ * that CPU: the process was lost, and with it all that it started (D50). Here,
+ * a moment later in the same fork, the interrupts are off, and the new process
+ * has not run yet. The current task is the one that starts it. */
+SEC("tp_btf/sched_wakeup_new")
+int BPF_PROG(tp_sched_wakeup_new, struct task_struct *child)
 {
     struct intp_config *cfg = intp_cfg();
     if (!cfg || cfg->system_wide) return 0;

@@ -178,8 +178,8 @@ the reasons):
 - `target_pids` static array, with the first 64 processes of the target, until
   the next map has all of them (D49).
 - `descendant_tgids` hash map populated by:
-  - `sched_process_fork` (`tp_btf`): processes that start after the
-    attach, not threads.
+  - `sched_wakeup_new` (`tp_btf`): processes that start after the
+    attach, not threads (D50).
   - Userspace `target_follow()` right after the attach: every process of
     the target (up to 8192, the size of the map) and, for `--pids`, their
     pre-existing fork tree from `/proc`.

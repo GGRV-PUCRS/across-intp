@@ -29,11 +29,12 @@ fail()
     fails=$((fails + 1))
 }
 
-# measure MODE INTERVAL: the target in that mode, with a profiler of its own
+# measure MODE INTERVAL [COMMAND...]: the target in that mode, started by this
+# command, with a profiler of its own
 measure()
 {
     local target profiler
-    "$FORKS" "$1" > "$d/$1.used" 2> "$d/$1.err" &
+    "${@:3}" "$FORKS" "$1" > "$d/$1.used" 2> "$d/$1.err" &
     target=$!
     "$BIN" --pids $target --interval "$2" --duration 60 --output json \
         --no-resctrl --no-perf-events > "$d/$1.json" 2>> "$d/$1.err" &
@@ -78,6 +79,19 @@ wait
 modes+=(relay)
 measure relay 0.01
 
+# "urgent" takes the CPU away from a program that starts processes, too. Since
+# Linux 7.0 the kernel then left out some of the target, and all that these
+# started (D50).
+if chrt -f 1 true 2> /dev/null; then
+    modes+=(urgent)
+    cpu=$(taskset -cp $$ | sed 's/.*[^0-9]//')
+    taskset -c "$cpu" "$FORKS" storm & storm=$!
+    measure urgent 0.25 taskset -c "$cpu"
+    { kill $storm; wait $storm; } 2> /dev/null
+else
+    echo "SKIP: this kernel does not let a test take the CPU from others"
+fi
+
 for m in "${modes[@]}"; do
     used=$(cat "$d/$m.used")
     { ends_without_value "$d/$m.json" &&
@@ -89,10 +103,12 @@ for m in "${modes[@]}"; do
             fail "no word on the processes that do not fit: $(cat "$d/$m.err")"
         continue
     fi
-    # What "relay" says is without the time that it takes to start and to end.
+    # "urgent" is a real-time task, whose CPU time Linux reports from 5.16 on.
+    [ "$m" = urgent ] && grep -q 'without real-time tasks' "$d/$m.err" && continue
+    # What the last two say is without the time that it takes to start and to end.
     awk -v seen="$(seen "$m")" -v used="${used:-0}" -v m="$m" 'BEGIN {
         exit !(used > 0.1 && seen > used * 0.85 &&
-               seen < used * (m == "relay" ? 2 : 1.1)) }' ||
+               seen < used * (m ~ /relay|urgent/ ? 2 : 1.1)) }' ||
         fail "$m: cpu shows $(seen "$m") s of CPU, the target used ${used:-?} s"
 done
 
