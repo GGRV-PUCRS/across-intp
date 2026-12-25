@@ -105,10 +105,11 @@ for m in "${modes[@]}"; do
     fi
     # "urgent" is a real-time task, whose CPU time Linux reports from 5.16 on.
     [ "$m" = urgent ] && grep -q 'without real-time tasks' "$d/$m.err" && continue
-    # What the last two say is without the time that it takes to start and to end.
+    # What these three say is without the end of each thread or process, and they
+    # have thousands. The kernel charges it to their cgroup, and cpu has it too.
     awk -v seen="$(seen "$m")" -v used="${used:-0}" -v m="$m" 'BEGIN {
         exit !(used > 0.1 && seen > used * 0.85 &&
-               seen < used * (m ~ /relay|urgent/ ? 2 : 1.1)) }' ||
+               seen < used * (m ~ /threads|relay|urgent/ ? 2 : 1.1)) }' ||
         fail "$m: cpu shows $(seen "$m") s of CPU, the target used ${used:-?} s"
 done
 
