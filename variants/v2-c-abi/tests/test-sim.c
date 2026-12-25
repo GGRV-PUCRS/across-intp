@@ -174,8 +174,9 @@ static int test_partition(void)
     out_of_files(1);
     ASSERT(isnan(sample(m)));
     out_of_files(0);
+    /* The 3 have ended, after 700 ms in all. */
     ASSERT(sandbox_write("/tmp/dev/sda/sda1/stat",
-                         "1 0 2 3 4 0 5 6 0 1500 7\n") == 0);
+                         "4 0 2 703 4 0 5 6 0 1500 707\n") == 0);
     ASSERT(near(sample(m), 15.0));
     return 0;
 }

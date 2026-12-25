@@ -264,6 +264,13 @@ static int notes(metric_t *m, const char *backend, const char *what)
 #define LOWER      "not of the last-level cache"
 #define GENERIC    "from the generic cache events"
 
+/* Without it, a case has the CPU of the host where it runs, and what the
+ * backends do depends on its vendor (D39). */
+static int on_intel(void)
+{
+    return sandbox_file("/proc/cpuinfo", "vendor_id\t: GenuineIntel\n");
+}
+
 static int test_target_threads(void)
 {
     pid_t *all;
@@ -328,6 +335,7 @@ static int check_process(const char *llcmr_backend)
 
 static int test_process(void)
 {
+    ASSERT(on_intel() == 0);
     ASSERT(start_threads() == 0);
     intp_target_t t = { .pids = { getpid() }, .n_pids = 1 };
     intp_target_set(&t);
@@ -375,6 +383,7 @@ static int check_cpus(const char *llcmr_backend)
 
 static int test_every_online_cpu(void)
 {
+    ASSERT(on_intel() == 0);
     ASSERT(sandbox_file("/sys/devices/system/cpu/online", "0-1,3\n") == 0);
     intp_target_t t = { .n_pids = 0 };
     intp_target_set(&t);
@@ -690,7 +699,7 @@ static int test_arm_cache(void)
 /* Those of a KVM guest on Intel are of the last level. */
 static int test_intel_guest_cache(void)
 {
-    ASSERT(sandbox_file("/proc/cpuinfo", "vendor_id\t: GenuineIntel\n") == 0);
+    ASSERT(on_intel() == 0);
     intp_target_t t = { .n_pids = 0 };
     intp_target_set(&t);
     no_ll_events = 1;
@@ -722,7 +731,7 @@ static int test_uncore_read(void)
 {
     ASSERT(sandbox_dir(PMUS) == 0);
     pmu("uncore_imc_0", "0,8\n", NULL, NULL);
-    ASSERT(sandbox_file("/proc/cpuinfo", "vendor_id\t: GenuineIntel\n") == 0);
+    ASSERT(on_intel() == 0);
     intp_target_t t = { .mem_bw_max_bps_override = 64000000 };
     intp_target_set(&t);
     metric_t *bw = start(metric_mbw(), "perf_uncore_imc");
