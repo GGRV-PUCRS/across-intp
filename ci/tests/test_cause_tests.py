@@ -1,6 +1,6 @@
 """bench/cause-tests: the archived readings give the numbers that the texts
-quote (DECISIONS.md D40, D43, D44 and D46), and the helper reads what the tools
-write."""
+quote (DECISIONS.md D40, D43, D44, D46 and D51), and the helper reads what the
+tools write."""
 from __future__ import annotations
 
 import importlib.util
@@ -101,6 +101,44 @@ def test_socket_load_holds_more_cache_on_the_older_system(tables):
     for p in programs:
         off = _per_run(t[f"{p} / {kernels[1]} / net.core.skb_defer_max=0"][0])
         assert abs(statistics.median(off) - statistics.median(held[kernels[1], p])) < 2
+
+
+def _next_to(tables, case: str, sockets) -> tuple[list[float], list[float], list[float]]:
+    """What all groups have in the cache, and one access of the neighbor after its rest
+    and without its data in the cache: the lowest and the highest value of the runs."""
+    rows = [_table(tables, "Cache of a socket while one program uses the disk")[f"{case} / {s}"] for s in sockets]
+    counts = [float(x) for r in rows for x in r[2].split(" to ")]
+    access, not_in_cache = ([x for r in rows for x in _per_run(r[n])] for n in (3, 4))
+    assert len(access) == (5 if case == "read-and-use" else 10) * len(rows)
+    return tuple([min(x), max(x)] for x in (counts, access, not_in_cache))
+
+
+@pytest.mark.parametrize("case, counted, access", [
+    ("alone", [27.5, 30.0], [28, 29]),
+    ("read", [0.4, 8.6], [91, 102]),
+    ("read-and-use", [11.4, 29.0], [51, 71]),
+    ("read-direct", [20.9, 29.9], [31, 34]),
+    ("read-memory", [28.0, 29.9], [98, 100]),
+    ("write", [28.5, 30.0], [94, 104]),
+])
+def test_the_cache_looks_free_only_next_to_disk_reads(tables, case, counted, access):
+    measured = _next_to(tables, case, (0, 1))
+    assert measured[:2] == (counted, access) and 98 <= measured[2][0] <= measured[2][1] <= 107
+
+
+def test_disk_reads_into_the_memory_of_another_socket(tables):
+    assert _next_to(tables, "read-far", [0])[:2] == ([1.0, 10.5], [98, 98])
+    counted, access, _ = _next_to(tables, "read-far", [1])
+    assert counted == [28.3, 29.9] and access[1] <= 34
+
+
+def test_which_programs_read_from_the_disk(tables):
+    t = _table(tables, "Cache of a socket while one program uses the disk")
+    read = {c: sorted(x for s in (0, 1) for x in _per_run(t[f"{c} / {s}"][5]))
+            for c in ("alone", "read", "read-far", "read-direct", "read-and-use", "read-memory", "write")}
+    assert read["read"][:3] == [1271, 1279, 6480]
+    assert min(read["read-far"] + read["read-direct"]) > 5600 and read["read-and-use"][0] > 3300
+    assert max(read["alone"] + read["read-memory"] + read["write"]) == 0
 
 
 def test_reference_preempts_at_every_sample(tables):

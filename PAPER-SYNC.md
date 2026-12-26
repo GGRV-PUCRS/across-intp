@@ -215,6 +215,15 @@ No figure and no table of results changes. Done after the release:
 - [x] The dissertation: the table of figure sources in its appendix names the scripts of `bench/plot/dissertation/` and the exploratory runs next to them.
 - [x] The dissertation, Section 5.7: it quotes `disk-busy-time` and `socket-load` of `bench/cause-tests/` (D43, D44), and says where the tests are.
 
+## After v0.3.0 (D51)
+
+| Section | Manuscript text | Source |
+|---|---|---|
+| Section 7.4, and a pointer to it in S2 | the processor counts the cache of tasks and not of devices, so the `llcocc` of an application that reads from disk is a lower bound, and a low one does not mean free cache; app13 only writes, and app07 reads, most likely its own memory from the swap, but more than a thousand times as much from memory | the two references there; D51; archive |
+| The dissertation, Section 9.6, Tables 4.5 and 10.1, Section 10.4, Appendix A.3 | the same, with the test on the second host; app07 on that host too; app15 of the first study, whose `llcocc` may be too low; HiBench | D51, `disk-reads`, archive |
+
+No figure, no table of results and no conclusion changes.
+
 ## Not requiring any `.tex` change
 
 - CV-leakage fix (Phase 2.1): implemented, verified, does not move any number the paper currently cites — no text change forced, though a methods-section footnote noting the grouped-CV check would strengthen the reproducibility claim.

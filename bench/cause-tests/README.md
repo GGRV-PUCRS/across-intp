@@ -2,9 +2,10 @@
 
 The campaign of the JSA article shows four differences that its own data do
 not explain. The first five tests look for their causes. Each of them runs the
-load of the campaign again and changes one thing at a time. The last two tests do
+load of the campaign again and changes one thing at a time. The next two tests do
 the same for two differences between the systems of the first study, the one of
-the SBAC-PAD article.
+the SBAC-PAD article. The last test is about `llcocc` next to a program that reads
+files from a disk. D51 says which loads of the two studies read from it.
 
 | Test | What the campaign shows | What the test changes | Answer |
 | --- | --- | --- | --- |
@@ -15,14 +16,16 @@ the SBAC-PAD article.
 | `network-preemptions.sh` | in k3s and Incus, the network load is preempted about twice as often as elsewhere | the network of the container, and a core-scheduling cookie elsewhere on the host | not found: a network stack of its own does not double the rate. One task with a cookie, anywhere on the host, divides it by three |
 | `disk-busy-time.sh` | v2 reads `blk` at 99 % on the mixed disk load (app15) with kernel 5.15, and at 44 % with kernel 6.8 | the kernel | the kernel is the cause: 5.15 counts a whole clock tick as busy whenever a request starts in it |
 | `socket-load.sh` | v2 reads `llcocc` at 96 % on the socket load (app11) with kernel 5.15, and at 38 % with kernel 6.8 | the kernel, and the version of stress-ng | both are causes: the load holds more of the cache on the older kernel, and also with the older stress-ng |
+| `disk-reads.sh` | nothing. In use, `llcocc` of all programs together falls while one of them reads from a disk | whether the data come from the disk or from memory, with or without the page cache, and whether they are read, used or written | what a program reads from the disk and uses takes cache from the other programs, and the processor counts it for none. Through the page cache it takes most of it |
 
 [DECISIONS.md](../../DECISIONS.md) has the numbers and what follows from them:
 D40 for the first tests, D46 for `memory-use.sh` and the second part of
-`cache-misses.sh`, D43 and D44 for the last two.
+`cache-misses.sh`, D43 for `disk-busy-time.sh`, D44 for `socket-load.sh`, and D51
+for `disk-reads.sh`.
 
 ## The readings
 
-`readings/` has one line per run, of 23 and 24 December 2026. All but those of
+`readings/` has one line per run, of 23, 24 and 26 December 2026. All but those of
 `disk-busy-time.tsv` come from a host with two Xeon Silver 4514Y processors and
 kernel 7.3.8. The profilers are those of v0.2.8, and stress-ng is 0.17.06, as in
 the campaign. This prints the numbers that the texts quote:
@@ -78,6 +81,17 @@ socket of the host, and both sockets ran at the same time (`node`).
 `llc_occupancy_pct` is the share of the cache that the virtual machine held. In
 the runs with a `sysctl`, that setting of the kernel was changed.
 
+`disk-reads.tsv` has ten runs of each case on each socket (`node`), in two series of
+five on the same day. `read-and-use` was added for the second one (runs 6 to 10).
+`counted_mb` is what the groups of resctrl have in the cache of that socket, all
+together: the median of ten counts next to the case, with the lowest and the highest
+one. `access_ns` is the time of one access of a neighbor that went through its data
+again after a rest of 0.4 s: the median of five rests, with the shortest and the
+longest one. `not_in_cache_ns` is the same time after a rest before which the
+neighbor removed its data from the cache. Where the two are equal, nothing of its
+data was left. In runs 2 and 7 of `read` on socket 0, right after a `write`, the disk
+gave less than 1300 MB, and 6480 MB or more in the others. No profiler ran.
+
 ## Running a test
 
 Each test takes a new directory for its results, and all but `disk-busy-time.sh`
@@ -105,4 +119,6 @@ sudo REF=HEAD PLACES=bare CASES="none v2.1 v3.3" bench/cause-tests/cache-misses.
 `disk-busy-time.sh` needs only stress-ng and a directory on the disk to look at.
 It shows how the running kernel counts, so a comparison takes one run on each
 kernel. `socket-load.sh` takes the kernels to compare as files, and boots them in
-a virtual machine.
+a virtual machine. `disk-reads.sh` needs resctrl mounted, one NUMA node for each
+socket, nothing else running on the host, and a directory with 6 GB free on the disk
+to look at.

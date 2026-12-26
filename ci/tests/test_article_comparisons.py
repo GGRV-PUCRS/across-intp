@@ -128,7 +128,8 @@ def test_unknown_load_is_refused(tmp_path):
 # --------------------------------------------------------- text of the article
 
 def _text_run(base: Path, env: str, variant: str, load: str, rep: int = 1, stage: str = "solo", start_iso: str = "",
-              ops: float = 1, busy: float = 25, ghz: float = 3, misses: float = 1e6, net: float = 0, **metrics: float) -> None:
+              ops: float = 1, busy: float = 25, ghz: float = 3, misses: float = 1e6, net: float = 0, disk: float = 0,
+              step: float = 1, **metrics: float) -> None:
     """One run of 20 equal samples; the host's 48 CPUs are `busy` percent busy."""
     d = base / env / variant / stage / load / f"rep{rep}"
     d.mkdir(parents=True)
@@ -137,8 +138,8 @@ def _text_run(base: Path, env: str, variant: str, load: str, rep: int = 1, stage
     (d / "workload.log").write_text(f"stress-ng: metrc: [7] cpu  9  1.0  1.0  1.0  {ops:.2f}  1.0\n")
     cells = [f"{metrics.get(c, 0):g}" for c in COLUMNS]
     (d / "portable.tsv").write_text("\n".join(["\t".join(COLUMNS)] + ["\t".join([str(i), *cells]) for i in range(21)]) + "\n")
-    gt = f"{busy}\t0\t0\t{net}\t0\t1\t{busy / 100 * 48 * ghz * 1e9:.0f}\t1\t{misses:.0f}\t--\t--"
-    (d / "groundtruth.tsv").write_text("\n".join(["ts\tcpu_busy_pct"] + [f"{i}\t{gt}" for i in range(21)]) + "\n")
+    gt = f"{busy}\t{disk}\t0\t{net}\t0\t1\t{busy / 100 * 48 * ghz * 1e9:.0f}\t1\t{misses:.0f}\t--\t--"
+    (d / "groundtruth.tsv").write_text("\n".join(["ts\tcpu_busy_pct"] + [f"{i * step}\t{gt}" for i in range(21)]) + "\n")
 
 
 def _archive(tmp_path: Path) -> Path:
@@ -156,6 +157,8 @@ def _archive(tmp_path: Path) -> Path:
     _text_run(root / "superseded/p2-15metric-xdeploy", "bare", "v2.1", "app16_cpu_oversub", schedthr=100)
     _text_run(pairs, "bare", "v2.1", "app10_search", ops=100)
     _text_run(pairs, "bare", "v2.1", "app10_search__vs__app05_membw", stage="pairwise", ops=63, busy=50, ghz=2.4)
+    # 20 MB every 1.25 s as the harness counted them, which are 10 MB, and 300 million lines of 64 bytes a second
+    _text_run(pairs, "container", "v3.3", "app07_ordering", disk=20, misses=300e6, step=1.25)
     for ms, psp in ((100, 140), (1000, 32)):
         _text_run(root / f"final/03-cadence-sweep/cadence-{ms:04d}ms", "bare", "v2.1", "app05_streaming", psp=psp, cpu=25)
     for rep, psp in ((1, 10000), (2, 300)):
@@ -181,6 +184,7 @@ def test_article_text(tmp_path):
     assert fast == ["v2.1", "1000", "32", "32", "20"]
     assert dsb == ["v3.3", "300, 10,000"]
     assert rows["app10_search"] == [["v2.1", "0.63", "2.40 / 3.00", "0.79"]]
+    assert rows["app07_ordering"] == [["Docker", "v3.3", "8.4", "19.2", "2,289"]]
     assert rows["app20_cs_websearch"] == [["Docker", "v2.1", "1.00", "1.00", "1.0 to 1.0", "6"]]
     assert rows["app19_cs_datacaching"] == [["VM", "v3.3", "--", "75.00", "50.0 to 100.0", "25"]]
 

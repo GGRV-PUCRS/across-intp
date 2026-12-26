@@ -8,8 +8,8 @@ DIR has the tables that the tests write, one or more of them. Without it, the
 script reads bench/cause-tests/readings/, the runs behind DECISIONS.md D40 and
 the supplement of the JSA article (Section S2, item xvii, and Section S3), those
 behind D46 (cache-misses-after-restart, cache-misses-after-memory-use and
-memory-use), and those behind D43, D44 and Section 5.7 of the dissertation
-(disk-busy-time and socket-load).
+memory-use), those behind D43, D44 and Section 5.7 of the dissertation
+(disk-busy-time and socket-load), and those behind D51 (disk-reads).
 
 The cache misses have several rounds, on bare metal and in Docker, and each round
 has one run of every case. Two cases are compared within the round, because the
@@ -136,6 +136,18 @@ def sockets(rows):
         print(f"| {program} | {kernel} | {setting} | {each(rs, 'llc_occupancy_pct', 1)} | {each(rs, 'ops_per_s')} |")
 
 
+def disk_reads(rows):
+    header("Cache of a socket while one program uses the disk, one value per run", "case", "socket",
+           "what all groups have before it, MB", "and next to it, MB", "lowest and highest of these counts, MB",
+           "one access of the neighbor after its rest, median of five, ns", "the same with its data removed from the cache, ns",
+           "read from the disk, MB", "written to the disk, MB")
+    cases = list(dict.fromkeys(r["case"] for r in rows))
+    for (case, node), rs in sorted(groups(rows, "case", "node").items(), key=lambda k: (cases.index(k[0][0]), int(k[0][1]))):
+        counts = f"{min(values(rs, 'counted_mb_min')):.1f} to {max(values(rs, 'counted_mb_max')):.1f}"
+        print(f"| {case} | {node} | {each(rs, 'counted_before_mb', 1)} | {each(rs, 'counted_mb', 1)} | {counts} | {each(rs, 'access_ns')} "
+              f"| {each(rs, 'not_in_cache_ns')} | {each(rs, 'disk_read_mb')} | {each(rs, 'disk_written_mb')} |")
+
+
 def memory(rows):
     header("Memory of the host used by another program before the network load, one line per round", "round", "used by",
            "free blocks of the kernel, GB", "cache misses, M/s", "blocks allocated, k/s", "misses to clear a block",
@@ -220,7 +232,7 @@ def main():
     ap.add_argument("dir", nargs="?", default=os.path.join(HERE, "cause-tests", "readings"))
     args = ap.parse_args()
     shows = {"incus-preemptions": incus, "network-preemptions": network, "reference-preemptions": reference,
-             "disk-busy-time": disk, "socket-load": sockets, "memory-use": memory}
+             "disk-busy-time": disk, "socket-load": sockets, "memory-use": memory, "disk-reads": disk_reads}
     tables = {name: rows for name in shows if (rows := table(args.dir, name))}
     misses = {name: rows for name in sorted(x[:-4] for x in os.listdir(args.dir) if x.startswith("cache-misses") and x.endswith(".tsv"))
               if (rows := table(args.dir, name))}

@@ -191,6 +191,32 @@ def network(*bases):
                             f"{med(values(dirs, 'nets')):.0f}")
 
 
+def reads(rundir):
+    """Bytes per second that the host reads from its disk and from its memory. Up to v0.3.0 the
+    harness added up the disk and its partition, so the disk has half of what it wrote (D51).
+    The misses of a line are those of one second of perf, and the lines are further apart."""
+    with open(os.path.join(rundir, "groundtruth.tsv")) as fh:
+        rows = [line.split("\t") for line in fh][1:]
+    time = float(rows[-1][0]) - float(rows[0][0])
+    return (sum(float(r[2]) for r in rows[1:]) * 2**20 / 2 / time,
+            mean(float(r[9]) for r in rows[1:] if r[9] != "--") * LINE)
+
+
+def disk_reads(*bases):
+    table("Loads that read 0.1 MB/s or more from the disk in the median run (Section 7.4)", "load", "environment", "variant",
+          "from the disk, MB/s", "from memory, GB/s", "memory / disk, lowest run")
+    envs = [*HOST, "vm-guest"]
+    for base in bases:
+        for stage in ("solo", "pairwise"):
+            for load in M.discover_workloads(base, envs, VARIANTS, stage):
+                for env in envs:
+                    for var in VARIANTS:
+                        rates = [reads(d) for d in runs(base, env, var, load, stage)]
+                        if rates and med(d for d, _ in rates) >= 1e5:
+                            row(load, HOST.get(env, "VM"), var, *(f"{med(x) / u:.1f}" for x, u in zip(zip(*rates), (1e6, 1e9))),
+                                f"{min(m / d for d, m in rates if d):,.0f}")
+
+
 def main():
     if len(sys.argv) != 2 or not os.path.isdir(f"{sys.argv[1]}/final"):
         sys.exit(__doc__)
@@ -205,6 +231,7 @@ def main():
     interval(f"{root}/final/03-cadence-sweep")
     dsb(f"{root}/final/05-tier-c-dsb")
     network(f"{root}/final/04-tier-b-realapps", f"{root}/final/05-tier-c-dsb")
+    disk_reads(tier_a, *(f"{root}/final/{t}" for t in ("02-w5-colocation", "04-tier-b-realapps", "05-tier-c-dsb")))
 
 
 if __name__ == "__main__":
