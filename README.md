@@ -239,6 +239,10 @@ which lacked the KVM guest: `make-aggregate-means.py` dropped that column of
 the guest's captures (D32). The title of the C variant's panel reads p = 0.437
 where it read 0.429.
 
+Figures 5 and 6 differ from the renders up to v0.3.0 in their marks of
+significance (D52). Figure S1 has the stage names that the article uses, and
+Figure S3 larger numbers; their content is the same.
+
 The sequence below also renders `fig_psi.pdf`, `fig_fingerprint_v21_prefix.pdf`
 and the graphical abstract, which are not in the revised manuscript.
 

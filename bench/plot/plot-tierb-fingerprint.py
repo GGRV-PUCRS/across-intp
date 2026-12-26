@@ -174,33 +174,33 @@ def heatmap_panel(ax, med, key, apps, applabels, metrics, norm_max,
     im = ax.imshow(M, aspect="auto", cmap="YlOrRd", vmin=0, vmax=1)
     ax.set_xticks(range(len(metrics)))
     ax.set_xticklabels(metrics if show_x else [""] * len(metrics),
-                       rotation=90, fontsize=7)
+                       rotation=90, fontsize=10)
     ax.set_yticks(range(len(apps)))
-    ax.set_yticklabels(applabels if show_y else [""] * len(apps), fontsize=8)
+    ax.set_yticklabels(applabels if show_y else [""] * len(apps), fontsize=10)
     for ri in range(len(apps)):
         for ci in range(len(metrics)):
             if not np.isnan(raw[ri, ci]):
                 txt = f"{raw[ri,ci]:.0f}" if abs(raw[ri, ci]) >= 1 else "0"
-                ax.text(ci, ri, txt, ha="center", va="center", fontsize=6,
+                ax.text(ci, ri, txt, ha="center", va="center", fontsize=9.5,
                         color="white" if M[ri, ci] > 0.6 else "black")
                 # PROXY (e.g. v2.1 vm-guest llcocc via the miss-ratio fallback):
                 # a real reading via a substitute backend -- a small triangle
                 # marker in the cell corner, since imshow cells can't carry a
                 # matplotlib hatch the way a Rectangle patch can.
                 if status.get((env, var, apps[ri]), {}).get(metrics[ci]) == "PROXY":
-                    ax.plot(ci + 0.32, ri - 0.32, marker="^", ms=4,
+                    ax.plot(ci + 0.36, ri - 0.36, marker="^", ms=5,
                             color="black", zorder=5, clip_on=False)
             elif masked(mask, env, var, apps[ri], metrics[ci]):
                 ax.add_patch(Rectangle((ci - 0.5, ri - 0.5), 1, 1, **PREFIX_STYLE))
             else:
-                ax.text(ci, ri, "—", ha="center", va="center", fontsize=6, color="grey")
+                ax.text(ci, ri, "—", ha="center", va="center", fontsize=9.5, color="grey")
     for _, c, left, span in _class_spans(metrics):
         if left > 0:   # above the pre-fix hatch, so class blocks stay legible
             ax.axvline(left - 0.5, color="black", lw=1.0, zorder=5)
     if show_classlabels:
         for pos, c, _, _ in _class_spans(metrics):
             ax.text(pos, -0.85, style.resource_class_label(c), ha="center",
-                    va="bottom", fontsize=8,
+                    va="bottom", fontsize=10.5,
                     color=CLASS_COLOR.get(c, "k"), fontweight="bold")
     return im
 
@@ -229,7 +229,7 @@ def fig_fingerprint(med, status, cls, apps, envs_show, variants, out, *,
     applabels = [alabel(med, envs_show, all_variants or variants, a) for a in apps]
     nr, nc = len(envs_show), len(variants)
     fig, axes = plt.subplots(nr, nc, squeeze=False,
-                             figsize=(0.52 * len(metrics) * nc + 2.5, 2.1 * nr + 1.1))
+                             figsize=(0.52 * len(metrics) * nc + 2.5, 2.1 * nr + 1.6))
     im = None
     for ri, e in enumerate(envs_show):
         for ci, v in enumerate(variants):
@@ -240,13 +240,13 @@ def fig_fingerprint(med, status, cls, apps, envs_show, variants, out, *,
                                show_classlabels=(ri == 0), status=status,
                                mask=mask)
             if ri == 0:                      # variant column header (above class row)
-                ax.annotate(style.VARIANT_LABEL.get(v, v), xy=(0.5, 1.17),
+                ax.annotate(style.VARIANT_LABEL.get(v, v), xy=(0.5, 1.22),
                             xycoords="axes fraction",
                             ha="center", va="bottom", fontsize=12, fontweight="bold")
         # environment row label, just outboard of the app ticks (-0.42 left a
         # blank gutter between the label and the tick text; -0.26 still had
         # more gutter than needed once the app-name column itself is short)
-        axes[ri][0].annotate(style.env_label(e), xy=(-0.19, 0.5),
+        axes[ri][0].annotate(style.env_label(e), xy=(-0.215, 0.5),
                              xycoords="axes fraction", ha="center", va="center", rotation=90,
                              fontsize=12, fontweight="bold", color="#333333")
     if pdf:
@@ -267,7 +267,7 @@ def fig_fingerprint(med, status, cls, apps, envs_show, variants, out, *,
                         hspace=0.22, wspace=0.06)
     cax = fig.add_axes([0.928, 0.15, 0.008, 0.695])
     cb = fig.colorbar(im, cax=cax)
-    cb.set_label("intensity (per metric, ÷ max across apps within environment)", fontsize=8)
+    cb.set_label("intensity (per metric, ÷ max across apps within environment)", fontsize=10)
     # y pins the suptitle just above the variant headers (which sit at 1.16
     # axes fraction); the default 0.98 left a blank band under the title.
     fig.suptitle("Real applications stress several resource classes at once when adequately driven\n"
@@ -290,13 +290,13 @@ def _paper_layout(fig, im, nc, mask, flagged):
     app is flagged (none is on the v0.2.0 data, after the web-search and DSB
     re-drives)."""
     left = 0.135 if nc == 1 else 0.075
-    fig.subplots_adjust(left=left, right=0.90, top=0.84, bottom=0.20,
+    fig.subplots_adjust(left=left, right=0.90, top=0.85, bottom=0.255,
                         hspace=0.22, wspace=0.06)
-    cax = fig.add_axes([0.915, 0.20, 0.010, 0.64])
+    cax = fig.add_axes([0.915, 0.255, 0.010, 0.595])
     cb = fig.colorbar(im, cax=cax)
     cb.set_label("intensity (per metric, ÷ max across apps\nwithin environment)",
-                 fontsize=8)
-    cb.ax.tick_params(labelsize=7)
+                 fontsize=9.5)
+    cb.ax.tick_params(labelsize=9)
     handles = [
         Line2D([], [], ls="none", marker="$—$", ms=7, color="grey",
                label="unavailable"),
@@ -312,7 +312,7 @@ def _paper_layout(fig, im, nc, mask, flagged):
                                  **{k: v for k, v in PREFIX_STYLE.items()
                                     if k != "zorder"}))
     fig.legend(handles=handles, loc="lower center", ncol=len(handles),
-               fontsize=8, frameon=False, bbox_to_anchor=(0.5, 0.0),
+               fontsize=10, frameon=False, bbox_to_anchor=(0.5, -0.01),
                handlelength=1.4, columnspacing=1.6)
 
 
