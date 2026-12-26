@@ -41,11 +41,12 @@ ORDER = ["netp", "nets", "blk", "mbw", "llcmr", "llcocc", "cpu",
          "schedlat", "psi_mem", "membw_est", "psi_io", "schedthr", "steal",
          "psp", "idle_preempt"]
 CANON = {"netp", "nets", "blk", "mbw", "llcmr", "llcocc", "cpu"}
-PORTABLE = {"schedlat", "psi_mem", "membw_est", "psi_io", "schedthr", "steal"}
+PORTABLE = {"schedlat", "psi_mem", "membw_est", "psi_io", "schedthr", "steal",
+            "psp", "idle_preempt"}
 GUARD = {"schedthr", "steal"}            # should stay flat under contention
 ENVS = ["bare", "container", "vm-guest"]
 NEGLIGIBLE = 0.147                        # |Cliff's delta| below this = negligible
-SIG = {"-", "n/a", ""}                    # non-significant markers
+SIG = {"-", "n/a", "n.s.", ""}            # non-significant markers
 
 
 def load(tsv: Path):

@@ -35,11 +35,12 @@ ORDER = ["netp", "nets", "blk", "mbw", "llcmr", "llcocc", "cpu",
          "schedlat", "psi_mem", "membw_est", "psi_io", "schedthr", "steal",
          "psp", "idle_preempt"]
 CANON = {"netp", "nets", "blk", "mbw", "llcmr", "llcocc", "cpu"}
-PORTABLE = {"schedlat", "psi_mem", "membw_est", "psi_io", "schedthr", "steal"}
+PORTABLE = {"schedlat", "psi_mem", "membw_est", "psi_io", "schedthr", "steal",
+            "psp", "idle_preempt"}
 GUARD = {"schedthr", "steal"}
 ENVS = ["bare", "container", "vm-guest"]
 NEGLIGIBLE = 0.147
-SIG = {"-", "n/a", ""}
+SIG = {"-", "n/a", "n.s.", ""}
 SATURATED = 0.98
 
 GROUP_COLOR = {"guard": style.VERMILLION, "portable": style.BLUISH_GREEN,

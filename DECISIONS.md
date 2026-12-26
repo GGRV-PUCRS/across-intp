@@ -3056,3 +3056,24 @@ wrote in both studies. No manuscript quotes them. The correlation of `blk` with 
 reference in the first study uses their sum, and a factor of two does not change it. The
 table of `docs/reports/W4-faithfulness-r2.md` has them as `gt_disk`. The rates above have
 every byte once, and from now on the harness adds up only the disks.
+
+## D52 - The marks of significance in the colocation figures (2026-12-26)
+
+In the figures of the colocation results, a filled marker says that the change is
+significant for at least half of the five victims. Three scripts draw them:
+`plot-fig11-fig12-jsa.py`, `jsa-fig-w5.py` and `plot-w5-victim-delta.py`. They left out
+the changes marked `-` and `n/a`, but not those marked `n.s.`, which is what the analysis
+writes for a change that is not significant. So 7 of the 84 markers of `fig_victim.pdf`
+were filled and should be open:
+
+- `schedlat` on bare metal and in Docker, under v2.1 and v3.3 (two of the five victims);
+- `schedlat` (two), `cpu` (one) and `idle_preempt` (one) in the KVM guest, under v3.3.
+
+In `fig_vmproxy.pdf`, the bar of `schedlat` on bare metal said "signif." and now says
+"n.s.". Its axis is also a little wider, since a note ran over the edge of the panel.
+`psp` and `idle_preempt` had the color of the seven original metrics, and now have that
+of the complementary ones.
+
+Only the figures were wrong. The table that they read, the tests behind it and the
+numbers that the manuscripts quote stay as they are. Releases v0.2.0 to v0.3.0 draw the
+wrong marks.
