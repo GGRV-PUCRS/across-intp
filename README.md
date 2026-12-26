@@ -117,6 +117,13 @@ v3.2 miss some of the processes that a target starts, so `cpu` and `blk` can rea
 too low (D50). The campaigns had no other program that counts a cgroup and no such
 kernel, and no profile shows a target that ended, so no published row changes.
 
+Two more things about the archives are in D51. `disk_read_mb` and `disk_write_mb` of
+`groundtruth.tsv` are twice what the host read and wrote, because the harness added up a
+disk and its partitions. `llcocc` does not count what a program reads from a disk, so it
+is a lower bound for app07 of the JSA campaign on bare metal and in Docker, where the
+effect is small, and for app15 of the SBAC-PAD campaign, where its size is not known. No
+published row changes.
+
 ### SBAC-PAD 2026 paper
 
 DOI: [10.1109/SBAC-PAD70266.2026.00014](https://doi.org/10.1109/SBAC-PAD70266.2026.00014).
@@ -247,7 +254,7 @@ and the graphical abstract, which are not in the revised manuscript.
 | Table S2, evidence for the reliability levels | [docs/reports/W4-faithfulness-r2.md](docs/reports/W4-faithfulness-r2.md), [docs/reports/portable-faithfulness.md](docs/reports/portable-faithfulness.md) |
 | Table S4, correlation between the conference releases | `bench/analyze-conference-agreement.py` on `aggregate-means.tsv` of the v0.1.0 artifact (DECISIONS.md D36) |
 | Section 6.4.1, and Section S2, items (xvi) and (xvii): one load under both variants | `bench/analyze-variant-pairs.py` on `01-tier-a-cross-deployment/` (DECISIONS.md D35 and D36) |
-| Sections 6.2.3, 6.2.4, 6.3.2, 6.4.2 and S2 to S5: numbers of the text that come straight from the archive | `bench/analyze-article-text.py` on the whole archive |
+| Sections 6.2.3, 6.2.4, 6.3.2, 6.4.2, 7.4 and S2 to S5: numbers of the text that come straight from the archive | `bench/analyze-article-text.py` on the whole archive |
 | Section S2, item (xvii), and Section S3: tests on the second host | `bench/analyze-cause-tests.py` on `bench/cause-tests/readings/` (DECISIONS.md D40 and D46) |
 
 Table 1 (comparison with prior systems) is drawn from the literature and has no
@@ -580,7 +587,10 @@ rows of the Variant Comparison table keep them apart.
 - **blk** -- Block I/O utilization (disk busy percentage)
 - **mbw** -- Memory bandwidth utilization (LLC-to-DRAM traffic)
 - **llcmr** -- LLC miss ratio (cache misses / cache references)
-- **llcocc** -- LLC occupancy (bytes of last-level cache occupied)
+- **llcocc** -- LLC occupancy (bytes of last-level cache occupied). While a program
+  reads files from a disk, its value is a lower bound, and a low one does not mean
+  that the cache is free: the processor counts what is read from the disk for no
+  program (D51)
 - **cpu** -- CPU utilization (user + system time percentage)
 
 ### VM-portable metrics (separate `--portable-metrics` benchmark)

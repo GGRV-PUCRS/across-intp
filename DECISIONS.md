@@ -2982,3 +2982,77 @@ one of them 316 times in 4.78 million, and `blk` read 100 % all the same.
 **Tests.** `test-process-tree.sh` has a target that takes the CPU away from a program
 that starts processes all the time. On kernels 7.0 and 7.3.8 it fails in nearly all runs
 with the program at `sched_process_fork`, in both variants.
+
+## D51 - What a program reads from a disk can take the cache, and no group has it (2026-12-26)
+
+While a program reads files from a disk, the `llcocc` of all programs on its socket
+falls, and so does the count of all groups of resctrl together, as if the cache were
+free. It is not: a neighbor finds its data gone. The processor counts what a disk brings
+to the cache for no program, so no variant can correct this. It is the limit of D28 for
+the cache. It was seen next to services that `intp` measured, and after its 0.12.0 the
+`docs/METRICS.md` of `intp` describes it too. No profiler changes.
+
+**The test.** `bench/cause-tests/disk-reads.sh` ran on a 2x Xeon Silver 4514Y host with
+kernel 7.3.8, ten times on each socket. A program uses files of 1 GB on an SSD behind a
+RAID controller, one after another. A neighbor on the same socket goes through 15 MB of
+its own memory, rests for 0.4 s, and goes through them again. With its data in the cache
+one access takes 28 to 29 ns, and without them 98 to 107 ns.
+
+| The program | All groups together have, of 30 MB, lowest and highest count | One access of the neighbor after its rest, median of five |
+|---|---|---|
+| does nothing | 28 to 30 MB | 28 to 29 ns |
+| reads from the disk, through the page cache | 0.4 to 9 MB | 91 to 102 ns |
+| reads from the disk, without the page cache, and goes through the data | 11 to 29 MB | 51 to 71 ns |
+| the same, but does not look at the data | 21 to 30 MB | 31 to 34 ns |
+| reads the same files from memory | 28 to 30 MB | 98 to 100 ns |
+| writes to the disk, through the page cache | 28 to 30 MB | 94 to 104 ns |
+
+The neighbor also loses its data to a program that reads from memory, and after most
+rests to one that writes to the disk. This is the usual contention, and the whole cache
+still belongs to some group. Only next to the programs that read from the disk does the
+cache look free, most of all through the page cache. Without the page cache, the neighbor
+loses a part of its data to a program that goes through what it reads (five runs on each
+socket), and almost none to one that does not.
+
+**What has the cache.** After a program had read a file of 1 GB from the disk, it went
+through the last 16 MB of it and found them in the cache, nearly all of them on socket 0
+and about half on socket 1. One access took 38 to 39 ns on socket 0 and 72 to 74 ns on
+socket 1, against 106 ns for 16 MB from the middle of the file. All groups together had
+less than 2 MB. This was tried by hand, five times on each socket.
+
+**The cause, as far as known.** A device writes into the last-level cache, and once a
+program has read the data they can spread over all of it (IDIO, MICRO 2022, for a network
+card; A4, ISCA 2025, for SSDs). Intel lists a count of the occupancy of devices only for
+Granite Rapids and Sierra Forest (RDT architecture specification, revision 1.4, appendix
+A.2), and the CPUID of this host has none (leaf 0FH, subleaf 1, EAX bit 9). Two things
+were not explained. The data still belong to no group after the program has read them.
+With the program on socket 1 and the page cache in the memory of socket 0, where the disk
+is attached, the count does not fall, and the neighbor keeps its data but for a part of
+them in the first rest of each run (`read-far`). With the sockets the other way round, the
+count falls and the neighbor loses its data.
+
+**The published data.** No row changes. The disk loads app13 and app14 only write to the
+disk: in none of the runs behind their results did the host read more than 0.3 MB/s on
+average. Two loads read from it.
+
+- app07 of the second study reads 4 to 8 MB/s in the median run on bare metal and in
+  Docker, most likely its own memory from the swap. That is more than a thousand times
+  less than what the host reads from memory next to it (`bench/analyze-article-text.py`),
+  so the effect on its `llcocc` is small. Alone in the rerun on the second host it reads
+  3 MB/s, and 12 in Incus, at least 700 times less than from memory.
+- app15 of the first study reads 10 to 12 MB/s in the median run of v1.1, v2 and v3.2, and
+  26 MB/s in that of v0.2. It does so in every second, so the archive cannot tell what its
+  `llcocc` would be without reads: it may be too low. It is already the largest value of
+  app15 in v2 and v3.2, and a higher one would not change that. In v0.2 and v1.1 the
+  largest is `blk` (64 and 58 %, against 29 and 39 % for `llcocc`), and a higher `llcocc`
+  could pass it.
+
+The HiBench runs did not record what they read, but their mean `llcocc` is 88 % or more in
+every run of v2 and v3.2, so little of it can be missing there.
+
+**The harness.** It added up all lines of `/proc/diskstats`, a disk and its partitions, so
+`disk_read_mb` and `disk_write_mb` of `groundtruth.tsv` are twice what the host read and
+wrote in both studies. No manuscript quotes them. The correlation of `blk` with its
+reference in the first study uses their sum, and a factor of two does not change it. The
+table of `docs/reports/W4-faithfulness-r2.md` has them as `gt_disk`. The rates above have
+every byte once, and from now on the harness adds up only the disks.
