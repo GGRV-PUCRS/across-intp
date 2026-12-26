@@ -429,11 +429,15 @@ overhead, and fidelity**.
 
 ### Background
 
-IntP (Interference Profiler) was originally developed by Xavier et al. (2022, PUCRS)
-as a SystemTap-based tool for measuring resource interference between co-located workloads
-in cloud environments. It collects seven low-level metrics (network physical, network
-stack, block I/O, memory bandwidth, LLC miss ratio, LLC occupancy, CPU) to characterize
-how one tenant's resource usage affects another's performance.
+IntP (Interference Profiler) is a SystemTap-based tool for measuring resource
+interference between co-located workloads in cloud environments. It was introduced in
+the doctoral thesis of Miguel G. Xavier (PUCRS, 2019) and was in use inside the research
+group for years before Xavier et al. published it as an article in 2022, with its source
+code in [projectintp/intp](https://github.com/projectintp/intp). V0 in this repository
+is an identical copy of that script, kept only as the reference for what existed before.
+IntP collects seven low-level metrics (network physical, network stack, block I/O,
+memory bandwidth, LLC miss ratio, LLC occupancy, CPU) to characterize how one tenant's
+resource usage affects another's performance.
 
 This work extends and refactors IntP to support modern Linux kernels (6.8+) and
 modern instrumentation frameworks (bpftrace, eBPF/CO-RE), addressing the fragility of
