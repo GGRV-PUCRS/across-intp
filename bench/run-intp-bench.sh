@@ -1190,10 +1190,14 @@ start_groundtruth() {
             fi
             prev_cpu_total=$total; prev_cpu_idle=$idle_now
 
-            # /proc/diskstats -- delta MB read/written across non-loop devices
+            # /proc/diskstats -- delta MB read/written by the disks. A partition, or a
+            # device on top of a disk, has the same bytes again (D51)
             local d_r=0 d_w=0
             while read -r _ _ name r_ios _ r_sec _ w_ios _ w_sec _; do
-                case "$name" in loop*|ram*|sr*|fd*) continue ;; esac
+                case "$name" in sr*|fd*) continue ;; esac
+                [ -e "/sys/block/$name/device" ] || continue
+                # nvme0n1 has the bytes of its paths (nvme0c0n1) again, if it has any
+                [ ! -e "/sys/block/$name/device/iopolicy" ] || continue
                 d_r=$((d_r + r_sec)); d_w=$((d_w + w_sec))
             done < <(awk '{print $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11}' /proc/diskstats)
             local mb_r mb_w
