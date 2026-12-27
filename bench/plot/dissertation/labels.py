@@ -47,15 +47,6 @@ CHANGES = {
         ('VARIANT_LABEL = {"v2.1": "C", "v3.3": "eBPF"}',
          'VARIANT_LABEL = {"v2.1": "C-cgroup (v2.1)", "v3.3": "eBPF-cgroup (v3.3)"}'),
     ],
-    "plot-fig6-v2-jsa.py": [
-        ('"0.8 to 1.25× equivalence corridor"', '"0.8 to 1.25 interval"'),
-        ('"profiler / ground truth"', '"profiler / reference"'),
-        ('vs. ground truth"', 'vs. reference"'),
-    ],
-    "plot-fig2-3-4-6-8-jsa.py": [
-        ('"ground truth: LLC misses/s (host perf)"',
-         '"reference: LLC misses/s (host perf)"'),
-    ],
     # Scheduling analysis (Chapter 9)
     "plot-iada-sim.py": [
         ('"Canonical 7-metric\\n(RDT — IADA baseline)"', '"original 7 metrics"'),

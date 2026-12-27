@@ -93,6 +93,16 @@ def test_readers_that_open_captures_leave_them_out(tmp_path):
         assert "mbw" not in cols and "llcocc" not in cols and cols["cpu"] == 18
 
 
+def test_the_graphical_abstract_leaves_them_out():
+    """Incus has no mbw of v2.1, and the containers still have the metric."""
+    abstract = _load("bench/plot/plot-graphical-abstract-jsa.py")
+    cells = {"container": {"v2.1": [{"mbw": 4.0}]}, "container-lxc": {"v2.1": [{"cpu": 18.0}]}}
+    pool = cells, {}, list(cells), ["v2.1"], "mbw"
+    assert abstract.metric_state(*pool, {("container-lxc", "v2.1", "mbw")}) == abstract.AVAILABLE
+    with pytest.raises(SystemExit):
+        abstract.metric_state(*pool)
+
+
 @pytest.mark.parametrize("meta, llcocc, rc", [
     (LISTED, 0, 0),
     (LISTED, 79, 1),                                               # listed, but measured

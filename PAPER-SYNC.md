@@ -184,7 +184,7 @@ do after the release that carries them:
 Figures 9 (`fig_claimclass.pdf`), S2 (`fig_anomaly.pdf`) and S4
 (`fig_availability.pdf`) change; the others are pixel-identical to v0.2.7.
 
-## v0.3.0 (D27, D38, D40, D46, D47): release referenced by the revised manuscript
+## v0.3.0 (D27, D38, D40, D46, D47): release referenced by the revised manuscript until v0.3.1
 
 The manuscript changed after v0.2.8, and its supplement now quotes readings of
 `bench/cause-tests/`, which v0.3.0 is the first release to have. So it cites
@@ -215,14 +215,23 @@ No figure and no table of results changes. Done after the release:
 - [x] The dissertation: the table of figure sources in its appendix names the scripts of `bench/plot/dissertation/` and the exploratory runs next to them.
 - [x] The dissertation, Section 5.7: it quotes `disk-busy-time` and `socket-load` of `bench/cause-tests/` (D43, D44), and says where the tests are.
 
-## After v0.3.0 (D51)
+## v0.3.1 (D51, D52, D54): release referenced by the revised manuscript
 
 | Section | Manuscript text | Source |
 |---|---|---|
+| Data availability, reference list, supplement, cover letter | code: release v0.3.1; data: unchanged, the v0.2.1 record | D54 |
+| Figures 5 and 6 | the marks of significance: some changes that are not significant had the mark of a significant one | D52 |
+| Figure 3 and its caption | a line at 64 bytes per miss instead of one at equal numbers of misses/s and MB/s; the caption says why the points lie below it | D54 |
+| Figure S4 and its caption | all fifteen metrics instead of eleven; `nets` of the eBPF variant is an estimate | D54 |
+| Figures 2 and 3 | "reference" and "0.8 to 1.25 interval", the words of the text, instead of "ground truth" and "equivalence corridor" | D54 |
+| Figures S1 and S3 | the stage names of the text; larger numbers | commit f34d69d |
 | Section 7.4, and a pointer to it in S2 | the processor counts the cache of tasks and not of devices, so the `llcocc` of an application that reads from disk is a lower bound, and a low one does not mean free cache; app13 only writes, and app07 reads, most likely its own memory from the swap, but more than a thousand times as much from memory | the two references there; D51; archive |
 | The dissertation, Section 9.6, Tables 4.5 and 10.1, Section 10.4, Appendix A.3 | the same, with the test on the second host; app07 on that host too; app15 of the first study, whose `llcocc` may be too low; HiBench | D51, `disk-reads`, archive |
 
-No figure, no table of results and no conclusion changes.
+| The dissertation, Appendix A.4 | one command draws every figure that has data, `bench/render-dissertation-figures.sh`; the speed of each run on the second host is public | D54 |
+
+No table of results and no conclusion changes. Except for the marks of Figures 5 and
+6, the figures show the same data as before.
 
 ## Not requiring any `.tex` change
 

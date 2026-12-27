@@ -6,7 +6,7 @@ standalone Figure_6.pdf / Figure_7.pdf stay as they are.
 
 Top row: the per-workload ratio-vs-bare strip, drawn by the same code path
 as plot-fig2-3-4-6-8-jsa.py's fig_ratio (same cross-deployment.tsv, same
-corridor, same markers -- imported, not copied, so the numbers cannot drift).
+interval, same markers -- imported, not copied, so the numbers cannot drift).
 Bottom row: the W4 faithfulness summary (observed-ratio band + per-variant
 llcmr Spearman rho bars) parsed from the adjudicated
 results/_final/reports/W4-faithfulness-r2.md by plot-w4-summary.py's own
@@ -53,7 +53,7 @@ ENV_SHORT = ratio_mod.ENV_SHORT
 def draw_ratio_row(fig, subgrid, d: pd.DataFrame) -> None:
     """fig_ratio's panels, drawn into a row of the merged figure.
 
-    Identical marks to the standalone Figure_6: same corridor span, same
+    Identical marks to the standalone Figure_6: same interval, same
     per-env errorbars, same axis ranges. Only the titles gain a panel tag
     and the shared env legend moves to the figure bottom (below both rows).
     """
@@ -85,7 +85,7 @@ def draw_ratio_row(fig, subgrid, d: pd.DataFrame) -> None:
                             fmt=env_markers.get(env, "o"), ms=4,
                             color=style.OKABE_ITO[i % len(style.OKABE_ITO)],
                             capsize=2, label=ENV_SHORT[env], zorder=2)
-            ax.text(0.02, 1.245, "0.8 to 1.25× equivalence corridor",
+            ax.text(0.02, 1.245, "0.8 to 1.25 interval",
                     transform=ax.get_yaxis_transform(),
                     fontsize=style.ANNOT - 0.5, color="#2f6b4f",
                     ha="left", va="top")
@@ -113,7 +113,7 @@ def draw_faith_row(fig, subgrid, ratios, rho) -> None:
     ax1.set_ylim(0.80, 1.10)
     ax1.set_yticks([0.8, 0.9, 1.0, 1.1])
     ax1.set_xticks([])
-    ax1.set_ylabel("profiler / ground truth")
+    ax1.set_ylabel("profiler / reference")
     ax1.legend(loc="lower right", fontsize=style.LEGEND, framealpha=0.9,
                handlelength=1.2)
 
@@ -131,7 +131,7 @@ def draw_faith_row(fig, subgrid, ratios, rho) -> None:
                         rotation=20, ha="right", rotation_mode="anchor",
                         fontsize=style.BODY)
     ax2.set_ylim(0.0, 1.0)
-    ax2.set_ylabel(r"Spearman $\rho$ vs. ground truth")
+    ax2.set_ylabel(r"Spearman $\rho$ vs. reference")
 
 
 def main() -> int:
