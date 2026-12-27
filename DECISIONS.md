@@ -3124,3 +3124,45 @@ change the readings of `membw_est`, so this entry does not do it.
 and in the one that gains some.
 
 No profiler changes, and no published number does. The test covers one model of processor.
+
+## D54 - Every figure of the two texts from the public files, and v0.3.1 (2026-12-27)
+
+A reader who has only the public files should get every figure of the JSA article and
+of the dissertation, and the release that they cite should draw the figures as they
+have them. The check started from an empty directory, with v0.3.0 from GitHub and the
+data from the GitHub and Zenodo records. All figures with data came out. Seven things
+were wrong or missing:
+
+1. **The last command of the README stopped with an error**, in v0.2.8 and v0.3.0. It
+   draws the graphical abstract, which the article does not have. The script pools the
+   four container environments, and had no rule for `mbw` and `llcocc` of v2.1 in Incus,
+   which the campaign did not measure (C38). They no longer count there.
+2. **v0.3.0 draws the wrong marks of significance** in Figures 5 and 6 (D52).
+3. **The README inside v0.3.0 names v0.2.8** as the code to get, because it changed only
+   after the release. It now names its own release, and a test compares it with
+   `CITATION.cff`. A version DOI exists only after the release, so the README points to
+   the concept DOI for it.
+4. **The figures of the dissertation needed seven commands**, and the first of them,
+   `git archive`, does not work in the copy that Zenodo keeps, which has no Git history.
+   `bench/render-dissertation-figures.sh` draws all 36 files, with or without Git.
+5. **One figure had only medians behind it.** `second-host-runs.tsv`, in
+   `bench/plot/dissertation/`, now has the speed of each of the 120 runs on the second
+   host, and `victim-speed.py` computes the table of the figure from them and from the
+   archive. The result is the table that was there.
+6. **`render-jsa-paper-figures.sh` could write into the data.** It works on links to the
+   archive. The commands of the README leave three tables there, and the script then wrote
+   over them through the links, with the same numbers. It now only reads the archive, and
+   runs with one that is write-protected.
+7. **CI did not run the tests of the plotting scripts.** It does now.
+
+**Three figures of the article are clearer.** Figure 3 (`fig_membwproxy.pdf`) had a line
+where the misses per second equal the MB/s. Such a line means nothing, and it pressed
+all points into a corner. The line is now at 64 bytes per miss, what a miss transfers.
+The points lie below it, because on a host `membw_est` counts the read misses of the
+cgroup and the reference counts all misses of the host. Figure S4
+(`fig_availability.pdf`) had eleven metrics and now has all fifteen, so it also shows
+that `nets` of v3.3 is an estimate. Figures 2 and 3 say "reference" and "interval" like
+both texts, where they said "ground truth" and "corridor".
+
+No number changes in the figures or in the texts. `v0.3.1` supersedes v0.3.0 as the code
+that both texts cite (D47). The data stays the record of v0.2.1.
