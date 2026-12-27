@@ -158,7 +158,10 @@ jobs:
       - name: Install Python test dependencies
         run: |
           python3 -m venv "$RUNNER_TEMP/venv"
-          "$RUNNER_TEMP/venv/bin/pip" install -q -r ci/requirements.txt
+          "$RUNNER_TEMP/venv/bin/pip" install -q -r ci/requirements.txt -r bench/plot/requirements.txt
 
       - name: Harness ceiling and profiler.tsv readers
         run: '"$RUNNER_TEMP/venv/bin/python" -m pytest -q -rxX ci/tests'
+
+      - name: Plotting scripts
+        run: '"$RUNNER_TEMP/venv/bin/python" -m pytest -q bench/plot/tests'
