@@ -3077,3 +3077,50 @@ of the complementary ones.
 Only the figures were wrong. The table that they read, the tests behind it and the
 numbers that the manuscripts quote stay as they are. Releases v0.2.0 to v0.3.0 draw the
 wrong marks.
+
+## D53 - What common events of the processor can say without RDT (2026-12-26)
+
+Without RDT, as in a KVM guest, there is no bandwidth of the memory and no occupancy of
+the cache. v2 and v2.1 then report the miss ratio in the place of `llcocc` (D29), and
+`membw_est` makes a bandwidth of the misses of the cache. Other profilers take only
+events that most processors count: iprof (Gögge 2023; Becker et al. 2024) has the miss
+ratio of the cache and the share of stalled cycles. Can such events stand for what RDT
+measures?
+
+**The test.** `bench/cause-tests/portable-counters.sh` measured both at the same time on
+a 2x Xeon Silver 4514Y host with kernel 7.3.8. The loads app01 to app17 ran alone on
+eight cores, and five of them also next to app05 on the other eight cores of the socket,
+three runs each, with counts of 10 s. Two criteria were set before the first run:
+Spearman's rho over the 17 loads alone, and, next to app05, the direction of a change,
+which counts if no run lies among the runs alone. The event of iprof for the memory
+(`stalled-cycles-backend`) does not exist on this processor: among those of Intel, Linux
+has it only for Nehalem, Westmere and Sandy Bridge. On Sandy Bridge it counts the cycles
+in which nothing is executed, so the test takes `uops_executed.stalls`.
+
+| Event | Rho with the occupancy | Rho with the bandwidth | Same direction as the occupancy | Same direction as the bandwidth |
+|---|---|---|---|---|
+| miss ratio of the cache | 0.65 (0.20 to 0.90) | 0.73 (0.32 to 0.91) | 0 of 4 loads | 1 of 3 |
+| miss ratio of the reads (`llcmr`) | 0.63 (0.14 to 0.91) | 0.81 (0.48 to 0.96) | 0 of 4 | 1 of 3 |
+| stalled cycles | -0.27 (-0.72 to 0.33) | 0.27 (-0.32 to 0.73) | 0 of 4 | 1 of 3 |
+| cycles stalled on the memory | 0.30 (-0.28 to 0.76) | 0.66 (0.18 to 0.91) | 0 of 4 | 1 of 3 |
+| read misses (`membw_est` on a host) | 0.57 (0.04 to 0.90) | 0.86 (0.55 to 0.99) | 2 of 4 | 3 of 3 |
+| all misses (`membw_est` in a guest) | 0.68 (0.21 to 0.94) | 1.00 (0.94 to 1.00) | 1 of 4 | 2 of 3 |
+
+In parentheses is the 95 % interval of a bootstrap over the loads.
+
+**No event stands for the occupancy.** Next to app05, app01, app07, app10 and app11 lose
+cache, and the miss ratio of all four rises. The `llcocc` of v2 and v2.1 in a guest
+repeats that ratio, so it rises too, as in the guest of the JSA campaign. It is a sign of
+contention, and not an occupancy. The output already names its source
+(`proxy_from_miss_ratio`), and the design notes of both variants now say this.
+
+**All misses rank the loads as the bandwidth does** (rho 0.995). Times 64 bytes, they are
+46 to 85 % of it for the 14 loads above 1 GB/s: a line that is written back is not a
+miss. `membw_est` takes them in a guest. On a host it takes the read misses, which are
+0.5 to 55 %. To take all misses there too is a candidate for a later release. It would
+change the readings of `membw_est`, so this entry does not do it.
+
+**The stalled cycles** rise in all five loads next to app05, in those that lose bandwidth
+and in the one that gains some.
+
+No profiler changes, and no published number does. The test covers one model of processor.
