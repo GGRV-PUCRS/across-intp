@@ -8,6 +8,29 @@ others are figures of the two articles, drawn again with the names that the
 dissertation gives to the variants. An appendix of the dissertation lists the
 script and the data of every figure.
 
+## All figures in one command
+
+`bench/render-dissertation-figures.sh` draws the 36 files from the two public data
+archives. It needs Python 3 with `pip install -r bench/plot/requirements.txt`, and
+takes about a minute. From an empty directory:
+
+```bash
+git clone --branch v0.3.1 https://github.com/GGRV-PUCRS/across-intp.git
+mkdir sbac-data jsa-data
+curl -L https://github.com/GGRV-PUCRS/across-intp/releases/download/v0.1.0/across-intp-sbac-results-v0.1.0.tar.gz | tar xz -C sbac-data
+curl -L https://zenodo.org/records/23071202/files/IntP-JSA-complete-data-20260918.tar.xz | tar xJ -C jsa-data
+across-intp/bench/render-dissertation-figures.sh sbac-data jsa-data/IntP-JSA-consolidated-data figures
+```
+
+| Files in `figures/` | What they show | Data |
+|---|---|---|
+| `first-study/` | the figures of the SBAC-PAD article: profiles, clusters, overhead, colocation, HiBench, discrimination index and the trace with a changing load | release v0.1.0 |
+| `second-study/` | the figures of the JSA article and of its supplement, with `fig_psi` and `fig_fingerprint_v21_prefix`, which the article does not have; `fig_tiers` and `fig_truthscore`, on scheduling | release v0.2.1; the two on scheduling, `bench/iada/results/` |
+| `dissertation/` | the nine figures below | release v0.1.0 and this directory |
+
+Two figures of the dissertation have no data and are drawn in LaTeX: the
+architecture of the first study and the decision procedure.
+
 ## Figures computed for the dissertation
 
 | Script | File | What it shows |
@@ -22,7 +45,8 @@ script and the data of every figure.
 | `plot-causes.py` | `tool-vs-system.pdf` | agreement of two sets of profiles when only the tool changes, and when only the kernel changes |
 | | `victim-speed.pdf` | speed of each victim next to the memory-bandwidth aggressor |
 
-`plot-causes.py` reads the two tables of this directory and nothing else:
+The command above draws them too. To draw them alone, `plot-causes.py` reads two
+tables of this directory and nothing else:
 
 ```bash
 python3 bench/plot/dissertation/plot-causes.py OUTDIR
@@ -96,53 +120,25 @@ medians of what stress-ng reports. Columns that end in `_c` are v2.1, the ones
 in the figure; those that end in `_ebpf` are v3.3.
 
 - `first_host`: 12 repetitions of the archived campaign.
-  `bench/analyze-article-text.py` prints the same values from the archive.
 - `one_socket` and `two_sockets`: three repetitions on a 2x Xeon Silver 4514Y
   host, with victim and aggressor on one socket or on separate sockets.
+  `second-host-runs.tsv` has the value of each of these 120 runs.
+
+This command computes the table again. `ARCHIVE` is `IntP-JSA-consolidated-data/`,
+from `IntP-JSA-complete-data-20260918.tar.xz` (release v0.2.1):
+
+```bash
+python3 bench/plot/dissertation/victim-speed.py ARCHIVE
+```
 
 ## Figures taken from the two studies
 
-`labels.py` changes the printed names in a copy of the plotting scripts. The
-data, the axes and the colors stay as they are. From the root of the repository:
+`labels.py` changes the printed names in a copy of the plotting scripts, for
+example `C` into `C-cgroup (v2.1)`. The data, the axes and the colors stay as they
+are. `bench/render-dissertation-figures.sh` makes the copy, runs `labels.py` and
+then the scripts of the two articles in it:
 
-```bash
-mkdir tree && git archive HEAD | tar -x -C tree
-python3 bench/plot/dissertation/labels.py tree
-cd tree
-```
-
-The commands below run in `tree`, with the packages of
-`bench/plot/requirements.txt`. `OUT1` to `OUT3` are new directories.
-
-**First study.** `DATA1` is `sbac_results-publish/`, from
-`across-intp-sbac-results-v0.1.0.tar.gz` (release v0.1.0).
-
-```bash
-python3 bench/plot/render-paper-figures.py DATA1 --out OUT1
-```
-
-Of the files in `OUT1/figures/`, the dissertation uses `fig01b`, `fig02`,
-`fig04`, `fig04b`, `fig04c`, `fig07`, `fig10`, `fig11` and `fig13`.
-
-**Second study.** `DATA2` is `IntP-JSA-consolidated-data/`, from
-`IntP-JSA-complete-data-20260918.tar.xz` (release v0.2.1).
-
-```bash
-bash bench/render-jsa-paper-figures.sh DATA2 OUT2
-```
-
-The script ends by checking what the figures print. It reports the headers of
-the two fingerprint figures as missing, because `labels.py` changes them.
-
-**Scheduling analysis.** The simulation results are in the repository. The
-command above draws the comparison with the known classes
-(`fig_truthscore.pdf`), and this one the degradation index per set of metrics:
-
-```bash
-R=bench/iada/results/sim-experiments-20260916
-python3 bench/plot/plot-iada-sim.py $R/gate-T1-A-n10.tsv \
-    --tier-b-tsv $R/gate-B-psp-n20.tsv --out OUT3
-```
-
-The architecture of the first study and the decision procedure are drawn in
-LaTeX and have no script here.
+- `bench/plot/render-paper-figures.py`, for the first study;
+- `bench/render-jsa-paper-figures.sh`, for the second;
+- `bench/plot/plot-iada-sim.py`, for the degradation index per set of metrics, from
+  the simulation results in `bench/iada/results/`.

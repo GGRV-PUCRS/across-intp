@@ -330,11 +330,13 @@ kept, dropped = ("+535", "+994", "+20k", "+695"), ("+540", "+21k", "+705")
 want, other = (kept, dropped) if os.environ.get("INTP_ALL_RUNS") == "1" else (dropped, kept)
 ok = all(s in t for s in want) and not any(s in t for s in other)
 print(f"  fig_preempt Incus column {want}: {'OK' if ok else 'MISSING -- CHECK'}")
-# Variant header (C for v2.1, eBPF for v3.3; DECISIONS.md D22) and one legend entry.
-for name, header, legend in (("fig_fingerprint_v33", "eBPF", "unavailable"),
-                             ("fig_fingerprint_v21_prefix", "C", "pre-fix, not interpreted")):
+# Variant header (jsa_style.py; DECISIONS.md D22) and one legend entry.
+sys.path.insert(0, "bench/plot")
+from jsa_style import VARIANT_LABEL
+for name, header, legend in (("fig_fingerprint_v33", VARIANT_LABEL["v3.3"], "unavailable"),
+                             ("fig_fingerprint_v21_prefix", VARIANT_LABEL["v2.1"], "pre-fix, not interpreted")):
     t = text(f"{out}/{name}.pdf")
-    ok = header in t.split() and legend in t
+    ok = set(header.split()) <= set(t.split()) and legend in t
     print(f"  {name} header {header!r}, legend {legend!r}: {'OK' if ok else 'MISSING -- CHECK'}")
 EOF
 

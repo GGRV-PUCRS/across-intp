@@ -72,6 +72,41 @@ def test_the_correlations_compute(tmp_path):
     assert all(-1 <= float(r) <= 1 for line in again[1:] for r in line[1:])
 
 
+def test_the_speeds_compute(tmp_path):
+    """The archive of release v0.2.1 is not in the repository. Here every victim
+    of the first host halves its speed; the runs of the second host are real."""
+    table = [line.split("\t") for line in (HERE / "victim-speed.tsv").read_text().splitlines()]
+    for variant in ("v2.1", "v3.3"):
+        for load in (line[1] for line in table[1:]):
+            for stage, name, speed in (("solo", load, 200), ("pairwise", f"{load}__vs__app05_membw", 100)):
+                rep = tmp_path / "final/02-w5-colocation/bare" / variant / stage / name / "rep1"
+                rep.mkdir(parents=True)
+                (rep / "workload.log").write_text(
+                    f"stress-ng: metrc: [7] cache 17000 85.01 208.19 1.57 {speed}.00 80.00\n")
+    out = run("victim-speed.py", tmp_path)
+    assert out.returncode == 0, out.stderr
+    again = [line.split("\t") for line in out.stdout.splitlines()]
+    assert again == [table[0]] + [line[:2] + ["0.50", "0.50"] + line[4:] for line in table[1:]]
+
+
+def test_the_command_names_files_that_the_scripts_draw():
+    """render-dissertation-figures.sh copies the figures by name."""
+    bench = PLOT.parent
+    text = (bench / "render-dissertation-figures.sh").read_text()
+    first = [line.split()[0] for line in text.split("<<'FILES'\n")[1].split("\nFILES\n")[0].splitlines()]
+    second = text.split("for name in ")[1].split("; do")[0].replace("\\\n", " ").split()
+    assert (len(first), len(second)) == (9, 17)
+    sys.path.insert(0, str(PLOT))
+    try:
+        import fig_names
+    finally:
+        sys.path.pop(0)
+    heads = tuple(fig_names.head(stem) for stem in fig_names.FIGURES)
+    assert [name for name in first if not name.startswith(heads)] == []
+    article = (bench / "render-jsa-paper-figures.sh").read_text().split()
+    assert [name for name in second if name not in article and f"{name}.pdf" not in article] == []
+
+
 def test_the_labels_fit(tmp_path):
     """A label that changes in bench/plot must change in labels.py too."""
     tree = tmp_path / "bench/plot"

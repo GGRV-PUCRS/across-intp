@@ -42,8 +42,11 @@ combined F12 render). **`crop-fig14-fingerprint.py` is obsolete since v0.2.1**
 (DECISIONS.md D17): it cut the combined render into halves, and the v3.3 half
 carried no workload labels. It is kept for the v0.2.0 figures only. It validates each regenerated TSV against the old-name
 reference tree under `~/results/` (reference is never pipeline input) and
-prints a per-figure checklist. Every other script — the P2 cadence / W5 /
-IADA figures, the seminar figure, and the utilities — is run standalone.
+prints a per-figure checklist. **`bench/render-dissertation-figures.sh`** runs
+that script and those of the SBAC-PAD paper, with the variant names of the
+dissertation ([dissertation/](dissertation/README.md)). Every other script — the
+P2 cadence / W5 / IADA figures, the seminar figure, and the utilities — is run
+standalone.
 This guide covers the **standalone** invocation flow.
 
 ## How the figures are named
