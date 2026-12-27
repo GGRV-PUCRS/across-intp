@@ -219,7 +219,7 @@ No figure and no table of results changes. Done after the release:
 
 | Section | Manuscript text | Source |
 |---|---|---|
-| Data availability, reference list, supplement, cover letter | code: release v0.3.1; data: unchanged, the v0.2.1 record | D54 |
+| Data availability, reference list, supplement, cover letter | code: release v0.3.1, version DOI 10.5281/zenodo.25686492; data: unchanged, the v0.2.1 record | D54 |
 | Figures 5 and 6 | the marks of significance: some changes that are not significant had the mark of a significant one | D52 |
 | Figure 3 and its caption | a line at 64 bytes per miss instead of one at equal numbers of misses/s and MB/s; the caption says why the points lie below it | D54 |
 | Figure S4 and its caption | all fifteen metrics instead of eleven; `nets` of the eBPF variant is an estimate | D54 |
