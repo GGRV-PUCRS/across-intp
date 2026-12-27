@@ -7,19 +7,17 @@ results/p2-15metric-xdeploy-1of3/cross-deployment.tsv and portable.tsv
 captures. No statistic is recomputed differently than
 bench/analyze-cross-deployment.py already produced.
 
-  Figure_2.pdf (fig:availability, F3) -- bigger cells, env rows unrotated
-    (already short), metric columns rotated, PLUS a spelled-out side legend
-    mapping each metric code to its full name (the brief's actual ask:
-    "spell out metric names" -- the existing SA cut already rotates labels
-    but leaves codes unexplained).
+  Figure_2.pdf (fig:availability, F3) -- the fifteen metrics per environment
+    and variant, the seven original ones first, then the eight complementary
+    ones (DECISIONS.md D54).
   Figure_8.pdf (fig:claimclass, F2) -- adds a caption-independent legend for
     the four claim classes / shading intensity.
   Figure_3.pdf (fig:psi, F5) -- two-panel redesign: membw_est (log) and
     psi_mem on comparable, directly-labeled axes, with an in-plot
     "saturation point" callout on the flat psi_mem line.
-  Figure_4.pdf (fig:membwproxy, F4) -- rho printed in-plot, y=x identity
-    line, v2.1/v3.3 distinguished by marker shape + color.
-  Figure_6.pdf (fig:w4ratio, F1) -- the 0.8-1.25 equivalence corridor shaded
+  Figure_4.pdf (fig:membwproxy, F4) -- rho printed in-plot, a line at 64
+    bytes per miss (D54), v2.1/v3.3 distinguished by marker shape + color.
+  Figure_6.pdf (fig:w4ratio, F1) -- the 0.8 to 1.25 interval shaded
     AND labeled inside the plot, not only in the caption.
 """
 from __future__ import annotations
@@ -52,23 +50,6 @@ VARIANT_LABELS = style.VARIANT_LABEL
 ENV_ORDER = ["container", "container-podman", "container-lxc",
              "container-k8s", "vm-guest"]
 ENV_SHORT = style.ENV_LABEL
-METRICS_PORTABLE = ["schedlat", "psi_mem", "membw_est", "psi_io",
-                     "schedthr", "steal"]
-METRICS_REGIME = ["psp", "idle_preempt"]
-
-METRIC_FULL = {
-    "schedlat": "run-queue (scheduling) latency",
-    "psi_mem": "PSI memory pressure",
-    "membw_est": "estimated memory bandwidth",
-    "psi_io": "PSI I/O pressure",
-    "schedthr": "CFS throttling (confound guard)",
-    "steal": "hypervisor steal time (confound guard)",
-    "psp": "involuntary preemptions/s",
-    "idle_preempt": "idle-CPU takeovers (eBPF-only)",
-    "mbw": "memory bandwidth (RDT)",
-    "llcocc": "LLC occupancy (RDT)",
-    "llcmr": "LLC miss ratio",
-}
 
 
 def vlabel(v: str) -> str:
@@ -175,7 +156,7 @@ def gt_llc_miss(rep_dir: Path) -> float | None:
 # ---------------------------------------------------------------------
 
 def fig_availability(cells, out: Path, status=None) -> None:
-    metrics = METRICS_PORTABLE + METRICS_REGIME + ["mbw", "llcocc", "llcmr"]
+    metrics = M.METRICS_ALL
     variants = sorted({k[1] for k in cells})
     envs = ["bare"] + ENV_ORDER
     OK, GONE = style.BLUISH_GREEN, style.GREY
@@ -213,22 +194,29 @@ def fig_availability(cells, out: Path, status=None) -> None:
         ax.set_yticks(np.arange(len(envs)) + 0.47)
         ax.set_yticklabels([ENV_SHORT[e] for e in envs], fontsize=style.BODY)
         # Env labels on the left panel only: with wspace this tight the right
-        # panel's labels land on the left panel's llcocc/llcmr columns.
+        # panel's labels land on the last columns of the left panel.
         ax.yaxis.set_tick_params(labelleft=(ai == 0))
         ax.invert_yaxis()
-        ax.axvline(len(METRICS_PORTABLE) + len(METRICS_REGIME), color="black",
-                   lw=1.1)
-        ax.set_title(vlabel(var), fontsize=style.TITLE)
+        split = len(M.METRICS_CANON)
+        ax.axvline(split - 0.03, color="black", lw=1.1)
+        for x, group in ((split / 2, "original"),
+                         ((split + len(metrics)) / 2, "complementary")):
+            ax.text(x, -0.1, group, ha="center", va="bottom",
+                    fontsize=style.BODY)
+        ax.set_title(vlabel(var), fontsize=style.TITLE, pad=15)
         for s in ax.spines.values():
             s.set_visible(False)
         ax.tick_params(length=0, pad=1)
 
+    # The hatch takes the color of the edge. Without one, Matplotlib 3.10 draws
+    # no hatch in the legend and 3.11 a black one.
     handles = [
-        plt.Rectangle((0, 0), 1, 1, fc=OK, label="available"),
-        plt.Rectangle((0, 0), 1, 1, fc=OK, hatch="....",
-                      label=f"available ({style.ESTIMATE})"),
-        plt.Rectangle((0, 0), 1, 1, fc=GONE, hatch="////",
-                      label="unavailable"),
+        plt.Rectangle((0, 0), 1, 1, fc=color, ec="white", lw=0, hatch=hatch,
+                      label=label)
+        for color, hatch, label in (
+            (OK, None, "available"),
+            (OK, "....", f"available ({style.ESTIMATE})"),
+            (GONE, "////", "unavailable"))
     ]
     # Centered, horizontal, below both panels. The metric-code -> full-name
     # mapping moved to the manuscript text (author decision 2026-09-15), so
@@ -416,7 +404,7 @@ def fig_membw(base: Path, cells, out: Path) -> None:
             cap = load_capture(p)
             gt = gt_llc_miss(p.parent)
             if gt and cap.get("membw_est", 0) > 0:
-                xs.append(gt)
+                xs.append(gt / 1e6)
                 ys.append(cap["membw_est"])
         if not xs:
             continue
@@ -430,18 +418,20 @@ def fig_membw(base: Path, cells, out: Path) -> None:
                          f"ρ={rho:.2f} (n={len(xs)})")
 
     if all_xy:
-        lo = min(min(x, y) for x, y in all_xy)
-        hi = max(max(x, y) for x, y in all_xy)
-        ax.plot([lo, hi], [lo, hi], color="black", lw=0.8, ls="--",
-                label="y = x (identity)")
+        # What the misses of the reference would transfer, one cache line
+        # each. The estimate is lower: on a host it counts the read misses of
+        # the cgroup only, and the reference all misses of the host.
+        ends = np.array([min(x for x, _y in all_xy), max(x for x, _y in all_xy)])
+        ax.plot(ends, 64 * ends, color="black", lw=0.8, ls="--",
+                label="64 bytes per miss")
 
     ax.set_xscale("log")
     ax.set_yscale("log")
-    ax.xaxis.set_major_formatter(mticker.FuncFormatter(_plain_log_fmt))
+    ax.xaxis.set_major_formatter(mticker.FuncFormatter(lambda v, _pos: f"{v:g}"))
     ax.xaxis.set_minor_formatter(mticker.NullFormatter())
     ax.yaxis.set_major_formatter(mticker.FuncFormatter(_plain_log_fmt))
     ax.yaxis.set_minor_formatter(mticker.NullFormatter())
-    ax.set_xlabel("ground truth: LLC misses/s (host perf)")
+    ax.set_xlabel("reference: LLC misses of the host (millions/s)")
     ax.set_ylabel("estimated bandwidth,\nmembw_est (MB/s)")
     ax.legend(fontsize=style.LEGEND, loc="upper left", handlelength=1.3)
     ax.grid(alpha=0.25, which="both")
@@ -453,7 +443,7 @@ def fig_membw(base: Path, cells, out: Path) -> None:
 
 
 # ---------------------------------------------------------------------
-# Figure_6 / fig:w4ratio -- shaded + labeled equivalence corridor
+# Figure_6 / fig:w4ratio -- shaded + labeled 0.8 to 1.25 interval
 # ---------------------------------------------------------------------
 
 def fig_ratio(df: pd.DataFrame, out: Path) -> None:
@@ -490,7 +480,7 @@ def fig_ratio(df: pd.DataFrame, out: Path) -> None:
                             fmt=env_markers.get(env, "o"), ms=4,
                             color=style.OKABE_ITO[i % len(style.OKABE_ITO)],
                             capsize=2, label=ENV_SHORT[env], zorder=2)
-            ax.text(0.02, 1.245, "0.8 to 1.25× equivalence corridor",
+            ax.text(0.02, 1.245, "0.8 to 1.25 interval",
                     transform=ax.get_yaxis_transform(), fontsize=style.ANNOT - 0.5,
                     color="#2f6b4f", ha="left", va="top")
             ax.set_xticks(range(len(wls)))

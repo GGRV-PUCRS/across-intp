@@ -82,7 +82,7 @@ def test_the_labels_fit(tmp_path):
     assert out.returncode == 0, out.stderr
     changed = {p.name for p in tree.iterdir() if p.read_bytes() != (PLOT / p.name).read_bytes()}
     assert changed == {line.split(":")[0] for line in out.stdout.splitlines()}
-    assert len(changed) == 8
+    assert len(changed) == 6
     for name in changed:
         compile((tree / name).read_text(encoding="utf-8"), name, "exec")
     # The second run finds none of its texts, and must leave the files alone.
