@@ -22,6 +22,10 @@ profiler variants and every environment it stands for (DECISIONS.md D21):
                         llcocc miss-ratio fallback in the KVM guest. Any other
                         mix stops the script rather than picking a state.
 
+A metric that provenance/unmeasured-metrics.tsv lists for a variant and an
+environment does not count there: the campaign did not measure it, which says
+nothing about the environment (mbw and llcocc of v2.1 in Incus, C38).
+
     python3 bench/plot/plot-graphical-abstract-jsa.py \\
         results/p2-15metric-xdeploy-1of3 --out figs
 """
@@ -78,13 +82,16 @@ STATE_LABEL = {AVAILABLE: "available", PROXY: "available through a proxy",
 WIDTH_PX, HEIGHT_PX, DPI = 3984, 1592, 300
 
 
-def metric_state(cells, status, envs, variants, metric) -> str:
-    """Pooled state of one metric over a column's environments and variants."""
+def metric_state(cells, status, envs, variants, metric, unmeasured=()) -> str:
+    """Pooled state of one metric over a column's environments and variants.
+    unmeasured holds the (environment, variant, metric) that do not count."""
     reads = []
     for env in envs:
         for var in variants:
             reps = cells.get(env, {}).get(var, [])
             ok = any(metric in r for r in reps)
+            if not ok and (env, var, metric) in unmeasured:
+                continue
             st = status.get((env, var), {}).get(
                 metric, "OK" if ok else "UNAVAILABLE")
             reads.append("PROXY" if ok and st == "PROXY"
@@ -182,6 +189,8 @@ def main() -> int:
     for (env, var, _wl), reps in flat.items():
         cells.setdefault(env, {}).setdefault(var, []).extend(reps)
     variants = sorted({var for (_e, var, _w) in flat})
+    unmeasured = {(r["env"], r["variant"], m)
+                  for r in avail.M.load_unmeasured_metrics() for m in r["metrics"]}
 
     states = {}
     for ci, (_name, _sub, envs) in enumerate(COLUMNS):
@@ -190,7 +199,8 @@ def main() -> int:
             sys.exit(f"no captures for {missing} under {args.campaign_dir}")
         for _fam, metrics in FAMILIES:
             for m in metrics:
-                states[(ci, m)] = metric_state(cells, status, envs, variants, m)
+                states[(ci, m)] = metric_state(cells, status, envs, variants,
+                                               m, unmeasured)
 
     fig = plt.figure(figsize=(WIDTH_PX / DPI, HEIGHT_PX / DPI), dpi=DPI)
     draw(fig, states)
