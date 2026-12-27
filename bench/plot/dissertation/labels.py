@@ -56,15 +56,6 @@ CHANGES = {
         ('"ground truth: LLC misses/s (host perf)"',
          '"reference: LLC misses/s (host perf)"'),
     ],
-    "plot-fig-pipeline.py": [
-        ('("campaign driver"', '("experiment-set driver"'),
-        ('("per-cell artifacts"', '("per-run artifacts"'),
-        ('("adjudicators"', '("analysis scripts"'),
-        ('"one command end to end: index.tsv is the single source of "\n'
-         '             "truth; resume is idempotent gap-filling keyed on CAMPAIGN_OUT"',
-         '"one command per experiment set: index.tsv indexes every run; an "\n'
-         '             "interrupted experiment set resumes by filling in only the missing runs"'),
-    ],
     # Scheduling analysis (Chapter 9)
     "plot-iada-sim.py": [
         ('"Canonical 7-metric\\n(RDT — IADA baseline)"', '"original 7 metrics"'),

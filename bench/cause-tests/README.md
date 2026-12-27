@@ -4,8 +4,9 @@ The campaign of the JSA article shows four differences that its own data do
 not explain. The first five tests look for their causes. Each of them runs the
 load of the campaign again and changes one thing at a time. The next two tests do
 the same for two differences between the systems of the first study, the one of
-the SBAC-PAD article. The last test is about `llcocc` next to a program that reads
-files from a disk. D51 says which loads of the two studies read from it.
+the SBAC-PAD article. The last two are about what the metrics mean: `llcocc` next to
+a program that reads files from a disk, and common events of the processor in the
+place of RDT. D51 says which loads of the two studies read from the disk.
 
 | Test | What the campaign shows | What the test changes | Answer |
 | --- | --- | --- | --- |
@@ -17,11 +18,12 @@ files from a disk. D51 says which loads of the two studies read from it.
 | `disk-busy-time.sh` | v2 reads `blk` at 99 % on the mixed disk load (app15) with kernel 5.15, and at 44 % with kernel 6.8 | the kernel | the kernel is the cause: 5.15 counts a whole clock tick as busy whenever a request starts in it |
 | `socket-load.sh` | v2 reads `llcocc` at 96 % on the socket load (app11) with kernel 5.15, and at 38 % with kernel 6.8 | the kernel, and the version of stress-ng | both are causes: the load holds more of the cache on the older kernel, and also with the older stress-ng |
 | `disk-reads.sh` | nothing. In use, `llcocc` of all programs together falls while one of them reads from a disk | whether the data come from the disk or from memory, with or without the page cache, and whether they are read, used or written | what a program reads from the disk and uses takes cache from the other programs, and the processor counts it for none. Through the page cache it takes most of it |
+| `portable-counters.sh` | nothing. Without RDT, a profiler has only events that most processors count, such as the miss ratio of the cache | the load, alone and next to app05, with both kinds of counters at the same time | no event stands for the occupancy: when a neighbor takes cache, the occupancy falls and the miss ratio rises. All misses of the cache rank the loads as the bandwidth does |
 
 [DECISIONS.md](../../DECISIONS.md) has the numbers and what follows from them:
 D40 for the first tests, D46 for `memory-use.sh` and the second part of
-`cache-misses.sh`, D43 for `disk-busy-time.sh`, D44 for `socket-load.sh`, and D51
-for `disk-reads.sh`.
+`cache-misses.sh`, D43 for `disk-busy-time.sh`, D44 for `socket-load.sh`, D51 for
+`disk-reads.sh`, and D53 for `portable-counters.sh`.
 
 ## The readings
 
@@ -92,6 +94,11 @@ neighbor removed its data from the cache. Where the two are equal, nothing of it
 data was left. In runs 2 and 7 of `read` on socket 0, right after a `write`, the disk
 gave less than 1300 MB, and 6480 MB or more in the others. No profiler ran.
 
+`portable-counters.tsv` has every load three times alone, and five loads three times
+next to app05. Its runs counted for 10 s after 6 s of warm-up, and the script now does
+so for 12 s after 8 s. The present names of the columns, and the column `seconds`, were
+put in after the runs. The events are counts of the whole run, for the cgroup of the load.
+
 ## Running a test
 
 Each test takes a new directory for its results, and all but `disk-busy-time.sh`
@@ -121,4 +128,5 @@ It shows how the running kernel counts, so a comparison takes one run on each
 kernel. `socket-load.sh` takes the kernels to compare as files, and boots them in
 a virtual machine. `disk-reads.sh` needs resctrl mounted, one NUMA node for each
 socket, nothing else running on the host, and a directory with 6 GB free on the disk
-to look at.
+to look at. `portable-counters.sh` needs the same, an Intel processor with the events that
+it names, 16 cores in the first socket, and 40 GB free.

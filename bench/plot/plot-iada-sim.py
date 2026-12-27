@@ -88,8 +88,8 @@ def render_sa(idi, mig, tiers, out: Path, stem: str) -> None:
             if t == "T1":
                 continue
             d = 100 * (base - st.mean(idi[t])) / base
-            lab = (f"{d:.0f}% lower\nestimated IDI" if d >= 0
-                   else f"{-d:.0f}% higher\nestimated IDI")
+            lab = (f"{d:.0f}% lower\nestimated index" if d >= 0
+                   else f"{-d:.0f}% higher\nestimated index")
             ax.text(x, st.mean(idi[t]) / 2, lab, ha="center", va="center",
                     fontsize=sa_style.BODY, color="white", fontweight="bold")
 
@@ -188,8 +188,8 @@ def main() -> int:
             if t == "T1":
                 continue
             d = 100 * (base - st.mean(idi[t])) / base
-            lab = (f"{d:.0f}% lower\nestimated IDI" if d >= 0
-                   else f"{-d:.0f}% higher\nestimated IDI")
+            lab = (f"{d:.0f}% lower\nestimated index" if d >= 0
+                   else f"{-d:.0f}% higher\nestimated index")
             ax.text(x, st.mean(idi[t]) / 2, lab, ha="center", va="center",
                     fontsize=9, color="white", fontweight="bold")
 

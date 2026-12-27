@@ -38,11 +38,12 @@ ORDER = ["netp", "nets", "blk", "mbw", "llcmr", "llcocc", "cpu",
          "schedlat", "psi_mem", "membw_est", "psi_io", "schedthr", "steal",
          "psp", "idle_preempt"]
 CANON = {"netp", "nets", "blk", "mbw", "llcmr", "llcocc", "cpu"}
-PORTABLE = {"schedlat", "psi_mem", "membw_est", "psi_io", "schedthr", "steal"}
+PORTABLE = {"schedlat", "psi_mem", "membw_est", "psi_io", "schedthr", "steal",
+            "psp", "idle_preempt"}
 GUARD = {"schedthr", "steal"}
 ENVS = ["bare", "container", "vm-guest"]
 NEGLIGIBLE = 0.147
-SIG = {"-", "n/a", ""}
+SIG = {"-", "n/a", "n.s.", ""}
 
 FAM_COLOR = {"guard": style.VERMILLION, "portable": style.BLUISH_GREEN,
              "canon": style.BLUE}
@@ -220,7 +221,7 @@ def fig_vmproxy(cells, present, variants, out: Path) -> None:
                 b.set_hatch(h)
         ax.axvspan(-NEGLIGIBLE, NEGLIGIBLE, color="grey", alpha=0.10, zorder=0)
         ax.axvline(0, color="grey", lw=0.6)
-        ax.set_xlim(-1.25, 1.25)
+        ax.set_xlim(-1.5, 1.5)        # room for the notes next to full bars
         ax.set_title(title, fontsize=style.TITLE)
         ax.set_xlabel("Cliff's δ (pairwise − solo)")
         for i, (v, n) in enumerate(zip(vals, notes)):

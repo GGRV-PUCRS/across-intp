@@ -147,6 +147,8 @@ Before that, v2 had no value there.
 The proxy only signals direction (high miss rate -> contending for cache);
 its magnitude is not directly comparable to bytes-of-cache-occupied. The
 `status=PROXY` flag tells consumers to interpret accordingly.
+When a neighbor takes cache from the target, the occupancy falls and the proxy
+rises, so it must not be read as an occupancy (D53).
 
 ### cpu -- CPU utilisation
 

@@ -9,7 +9,8 @@ script reads bench/cause-tests/readings/, the runs behind DECISIONS.md D40 and
 the supplement of the JSA article (Section S2, item xvii, and Section S3), those
 behind D46 (cache-misses-after-restart, cache-misses-after-memory-use and
 memory-use), those behind D43, D44 and Section 5.7 of the dissertation
-(disk-busy-time and socket-load), and those behind D51 (disk-reads).
+(disk-busy-time and socket-load), those behind D51 (disk-reads), and those behind
+D53 (portable-counters).
 
 The cache misses have several rounds, on bare metal and in Docker, and each round
 has one run of every case. Two cases are compared within the round, because the
@@ -22,6 +23,7 @@ import argparse
 import csv
 import math
 import os
+import random
 import statistics
 import sys
 
@@ -55,6 +57,16 @@ COMPARISONS = (
     ("the same counters for an empty cgroup, against no profiler", ("counters-empty-cgroup",), ("none",)),
     ("the same counters for whole CPUs, against no profiler", ("counters-whole-cpu",), ("none",)),
 )
+# what comes from the events of portable-counters, in % or GB/s: iprof takes the first and the third
+PORTABLE = {
+    "miss ratio": lambda r: 100 * r["cache_misses"] / r["cache_references"],
+    "llcmr": lambda r: 100 * r["cache_read_misses"] / r["cache_reads"],
+    "stalled cycles": lambda r: 100 * r["stall_cycles"] / r["cycles"],
+    "cycles stalled on the memory": lambda r: 100 * r["memory_stall_cycles"] / r["cycles"],
+    "read misses x 64 B": lambda r: 64e-9 * r["cache_read_misses"] / r["seconds"],
+    "all misses x 64 B": lambda r: 64e-9 * r["cache_misses"] / r["seconds"],
+}
+RDT = {"occupancy": lambda r: r["occupancy_pct"], "bandwidth": lambda r: r["bandwidth_gb_per_s"]}
 NETWORKS = (("netns", "host"), ("netns-conntrack", "host"), ("netns-rules", "host"),
             ("host-cookie", "host"), ("netns-cookie", "netns"), ("netns-cookie", "host-cookie"))
 
@@ -148,6 +160,45 @@ def disk_reads(rows):
               f"| {each(rs, 'not_in_cache_ns')} | {each(rs, 'disk_read_mb')} | {each(rs, 'disk_written_mb')} |")
 
 
+def ranks(x):
+    """The rank of each value, and the mean of their ranks for equal ones."""
+    return [sum(b < a for b in x) + (sum(b == a for b in x) + 1) / 2 for a in x]
+
+
+def spearman(x, y):
+    a, b = ranks(x), ranks(y)
+    ma, mb = statistics.fmean(a), statistics.fmean(b)
+    spread = math.sqrt(sum((i - ma) ** 2 for i in a) * sum((j - mb) ** 2 for j in b))
+    return sum((i - ma) * (j - mb) for i, j in zip(a, b)) / spread if spread else math.nan
+
+
+def portable(rows):
+    measures = {**RDT, **PORTABLE}
+    runs = {key: [{k: v if k in ("load", "place") else float(v) for k, v in r.items()} for r in rs]
+            for key, rs in groups(rows, "load", "place").items()}
+    each_run = {key: {m: [f(r) for r in rs] for m, f in measures.items()} for key, rs in runs.items()}
+    title = "Common events against RDT"
+    header(f"{title}: medians of the runs, bandwidth and misses in GB/s, and the others in %", "load", "place", "runs", *measures)
+    for (load, place), of in sorted(each_run.items(), key=lambda k: (k[0][1], k[0][0])):
+        print(f"| {load} | {place} | {len(of['occupancy'])} | {' | '.join(f'{statistics.median(x):.2f}' for x in of.values())} |")
+
+    alone = [{m: statistics.median(x) for m, x in of.items()} for (_, place), of in sorted(each_run.items()) if place == "alone"]
+    header(f"{title}: rank correlation over the {len(alone)} loads alone", "event", "RDT", "Spearman's rho", "95 % interval")
+    for event in PORTABLE:
+        for rdt in RDT:
+            rng, x, y = random.Random(1), [m[event] for m in alone], [m[rdt] for m in alone]
+            samples = [[rng.randrange(len(alone)) for _ in alone] for _ in range(2000)]
+            rho = sorted(v for i in samples if not math.isnan(v := spearman([x[j] for j in i], [y[j] for j in i])))
+            low, high = (rho[round(q * (len(rho) - 1))] for q in (0.025, 0.975))
+            print(f"| {event} | {rdt} | {spearman(x, y):.2f} | {low:.2f} to {high:.2f} |")
+
+    # a change counts if no run beside the neighbor lies among the runs alone
+    header(f"{title}: the change next to app05", "load", *measures)
+    for load in sorted(load for load, place in each_run if place == "beside"):
+        before, after = each_run[load, "alone"], each_run[load, "beside"]
+        print(f"| {load} | {' | '.join('rises' if min(after[m]) > max(before[m]) else 'falls' if max(after[m]) < min(before[m]) else 'none' for m in measures)} |")
+
+
 def memory(rows):
     header("Memory of the host used by another program before the network load, one line per round", "round", "used by",
            "free blocks of the kernel, GB", "cache misses, M/s", "blocks allocated, k/s", "misses to clear a block",
@@ -232,7 +283,8 @@ def main():
     ap.add_argument("dir", nargs="?", default=os.path.join(HERE, "cause-tests", "readings"))
     args = ap.parse_args()
     shows = {"incus-preemptions": incus, "network-preemptions": network, "reference-preemptions": reference,
-             "disk-busy-time": disk, "socket-load": sockets, "memory-use": memory, "disk-reads": disk_reads}
+             "disk-busy-time": disk, "socket-load": sockets, "memory-use": memory, "disk-reads": disk_reads,
+             "portable-counters": portable}
     tables = {name: rows for name in shows if (rows := table(args.dir, name))}
     misses = {name: rows for name in sorted(x[:-4] for x in os.listdir(args.dir) if x.startswith("cache-misses") and x.endswith(".tsv"))
               if (rows := table(args.dir, name))}

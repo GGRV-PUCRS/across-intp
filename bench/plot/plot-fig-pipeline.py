@@ -3,8 +3,8 @@
 pipeline, for the reproducibility subsection.
 
 Hand-drawn schematic (no data), left to right: the per-OS/per-engine
-entrypoints, the campaign driver, the bench-engine stages, the per-cell
-artifacts each run writes, the adjudicators, and the figure renderers.
+entrypoints, the experiment-set driver, the bench-engine stages, the
+artifacts each run writes, the analysis scripts, and the figure renderers.
 Names match the repository's actual script/stage names (from
 figure-improvement-brief.md's own description and the methodology summary),
 not internal codenames.
@@ -52,14 +52,14 @@ def main() -> int:
     stages = [
         ("entrypoints", style.ORANGE,
          "ub22run.sh\nub24run.sh\ncontainerun24.sh"),
-        ("campaign driver", style.SKY_BLUE,
+        ("experiment-set driver", style.SKY_BLUE,
          "run-big-batch.sh\nenv × variant ×\nworkload × rep"),
         ("bench engine", style.BLUISH_GREEN,
-         "run-intp-bench.sh\ndetect → build → solo →\npairwise → overhead →\ntimeseries → report"),
-        ("per-cell artifacts", style.REDDISH_PURPLE,
+         "run-intp-bench.sh\ndetect → build →\nsolo → pairwise →\noverhead →\ntimeseries → report"),
+        ("per-run artifacts", style.REDDISH_PURPLE,
          "profiler.tsv\ngroundtruth.tsv\nrun.json"),
-        ("adjudicators", style.VERMILLION,
-         "analyze-faithfulness.py\nanalyze-cross-\ndeployment.py\n"
+        ("analysis scripts", style.VERMILLION,
+         "analyze-\nfaithfulness.py\nanalyze-cross-\ndeployment.py\n"
          "analyze-cadence.py …"),
         ("figure renderers", style.BLUE,
          "bench/plot/*.py\n→ figures/"),
@@ -80,8 +80,8 @@ def main() -> int:
                   (x + bw + gap - 0.002, y0 + h / 2))
 
     ax.text(0.5, 0.06,
-             "one command end to end: index.tsv is the single source of "
-             "truth; resume is idempotent gap-filling keyed on CAMPAIGN_OUT",
+             "one command per experiment set: index.tsv indexes every run; an "
+             "interrupted experiment set resumes by filling in only the missing runs",
              ha="center", va="center", fontsize=style.ANNOT - 0.7,
              style="italic", color="#444444")
 

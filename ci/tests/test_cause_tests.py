@@ -1,5 +1,5 @@
 """bench/cause-tests: the archived readings give the numbers that the texts
-quote (DECISIONS.md D40, D43, D44, D46 and D51), and the helper reads what the
+quote (DECISIONS.md D40, D43, D44, D46, D51 and D53), and the helper reads what the
 tools write."""
 from __future__ import annotations
 
@@ -305,3 +305,42 @@ def test_rates_without_resctrl(monkeypatch):
     monkeypatch.setattr(helper, "context_switches", lambda: next(switches))
     monkeypatch.setattr(helper, "memory_bytes", lambda l3: None)
     assert helper.rates("0", "2") == ["--", "2000"]
+
+
+@pytest.mark.parametrize("event, occupancy, bandwidth", [
+    ("miss ratio", (0.65, 0.20, 0.90), (0.73, 0.32, 0.91)),
+    ("llcmr", (0.63, 0.14, 0.91), (0.81, 0.48, 0.96)),
+    ("stalled cycles", (-0.27, -0.72, 0.33), (0.27, -0.32, 0.73)),
+    ("cycles stalled on the memory", (0.30, -0.28, 0.76), (0.66, 0.18, 0.91)),
+    ("read misses x 64 B", (0.57, 0.04, 0.90), (0.86, 0.55, 0.99)),
+    ("all misses x 64 B", (0.68, 0.21, 0.94), (1.00, 0.94, 1.00)),
+])
+def test_common_events_rank_the_loads_like_rdt_or_not(tables, event, occupancy, bandwidth):
+    t = _table(tables, "Common events against RDT: rank correlation over the 17 loads alone")
+    for rdt, (rho, low, high) in (("occupancy", occupancy), ("bandwidth", bandwidth)):
+        cells = t[f"{event} / {rdt}"]
+        assert float(cells[0]) == rho
+        # the random numbers behind the interval may differ between versions of Python
+        assert [float(x) for x in cells[1].split(" to ")] == pytest.approx([low, high], abs=0.05)
+
+
+def test_the_miss_ratio_rises_when_a_load_loses_cache(tables):
+    t = _table(tables, "Common events against RDT: the change next to app05")
+    change = {load: dict(zip(("occupancy", "bandwidth", "miss ratio", "llcmr", "stalled", "stalled on memory", "read", "all"), t[load]))
+              for load in ("app01", "app07", "app10", "app11", "app13")}
+    loses = [load for load in change if change[load]["occupancy"] == "falls"]
+    assert loses == ["app01", "app07", "app10", "app11"] and change["app13"]["occupancy"] == "none"
+    assert {change[load]["miss ratio"] for load in loses} == {"rises"}
+    assert {c["stalled"] for c in change.values()} == {"rises"}
+    assert {load: c["bandwidth"] for load, c in change.items() if c["bandwidth"] != "none"} == {"app01": "falls", "app07": "falls", "app11": "rises"}
+    same = {event: sum(c[event] == c["bandwidth"] != "none" for c in change.values()) for event in ("miss ratio", "stalled", "read", "all")}
+    assert same == {"miss ratio": 1, "stalled": 1, "read": 3, "all": 2}
+
+
+def test_how_much_of_the_bandwidth_the_misses_are(tables):
+    rows = _table(tables, "Common events against RDT: medians")
+    alone = {k: [float(x) for x in v[1:]] for k, v in rows.items() if k.endswith(" / alone")}
+    assert len(alone) == 17 and {v[0] for k, v in rows.items() if k.endswith((" / alone", " / beside"))} == {"3"}
+    above = [v for v in alone.values() if v[1] > 1]
+    every, reads = ([v[n] / v[1] for v in above] for n in (7, 6))
+    assert len(above) == 14 and 0.46 <= min(every) and max(every) < 0.86 and 0.004 < min(reads) and max(reads) < 0.55
