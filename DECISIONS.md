@@ -3164,5 +3164,6 @@ cgroup and the reference counts all misses of the host. Figure S4
 that `nets` of v3.3 is an estimate. Figures 2 and 3 say "reference" and "interval" like
 both texts, where they said "ground truth" and "corridor".
 
-No number changes in the figures or in the texts. `v0.3.1` supersedes v0.3.0 as the code
-that both texts cite (D47). The data stays the record of v0.2.1.
+No number changes in the figures or in the texts. `v0.3.1` (version DOI
+10.5281/zenodo.25686492) supersedes v0.3.0 as the code that both texts cite (D47). The
+data stays the record of v0.2.1.
