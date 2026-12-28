@@ -258,6 +258,13 @@ USE_CGROUP_TARGETING="${INTP_BENCH_USE_CGROUP_TARGETING:-1}"
 # INTP_BENCH_SET_CPU_GOVERNOR=0 to disable on the rare Intel pstate host where
 # sysfs governor writes can stall under load / RCU pressure.
 SET_CPU_GOVERNOR="${INTP_BENCH_SET_CPU_GOVERNOR:-1}"
+# Highest clock of the CPUs for the runs, in kHz. Empty = turbo as the host has
+# it, as in every published campaign. With turbo, the clock falls as more CPUs
+# become busy, so a load alone and next to an aggressor differ in the clock
+# too. A limit that the processor keeps with all CPUs busy, such as its base
+# clock, removes that difference (DECISIONS.md D56). Put back on exit.
+CPU_MAX_KHZ="${INTP_BENCH_CPU_MAX_KHZ:-}"
+case "$CPU_MAX_KHZ" in *[!0-9]*) echo "INTP_BENCH_CPU_MAX_KHZ must be a number of kHz (got '$CPU_MAX_KHZ')" >&2; exit 2 ;; esac
 WAIT_TIMEOUT_S="${INTP_BENCH_WAIT_TIMEOUT_S:-45}"
 SYSTEMTAP_READ_TIMEOUT_S="${INTP_BENCH_SYSTEMTAP_READ_TIMEOUT_S:-2}"
 # Memory-bandwidth ceiling (bytes/sec) handed to every binary variant (v2,
@@ -301,7 +308,9 @@ V3_DEEP_CLEANUP_EVERY="${INTP_BENCH_V3_DEEP_CLEANUP_EVERY:-5}"
 V0_RUN_COUNT=0
 V0_DEEP_CLEANUP_EVERY="${INTP_BENCH_V0_DEEP_CLEANUP_EVERY:-1}"
 _ORIG_GOVERNORS=""
+_ORIG_MAX_KHZ=""
 _ORIG_AUTOGROUP=""
+_ORIG_THROTTLE=""
 
 # -----------------------------------------------------------------------------
 # 2. Workload matrix -- 15 workloads aligned with SBAC-PAD Table II.
@@ -812,8 +821,39 @@ _compute_default_resources() {
     log "[resources] cpuset A(solo/victim)='${CPUSET_A:-none}' B(aggressor)='${CPUSET_B:-none}' C(host/profiler)='${CPUSET_C:-none}'"
 }
 
+# on, off, or unknown where the frequency driver has no switch for it
+turbo_state() {
+    local d=/sys/devices/system/cpu
+    if [ -f "$d/intel_pstate/no_turbo" ]; then
+        [ "$(cat "$d/intel_pstate/no_turbo")" = 1 ] && echo off || echo on
+    elif [ -f "$d/cpufreq/boost" ]; then
+        [ "$(cat "$d/cpufreq/boost")" = 1 ] && echo on || echo off
+    else
+        echo unknown
+    fi
+}
+
+# The deepest idle state that is on. A core at rest leaves turbo to the others only in
+# a deep one, such as C6: without it, the clock is always that of all cores busy (D56).
+deepest_idle() {
+    local s found=unknown
+    for s in /sys/devices/system/cpu/cpu0/cpuidle/state*; do
+        [ "$(cat "$s/disable" 2>/dev/null)" != 0 ] || found=$(cat "$s/name")
+    done
+    echo "$found"
+}
+
+# How often the CPUs slowed down because of heat, since the start of the host. Each
+# CPU counts for itself, so one event of the whole package counts many times.
+# Unknown where the kernel does not count it (AMD, VMs).
+throttle_events() {
+    cat /sys/devices/system/cpu/cpu[0-9]*/thermal_throttle/{core,package}_throttle_count 2>/dev/null |
+        awk '{ n += $1 } END { print NR ? n : "unknown" }'
+}
+
 setup_cpu_env() {
     [ "$DRY_RUN" -eq 1 ] && return 0
+    _ORIG_THROTTLE=$(throttle_events)
     if [ "$SET_CPU_GOVERNOR" != "1" ]; then
         log "[cpu_env] governor pinning disabled via INTP_BENCH_SET_CPU_GOVERNOR=0 (default is on -> performance)"
     else
@@ -834,6 +874,20 @@ setup_cpu_env() {
         log "[cpu_env] no cpufreq sysfs — governor unchanged"
     fi
     fi
+    if [ -n "$CPU_MAX_KHZ" ]; then
+        local max_path wrong=0
+        for max_path in /sys/devices/system/cpu/cpu[0-9]*/cpufreq/scaling_max_freq; do
+            [ -f "$max_path" ] || continue
+            _ORIG_MAX_KHZ="${_ORIG_MAX_KHZ}${max_path}=$(cat "$max_path")
+"
+            echo "$CPU_MAX_KHZ" > "$max_path" 2>/dev/null || true
+            [ "$(cat "$max_path")" = "$CPU_MAX_KHZ" ] || wrong=$((wrong+1))
+        done
+        if [ -z "$_ORIG_MAX_KHZ" ] || [ "$wrong" -gt 0 ]; then
+            die "this host does not take INTP_BENCH_CPU_MAX_KHZ=$CPU_MAX_KHZ as a limit of its clock"
+        fi
+        log "[cpu_env] clock limited to $CPU_MAX_KHZ kHz"
+    fi
     _ORIG_AUTOGROUP=$(cat /proc/sys/kernel/sched_autogroup_enabled 2>/dev/null || echo 1)
     if [ "$_ORIG_AUTOGROUP" = "1" ]; then
         echo 0 > /proc/sys/kernel/sched_autogroup_enabled 2>/dev/null || true
@@ -843,13 +897,24 @@ setup_cpu_env() {
 
 restore_cpu_env() {
     [ "$DRY_RUN" -eq 1 ] && return 0
+    # With turbo, a host that gets too hot lowers its clock during the runs
+    if [ -n "$_ORIG_THROTTLE" ]; then
+        local hot=unknown
+        [ "$_ORIG_THROTTLE" = unknown ] || hot=$(( $(throttle_events) - _ORIG_THROTTLE ))
+        _ORIG_THROTTLE=""  # the trap can come here twice
+        [ ! -f "$OUTPUT_DIR/metadata.txt" ] || echo "cpu_throttle_events=$hot" >> "$OUTPUT_DIR/metadata.txt"
+        case "$hot" in
+            0|unknown) log "[cpu_env] thermal throttle events during the runs: $hot" ;;
+            *) warn "[cpu_env] the CPUs counted $hot slowdowns because of heat; cool the host or limit its clock (INTP_BENCH_CPU_MAX_KHZ), and repeat" ;;
+        esac
+    fi
     local entry gov_path gov
     while IFS= read -r entry; do
         [ -z "$entry" ] && continue
         gov_path="${entry%%=*}"
         gov="${entry#*=}"
         [ -f "$gov_path" ] && echo "$gov" > "$gov_path" 2>/dev/null || true
-    done <<< "$_ORIG_GOVERNORS"
+    done <<< "$_ORIG_MAX_KHZ$_ORIG_GOVERNORS"
     [ -n "$_ORIG_GOVERNORS" ] && log "[cpu_env] governor restored"
     [ -n "$_ORIG_AUTOGROUP" ] && echo "$_ORIG_AUTOGROUP" > /proc/sys/kernel/sched_autogroup_enabled 2>/dev/null || true
 }
@@ -896,6 +961,9 @@ write_metadata() {
         echo "container_image=$CONTAINER_IMAGE"
         echo "vm_image=${VM_IMAGE:-none} vm_mem=$VM_MEM vm_cpus=$VM_CPUS"
         echo "set_cpu_governor=$SET_CPU_GOVERNOR"
+        echo "cpu_turbo=$(turbo_state)"
+        echo "cpu_deepest_idle=$(deepest_idle)"
+        echo "cpu_max_khz=${CPU_MAX_KHZ:-not limited}"
     } > "$OUTPUT_DIR/metadata.txt"
 
     if [ -x "$DETECT_SH" ]; then
@@ -5266,6 +5334,7 @@ main() {
     ensure_basic_deps
     ensure_perf_paranoid
     _compute_default_resources
+    trap restore_cpu_env EXIT  # a preflight can end the run before the trap below
     setup_cpu_env
     prepare_output_dir
     preflight_workdir

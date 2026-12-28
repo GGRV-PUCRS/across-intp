@@ -410,10 +410,13 @@ to re-run; every step is a check-then-apply.
 - **No NTP setup**: rely on the distribution default (systemd-timesyncd).
   The bench script timestamps with monotonic plus wallclock; small drift
   doesn't affect within-run analysis.
-- **No tuned profile**: Hetzner SB boxes don't ship with `tuned`. If you
-  want predictable CPU frequency, set `cpupower frequency-set -g performance`
-  before each run -- not done here because it changes the experimental
-  conditions and should be opt-in.
+- **No tuned profile**: Hetzner SB boxes don't ship with `tuned`. The harness
+  sets the CPU governor to `performance` for its runs and puts the old one back
+  (`INTP_BENCH_SET_CPU_GOVERNOR=0` leaves it alone). Turbo stays on, and with it
+  the clock falls as more CPUs become busy. `INTP_BENCH_CPU_MAX_KHZ` holds it
+  below a limit for the runs ([DECISIONS.md](../../DECISIONS.md) D56). For a
+  measurement outside the harness, set the governor with
+  `cpupower frequency-set -g performance`.
 - **No Hetzner Robot API automation**: triggering rescue mode and boot
   device toggles is a 2-click action in the web UI; scripting it would
   pull in the Robot API key as a dependency and isn't worth it for two

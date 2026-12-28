@@ -146,16 +146,21 @@ Idempotent — safe to re-run. Logs to stdout.
 
 - `/etc/default/grub` cmdline (mitigations, hugepages, isolcpus, nohz)
    — left at distro defaults
-- CPU frequency governor, turbo boost, c-states — left at defaults
+- CPU frequency governor, turbo boost, c-states — left at defaults here; the
+   harness sets the governor for its runs (see below)
 - Transparent hugepages, swap, vm.* sysctls — left at defaults
 - LLC CAT / MBA schemata persistence — runtime profilers create
    `/sys/fs/resctrl/mon_groups/intp` dynamically, no systemd unit to
    restore on boot
 - IADA env (R 4.3 + JRI flags) — separate, see §6
 
-These are reproducibility gaps. The campaign tolerates defaults but if
-you re-run on a different host, set `INTP_BENCH_SET_CPU_GOVERNOR=1` for
-deterministic CPU freq.
+These are reproducibility gaps. The governor is not one of them any more:
+since 17 May 2026, before the published campaigns, the harness sets it to
+`performance` for its runs and puts the old one back at the end
+(`INTP_BENCH_SET_CPU_GOVERNOR=0` leaves it alone). Turbo stayed on, so the clock
+falls as more CPUs become busy: from 3.5 to 2.4 GHz in the published runs, over
+a base clock of 2.1 GHz. `INTP_BENCH_CPU_MAX_KHZ` holds it below a limit
+(DECISIONS.md D56).
 
 ---
 
@@ -606,7 +611,7 @@ job).
 | Risk | Impact |
 |---|---|
 | Kernel mitigations status not captured | small perf shift if next host differs |
-| CPU governor not pinned | up to 5% throughput variance run-to-run |
+| CPU governor not pinned | resolved: the harness sets `performance` (default since 17 May 2026) and records it in `metadata.txt` |
 | `MEM_BW_MAX_BPS=24 GB/s` source unclear | calibration is reproducible only if value is documented |
 | MLClassifier.java patch out-of-tree (historical) | resolved: patch is in `bench/iada/patches/` and applied by `setup-iada.sh`. The default fork (GGRV-PUCRS) already carries the change, so the apply step is a no-op there. |
 | resctrl schemata not persisted | reboot loses CAT/MBA state until first run re-creates |
