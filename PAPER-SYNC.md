@@ -239,7 +239,7 @@ No figure, no table of results and no archived value changes.
 
 | Section | Manuscript text | Source |
 |---|---|---|
-| Data availability, reference list, supplement | code: release v0.3.2; data: unchanged, the v0.2.1 record | D60 |
+| Data availability, reference list, supplement | code: release v0.3.2, version DOI 10.5281/zenodo.25733183; data: unchanged, the v0.2.1 record | D60 |
 | Section 5.1; Section S1 | the harness sets the CPU frequency governor to `performance`, and turbo stays on: on bare metal, the clock is 3.5 GHz with eight busy CPUs and 2.4 GHz with 28 | D56; archive, `metadata.txt` and `groundtruth.tsv`, with `bench/analyze-article-text.py` |
 | Section S4 | the clock falls for all five victims when the aggressor starts, by 17 to 21 %, and per cycle the CPU victim does 20 % fewer operations. It was "21 %" twice, for the CPU victim only | the same |
 | The dissertation, Chapters 4 and 5, Table 10.3, Appendix A.3 | what the watchdog of the harness adds to the overhead of v0.2, why v0.2 and v1.1 lose samples, what the correlations with the references say, and the two speeds of the disk | D55, `bench/analyze-first-study.py`, `stall-monitor` and `link-speed` of `bench/cause-tests/` |

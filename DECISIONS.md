@@ -3656,9 +3656,10 @@ Both texts cite v0.3.1 (D54). They need a later release, for two reasons.
   the metrics that the article adds, and somebody who runs the cited code on another host
   would get wrong values without a warning.
 
-v0.3.2 supersedes v0.3.1 as the code that both texts cite. No script that draws a figure has
-changed. From the public files, the two commands of D54 give the same figures as before,
-pixel by pixel. No number in the texts changes. The data stays the record of v0.2.1.
+v0.3.2 (version DOI 10.5281/zenodo.25733183) supersedes v0.3.1 as the code that both texts
+cite. No script that draws a figure has changed. From the public files, the two commands of
+D54 give the same figures as before, pixel by pixel. No number in the texts changes. The
+data stays the record of v0.2.1.
 
 **A test that failed by chance.** `test-lost-events.sh` of v3 stopped the profiler for one
 second, in which two pairs of processes had to fill its buffer of 1 MiB. That takes 21,845
