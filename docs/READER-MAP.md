@@ -76,10 +76,10 @@ by `bench/plot/qa_fig_fonts.py`, whose report ships as `published/QA-FIGS.md`.
 | §V-A | "per-workload radar plots (companion repository)" | artifact: `sbac_results-publish/figures/full/bench-full/plots/pdf/fig09-per-workload-radar-fingerprint--*.pdf` and `.../hibench/plots/pdf/fig05-hibench-per-workload-radar-fingerprint--*.pdf` |
 | §V-A | Pearson correlations between variants | artifact: `sbac_results-publish/paper-tables/correlation-*.tsv`; also emitted as `qa/pearson_ground_truth.tsv` by the render driver |
 | §V-B | "∼194–416× (vmstat)" | artifact: `extra/intp-aux-rerun-v3-20260524-164742/ringbuf_pidstat/<ref>/{baseline,with_profiler}/rep*/vmstat.txt`; recomputed in [docs/V3-OVERHEAD-FINDINGS.md](V3-OVERHEAD-FINDINGS.md) §1 |
-| §V-B | overhead bounds | artifact: `sbac_results-publish/paper-tables/overhead-bounds.tsv` |
+| §V-B | overhead bounds | artifact: `sbac_results-publish/paper-tables/overhead-bounds.tsv`; what else ran next to v0.2: [DECISIONS.md](../DECISIONS.md) D55, item 1 |
 | §V-B, Fig. 4 caption | "the intp-baseline trace itself is in the companion repository" | artifact: `published/merged/fig13-segmented-loess-interference-trace--*.pdf` (artifact-only render carrying all three versions) |
 | §V-B | "occasional flat mbw/llcocc windows" | same trace as above; mechanism in [docs/V3-OVERHEAD-FINDINGS.md](V3-OVERHEAD-FINDINGS.md) §3 |
-| §V-B, Table IV | sample-loss / fragility tables | artifact: `sbac_results-publish/fragility-*.tsv` |
+| §V-B, Table IV | sample-loss / fragility tables | artifact: `sbac_results-publish/fragility-*.tsv`; why v0.2 loses samples, and what its 148 heartbeats are: D55, item 2 |
 | Table I | variant taxonomy, `variants/v{tag}-*/` | repo: [VERSIONS.md](../VERSIONS.md) maps every tag to its directory |
 
 ## Beyond the paper

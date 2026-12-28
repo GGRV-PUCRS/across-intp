@@ -9,8 +9,10 @@ script reads bench/cause-tests/readings/, the runs behind DECISIONS.md D40 and
 the supplement of the JSA article (Section S2, item xvii, and Section S3), those
 behind D46 (cache-misses-after-restart, cache-misses-after-memory-use and
 memory-use), those behind D43, D44 and Section 5.7 of the dissertation
-(disk-busy-time and socket-load), those behind D51 (disk-reads), and those behind
-D53 (portable-counters).
+(disk-busy-time and socket-load), those behind D51 (disk-reads), those behind D53
+(portable-counters), those behind D55 and Chapter 5 of the dissertation
+(link-speed and stall-monitor), and those behind D56 (busy-cores and
+cache-misses-performance-governor).
 
 The cache misses have several rounds, on bare metal and in Docker, and each round
 has one run of every case. Two cases are compared within the round, because the
@@ -199,6 +201,40 @@ def portable(rows):
         print(f"| {load} | {' | '.join('rises' if min(after[m]) > max(before[m]) else 'falls' if max(after[m]) < min(before[m]) else 'none' for m in measures)} |")
 
 
+def link_speed(rows):
+    header("Stream between two network namespaces: netp of v3.2, one value per run", "load", "speed that it divides by",
+           "in Mbit/s", "netp, %", "bytes on the two interfaces, in % of that speed", "the same, MB/s", "speed of the stream, Mbit/s")
+    for (load, case, speed), rs in groups(rows, "load", "case", "speed_mbit_per_s").items():
+        share = ", ".join(f"{800 * x / float(speed):.2f}" for x in values(rs, "pair_mb_per_s"))
+        print(f"| {load} | {case} | {speed} | {each(rs, 'netp', 2)} | {share} | {each(rs, 'pair_mb_per_s', 1)} | {each(rs, 'stream_mbit_per_s')} |")
+
+
+def stall_monitor(rows):
+    header("Script that ran next to v0.2: the whole host, one value per run", "load", "script", "operations/s",
+           "CPU time in use, s", "context switches", "new processes", "time in which the script works, %")
+    for (load, case), rs in sorted(groups(rows, "load", "case").items(), key=lambda k: (k[0][0], ("none", "published", "present").index(k[0][1]))):
+        print(f"| {load} | {case} | {each(rs, 'ops_per_s')} | {each(rs, 'busy_cpu_s')} | {each(rs, 'context_switches')} | {each(rs, 'new_processes')} "
+              f"| {each(rs, 'works_pct') if case != 'none' else '--'} |")
+
+
+def stall_monitor_turns(rows):
+    header("Script that ran next to v0.2, working and standing still in turns: the load while it works, one value per run", "load",
+           "times without it", "instructions of the load while it works, 1e9/s", "without it, 1e9/s", "difference, %", "mean")
+    for (load,), rs in groups(rows, "load").items():
+        slower = values(rs, "difference_pct")
+        print(f"| {load} | {each(rs, 'times_without_it')} | {each(rs, 'load_while_it_works', 1)} | {each(rs, 'load_without_it', 1)} "
+              f"| {', '.join(f'{x:+.1f}' for x in slower) or '--'} | {f'{statistics.fmean(slower):+.1f}' if slower else '--'} |")
+
+
+def busy_cores(rows):
+    counts = sorted({int(r["busy_cores"]) for r in rows})
+    header("Clock of the processor against the number of busy cores of one socket, GHz", "limit, GHz",
+           "deepest idle state", "load", *("1 core" if n == 1 else f"{n} cores" for n in counts))
+    for (limit, idle, load), rs in groups(rows, "limit_khz", "deepest_idle", "load").items():
+        clock = {int(r["busy_cores"]): r["clock_ghz"] for r in rs}
+        print(f"| {int(limit) / 1e6:.2f} | {idle} | {load} | {' | '.join(clock.get(n, '--') for n in counts)} |")
+
+
 def memory(rows):
     header("Memory of the host used by another program before the network load, one line per round", "round", "used by",
            "free blocks of the kernel, GB", "cache misses, M/s", "blocks allocated, k/s", "misses to clear a block",
@@ -284,7 +320,8 @@ def main():
     args = ap.parse_args()
     shows = {"incus-preemptions": incus, "network-preemptions": network, "reference-preemptions": reference,
              "disk-busy-time": disk, "socket-load": sockets, "memory-use": memory, "disk-reads": disk_reads,
-             "portable-counters": portable}
+             "portable-counters": portable, "link-speed": link_speed, "stall-monitor": stall_monitor,
+             "stall-monitor-turns": stall_monitor_turns, "busy-cores": busy_cores}
     tables = {name: rows for name in shows if (rows := table(args.dir, name))}
     misses = {name: rows for name in sorted(x[:-4] for x in os.listdir(args.dir) if x.startswith("cache-misses") and x.endswith(".tsv"))
               if (rows := table(args.dir, name))}

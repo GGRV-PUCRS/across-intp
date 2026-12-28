@@ -184,6 +184,7 @@ def test_article_text(tmp_path):
     assert fast == ["v2.1", "1000", "32", "32", "20"]
     assert dsb == ["v3.3", "300, 10,000"]
     assert rows["app10_search"] == [["v2.1", "0.63", "2.40 / 3.00", "0.79"]]
+    assert rows["app05_streaming, alone"] == [["1", "12.0", "3.00"]] and rows["app10_search, next to app05"] == [["1", "24.0", "2.40"]]
     assert rows["app07_ordering"] == [["Docker", "v3.3", "8.4", "19.2", "2,289"]]
     assert rows["app20_cs_websearch"] == [["Docker", "v2.1", "1.00", "1.00", "1.0 to 1.0", "6"]]
     assert rows["app19_cs_datacaching"] == [["VM", "v3.3", "--", "75.00", "50.0 to 100.0", "25"]]

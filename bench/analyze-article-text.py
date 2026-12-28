@@ -48,13 +48,18 @@ def capture_mean(rundir, metric):
     return mean(xs) if xs else None
 
 
-def clock_ghz(rundir):
-    """Cycles per second of a busy CPU, from the host's counters, without the
-    first ten samples and the last five."""
+def busy_cpus(rundir):
+    """How many CPUs are busy, and the cycles per second of one of them in GHz, from
+    the host's counters, without the first ten samples and the last five."""
     with open(os.path.join(rundir, "groundtruth.tsv")) as fh:
         rows = [line.split("\t") for line in fh][1:]
     rows = [(float(r[1]), float(r[7])) for r in rows if "--" not in (r[1], r[7])][10:-5]
-    return med(c for _, c in rows) / 1e9 / (med(b for b, _ in rows) / 100 * NCPU)
+    busy = med(b for b, _ in rows) / 100 * NCPU
+    return busy, med(c for _, c in rows) / 1e9 / busy
+
+
+def clock_ghz(rundir):
+    return busy_cpus(rundir)[1]
 
 
 def table(title, *header):
@@ -126,6 +131,18 @@ def throttling(quota, dedicated):
                 if xs:
                     v.setdefault((base, base == quota and load != "app16_cpu_oversub"), []).append(max(xs))
         row(name, *(f"{max(v[k]):.0f}" if k in v else None for k in ((quota, False), (quota, True), (dedicated, False))))
+
+
+def clock(solo, pairs):
+    table("Clock of the busy CPUs on bare metal, with both variants (Section S1)", "workload", "runs", "busy CPUs", "clock, GHz")
+    found = []
+    for base, stage, how in ((solo, "solo", "alone"), (pairs, "pairwise", "next to app05")):
+        for load in {os.path.basename(p) for p in glob.glob(f"{base}/bare/*/{stage}/*")}:
+            xs = [busy_cpus(d) for var in VARIANTS for d in runs(base, "bare", var, load, stage)]
+            if xs:
+                found.append((*(med(x) for x in zip(*xs)), f"{load.split('__')[0]}, {how}", len(xs)))
+    for busy, ghz, name, n in sorted(found):
+        row(name, n, f"{busy:.1f}", f"{ghz:.2f}")
 
 
 def victims(base):
@@ -227,6 +244,7 @@ def main():
     network_rounds(tier_a, f"{root}/superseded/p2-15metric-xdeploy-1of3-prerun-banked")
     disk_load(tier_a)
     throttling(f"{root}/superseded/p2-15metric-xdeploy", tier_a)
+    clock(tier_a, f"{root}/final/02-w5-colocation")
     victims(f"{root}/final/02-w5-colocation")
     interval(f"{root}/final/03-cadence-sweep")
     dsb(f"{root}/final/05-tier-c-dsb")

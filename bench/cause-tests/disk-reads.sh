@@ -45,8 +45,10 @@ TABLE=$OUT/disk-reads.tsv
 UNIT=cause-test-disk-reads
 export FILES=$OUT/files
 mkdir "$FILES"
+. "$HERE/clock.sh"
 trap 'kill $(jobs -p) 2>/dev/null || :; systemctl stop $UNIT.scope 2>/dev/null || :; wait
-	rm -f "$FILES"/[1-4] "$FILES/written"; rmdir "$FILES"' EXIT
+	rm -f "$FILES"/[1-4] "$FILES/written"; rmdir "$FILES"; clock_off' EXIT
+clock_on
 cc -O2 -o "$OUT/walk-and-rest" "$HERE/walk-and-rest.c"
 
 # The disk of OUTDIR, whole and not the partition: MB read from it, MB written to it

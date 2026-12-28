@@ -57,7 +57,10 @@ V0 on Ubuntu 22.04 + kernel 5.15 GA hits stalls that are not symbolic
 crashes — the host stops accepting new SSH sessions while existing
 processes drift into D-state. The `bench/v0-stall-monitor.sh` watchdog
 runs in parallel with every V0 rep and writes forensic snapshots into
-`<rep-dir>/stall-monitor/`:
+`<rep-dir>/stall-monitor/`. Up to v0.3.1 it started two processes for every line of
+the kernel log, which is a part of the overhead that was measured for v0.2, and its
+second detector (more than eight processes in D-state) also fires on the disk loads,
+which often have that many (DECISIONS.md D55). It writes:
 
 - `heartbeat-<epoch>.txt` — one-page status sample every `POLL_INTERVAL`
   seconds: loadavg, D-state count, `stap_*` module count, target PID

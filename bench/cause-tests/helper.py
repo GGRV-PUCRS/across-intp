@@ -25,6 +25,15 @@
                               --per-socket, over the intervals that lie in
                               the seconds A to B, and the smallest share of
                               the time that a counter ran, in percent
+  turns RUN.perf              a load next to a script that works and stands
+                              still in turns, from the instructions of the
+                              load and the new processes of the host, by perf
+                              stat -I: how many times it stood still between
+                              two times of work, 1e9 instructions per second
+                              while it worked and while it stood still, and
+                              the difference in percent, each time against the
+                              work just before and just after: the mean and
+                              the standard deviation
 """
 
 import ctypes
@@ -164,6 +173,35 @@ def counts(path, socket, first, last, *events):
     return [f"{total[e] / sum(inside):.0f}" for e in events] + [f"{min(running):.0f}"]
 
 
+def turns(path):
+    load, forks, last = {}, {}, 0.0
+    with open(path) as lines:
+        for row in (line.split(";") for line in lines):
+            if len(row) > 3 and "instructions" in row[3]:
+                now = float(row[0])
+                load[now], last = float(row[1]) / (now - last) / 1e9, now
+            elif len(row) > 3 and "sched_process_fork" in row[3]:
+                forks[float(row[0])] = float(row[1])
+    # an interval of work has hundreds of new processes, one without has those of the host. Where
+    # the state changes within an interval, the number can lie between: it ends the time before
+    times = []
+    for now in sorted(load):
+        state = "works" if forks[now] >= 100 else "still" if forks[now] <= 10 else None
+        if state and (not times or state != times[-1][0]):
+            times.append((state, []))
+        if times:
+            times[-1][1].append(load[now])
+    # so the first interval and the last one do not count, nor the first time, with the start of the load
+    means = [(state, statistics.fmean(x[1:-1]) if len(x) > 2 else None) for state, x in times[1:]]
+    found = [(before, still, after) for (a, before), (b, still), (c, after) in zip(means, means[1:], means[2:])
+             if (a, b, c) == ("works", "still", "works") and None not in (before, still, after)]
+    if len(found) < 2:
+        return [str(len(found))] + ["--"] * 4
+    slower = [100 * ((before + after) / 2 / still - 1) for before, still, after in found]
+    return [str(len(found)), f"{statistics.fmean((b + a) / 2 for b, _, a in found):.2f}", f"{statistics.fmean(s for _, s, _ in found):.2f}",
+            f"{statistics.fmean(slower):.2f}", f"{statistics.stdev(slower):.2f}"]
+
+
 def main():
     what, *args = sys.argv[1:] or ["help"]
     if what == "cpus":
@@ -174,8 +212,8 @@ def main():
         hold_cookie(args[0])
     elif what in ("median", "mean") and len(args) > 3:
         print(*summary(statistics.median if what == "median" else statistics.fmean, *args), sep="\t")
-    elif what in ("ops", "rates", "counts") and args:
-        print(*{"ops": ops, "rates": rates, "counts": counts}[what](*args), sep="\t")
+    elif what in ("ops", "rates", "counts", "turns") and args:
+        print(*{"ops": ops, "rates": rates, "counts": counts, "turns": turns}[what](*args), sep="\t")
     else:
         sys.exit(__doc__)
 

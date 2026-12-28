@@ -2,11 +2,12 @@
 
 The campaign of the JSA article shows four differences that its own data do
 not explain. The first five tests look for their causes. Each of them runs the
-load of the campaign again and changes one thing at a time. The next two tests do
-the same for two differences between the systems of the first study, the one of
-the SBAC-PAD article. The last two are about what the metrics mean: `llcocc` next to
-a program that reads files from a disk, and common events of the processor in the
-place of RDT. D51 says which loads of the two studies read from the disk.
+load of the campaign again and changes one thing at a time. The next four do the
+same for the first study, the one of the SBAC-PAD article: two differences between
+its systems, and two between its variants. `busy-cores.sh` is about the processor of a
+host, and the last two are about what the metrics mean: `llcocc` next to a program that
+reads files from a disk, and common events of the processor in the place of RDT. D51
+says which loads of the two studies read from the disk.
 
 | Test | What the campaign shows | What the test changes | Answer |
 | --- | --- | --- | --- |
@@ -17,20 +18,25 @@ place of RDT. D51 says which loads of the two studies read from the disk.
 | `network-preemptions.sh` | in k3s and Incus, the network load is preempted about twice as often as elsewhere | the network of the container, and a core-scheduling cookie elsewhere on the host | not found: a network stack of its own does not double the rate. One task with a cookie, anywhere on the host, divides it by three |
 | `disk-busy-time.sh` | v2 reads `blk` at 99 % on the mixed disk load (app15) with kernel 5.15, and at 44 % with kernel 6.8 | the kernel | the kernel is the cause: 5.15 counts a whole clock tick as busy whenever a request starts in it |
 | `socket-load.sh` | v2 reads `llcocc` at 96 % on the socket load (app11) with kernel 5.15, and at 38 % with kernel 6.8 | the kernel, and the version of stress-ng | both are causes: the load holds more of the cache on the older kernel, and also with the older stress-ng |
+| `stall-monitor.sh` | next to v0.2, the CPU reference is 4.3 % slower, and the host is busy for 88 s of CPU time more and has more than a million context switches more | the script that the harness runs next to v0.2 only, as it was in the study and as it is now. No profiler runs | the script of the study takes about one CPU, and slows the load by about 3 % while it works. That of now takes 2 to 5 s of CPU time in a run of 50 s, instead of 42 to 48 s |
+| `link-speed.sh` | on a stream between two network namespaces (app11b), v3.2 reads `netp` at 19 % and v2 at 96 % | the speed that v3.2 divides by | the speed is the cause: with the 10 Gbit/s that the interfaces of the pair report, v3.2 reads 19 %, and with the 1 Gbit/s that limits them, 100 % |
+| `busy-cores.sh` | next to an aggressor, the clock of every victim falls by 17 to 21 % on bare metal | the number of busy cores in a socket, and a limit of the clock, on any host | it depends on the deep idle states. The host of the readings has them off, and the same 2.6 GHz with one busy core and with all of them. With them on, the clock falls from 3.4 to 2.6 GHz, and a limit at the base clock holds it |
 | `disk-reads.sh` | nothing. In use, `llcocc` of all programs together falls while one of them reads from a disk | whether the data come from the disk or from memory, with or without the page cache, and whether they are read, used or written | what a program reads from the disk and uses takes cache from the other programs, and the processor counts it for none. Through the page cache it takes most of it |
 | `portable-counters.sh` | nothing. Without RDT, a profiler has only events that most processors count, such as the miss ratio of the cache | the load, alone and next to app05, with both kinds of counters at the same time | no event stands for the occupancy: when a neighbor takes cache, the occupancy falls and the miss ratio rises. All misses of the cache rank the loads as the bandwidth does |
 
 [DECISIONS.md](../../DECISIONS.md) has the numbers and what follows from them:
 D40 for the first tests, D46 for `memory-use.sh` and the second part of
-`cache-misses.sh`, D43 for `disk-busy-time.sh`, D44 for `socket-load.sh`, D51 for
+`cache-misses.sh`, D43 for `disk-busy-time.sh`, D44 for `socket-load.sh`, D55 for
+`stall-monitor.sh` and `link-speed.sh`, D56 for `busy-cores.sh`, D51 for
 `disk-reads.sh`, and D53 for `portable-counters.sh`.
 
 ## The readings
 
-`readings/` has one line per run, of 23, 24 and 26 December 2026. All but those of
-`disk-busy-time.tsv` come from a host with two Xeon Silver 4514Y processors and
+`readings/` has one line per run, of 23, 24, 26 and 28 December 2026. All but those
+of `disk-busy-time.tsv` come from a host with two Xeon Silver 4514Y processors and
 kernel 7.3.8. The profilers are those of v0.2.8, and stress-ng is 0.17.06, as in
-the campaign. This prints the numbers that the texts quote:
+the campaign, but for the tests of 28 December (below). This prints the numbers
+that the texts quote:
 
 ```bash
 python3 bench/analyze-cause-tests.py
@@ -83,6 +89,28 @@ socket of the host, and both sockets ran at the same time (`node`).
 `llc_occupancy_pct` is the share of the cache that the virtual machine held. In
 the runs with a `sysctl`, that setting of the kernel was changed.
 
+`stall-monitor.tsv` has three runs of 50 s of each case, with stress-ng 0.20.01. The load
+has 24 cores, as many as the host of the study had, with one worker on each of them at
+most, and the script can use both threads of these cores. The kernel log has 8500 lines
+that the test makes up. `works_pct` is the share of the time in which the script starts
+processes. In the four runs of each load in `stall-monitor-turns.tsv`, the script of the
+study is stopped and let go on every 3 s, without its own pauses. The table has the
+instructions of the load, in 1e9 per second, while it works and without it, and compares
+each time without it with the work just before and just after. Twice, something else held
+back one of the 24 workers of the CPU load: for 13 s in run 1 next to the script of now,
+and for 2 s in the last stop of the fourth run in turns.
+
+`link-speed.tsv` has three runs of 10 s of each stream, with iperf 3.20 and the v3.2 of
+v0.1.0. Three copies of it read the stream at the same time, and divide by three speeds.
+`found` is the one that the profiler finds by itself, here that of a network card that
+the stream does not use. `pair_mb_per_s` is what the counters of the two interfaces say.
+
+`busy-cores.tsv` has one run of 3 s for each number of cores, with stress-ng 0.20.01 and
+turbo on: with the limit that the host has, 3.4 GHz, and with its base clock as the limit.
+The test ran twice, with the idle states of the host as they are, and with its deep one
+(C6) switched on for that time (`deepest_idle`). To switch it, write 0 or 1 to `disable`
+of the state in `/sys/devices/system/cpu/cpu*/cpuidle/`.
+
 `disk-reads.tsv` has ten runs of each case on each socket (`node`), in two series of
 five on the same day. `read-and-use` was added for the second one (runs 6 to 10).
 `counted_mb` is what the groups of resctrl have in the cache of that socket, all
@@ -98,6 +126,12 @@ gave less than 1300 MB, and 6480 MB or more in the others. No profiler ran.
 next to app05. Its runs counted for 10 s after 6 s of warm-up, and the script now does
 so for 12 s after 8 s. The present names of the columns, and the column `seconds`, were
 put in after the runs. The events are counts of the whole run, for the cgroup of the load.
+
+The readings of 23 to 26 December were taken with the default CPU frequency governor of
+that host, `schedutil`. The harness sets it to `performance`, and the tests that depend on
+the speed of a load do so since 28 December (`clock.sh`). `cache-misses-performance-governor.tsv`
+has three rounds of the network load with it. They agree with the earlier ones, because the
+default keeps busy CPUs at the same clock (D56).
 
 ## Running a test
 
@@ -126,7 +160,11 @@ sudo REF=HEAD PLACES=bare CASES="none v2.1 v3.3" bench/cause-tests/cache-misses.
 `disk-busy-time.sh` needs only stress-ng and a directory on the disk to look at.
 It shows how the running kernel counts, so a comparison takes one run on each
 kernel. `socket-load.sh` takes the kernels to compare as files, and boots them in
-a virtual machine. `disk-reads.sh` needs resctrl mounted, one NUMA node for each
-socket, nothing else running on the host, and a directory with 6 GB free on the disk
-to look at. `portable-counters.sh` needs the same, an Intel processor with the events that
-it names, 16 cores in the first socket, and 40 GB free.
+a virtual machine. `stall-monitor.sh` needs `perf`, version 2 of the cgroups, and the
+`date` of GNU. `link-speed.sh` needs iperf3 and what the build of v3.2 needs, and makes
+the network namespace of the harness for the time that it runs. Both take the code of
+the first study from the tag of v0.1.0. `busy-cores.sh` needs only `perf` and stress-ng, and
+runs on any host whose kernel shows the clock. `disk-reads.sh` needs resctrl mounted, one
+NUMA node for each socket, nothing else running on the host, and a directory with 6 GB free
+on the disk to look at. `portable-counters.sh` needs the same, an Intel processor with the
+events that it names, 16 cores in the first socket, and 40 GB free.

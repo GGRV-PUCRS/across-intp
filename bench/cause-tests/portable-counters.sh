@@ -63,7 +63,9 @@ OUT=$(cd "$1" && pwd)
 TABLE=$OUT/portable-counters.tsv
 mkdir "$OUT/files"
 UNITS=()
-trap 'for u in "${UNITS[@]}"; do systemctl stop "$u" 2>/dev/null || :; done; for g in $MON/mon_groups/portable-*; do [ ! -d "$g" ] || rmdir "$g"; done; rmdir "$OUT/files" 2>/dev/null || :' EXIT
+. "$(dirname "$0")/clock.sh"
+trap 'for u in "${UNITS[@]}"; do systemctl stop "$u" 2>/dev/null || :; done; for g in $MON/mon_groups/portable-*; do [ ! -d "$g" ] || rmdir "$g"; done; rmdir "$OUT/files" 2>/dev/null || :; clock_off' EXIT
+clock_on
 mapfile -t cores < <(lscpu -p=SOCKET,CORE,CPU | grep -v '^#' | sort -t, -k1,1n -k2,2n -k3,3n |
 	awk -F, 'NR == 1 { s = $1; c = $2; l = $3; next } $1 != s { exit } $2 != c { print l; l = $3; c = $2; next } { l = l "," $3 } END { print l }')
 [ ${#cores[@]} -ge 16 ] || { echo "$0: the first socket has ${#cores[@]} cores, and 16 are needed" >&2; exit 2; }

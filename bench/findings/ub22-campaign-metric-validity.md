@@ -21,6 +21,17 @@ mis-aligned); (3) which metric behaviours are **expected legacy artefacts, not
 bugs**; and (4) the **genuine data caveats** and the `quality-flags.tsv` that
 now records them.
 
+> **Note of 2026-12-28 (DECISIONS.md D55).** Later work changes five readings of this
+> page. (1) A script of the harness, `v0-stall-monitor.sh`, ran next to v0.2 only. Nearly
+> all of the extra jiffies are the script, so they do not corroborate the +4.32 % of
+> `ref_cpu` as the cost of the profiler (§1, §6). More than half of that value is the
+> script too. (2) The samples of §4.1 are lost when SystemTap skips the probe that answers
+> the read. (3) The two regimes of `app13` in §4.2 are two speeds of the disk, about 1.2
+> and 2.8 GB/s. The load only writes, so they are not a warm and a cold page cache. (4) The
+> stalls of §4.4 are alarms of that script. It counts more than eight processes that wait
+> for a disk as a stall, which is normal for these loads. (5) `cpu` does follow its
+> reference where the load changes: r is 0.95 in `app01` (§2).
+
 The data is sound: **349/349 runs `rc=0`**, no crashes, no calibration
 failures, all 17 solo workloads × 12 reps complete, 0 empty profiler outputs,
 88% of profiled runs ≤5% sample loss.

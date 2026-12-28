@@ -74,14 +74,17 @@ loadavg_1min() {
 }
 
 dmesg_since_epoch() {
-    # $1 = epoch. dmesg --since wants a time string but supports "@<epoch>"
-    # on util-linux >= 2.31. Fall back to --time-format=ctime + grep.
-    local epoch="$1"
+    # $1 = epoch. The lines of the kernel log from that second on, and those
+    # that continue them. The ISO times sort as text, so the limit is written
+    # in the same way, once. Up to v0.3.1, a shell and a `date` ran for every
+    # line of the log, which kept one CPU busy for most of each run of v0.2
+    # (DECISIONS.md D55).
+    local since
+    since=$(date -d "@$1" +%FT%T)
     dmesg --kernel --time-format=iso 2>/dev/null \
-        | awk -F',' -v s="$epoch" '
-            { ts=$1; gsub(/T/," ",ts); gsub(/-/,"/",ts);
-              cmd="date -d \"" ts "\" +%s"; cmd | getline e; close(cmd);
-              if (e+0 >= s+0) print $0 }'
+        | awk -F',' -v s="$since" '
+            /^[0-9][0-9][0-9][0-9]-/ { new = ($1 "" >= s "") }
+            new'
 }
 
 journal_since() {
