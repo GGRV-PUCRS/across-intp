@@ -545,7 +545,7 @@ Other:
     env INTP_BENCH_SET_CPU_GOVERNOR=0
                                                     Disable governor pinning (default: on -> 'performance')
   --skip-build             Do not auto-build missing variants
-  --allow-v0               Allow V0 on kernel >= 6.8 (will fail at runtime)
+  --allow-v0               Allow V0 on kernel >= 4.14 (it does not compile there)
   --portable-metrics       SEPARATE VM-portable benchmark (C26): capture the 6
                            portable metrics (schedlat psi_mem membw_est psi_io
                            schedthr steal) into portable.tsv + aggregate-portable-
@@ -1094,12 +1094,10 @@ variant_kernel_ok() {
     local k; k=$(uname -r)
     case "$variant" in
         v0)
-            # SystemTap with embedded C calling perf_event_create_kernel_counter
-            # broke on kernel ≥6.8 (cqm_rmid removed, MSR header relocations).
-            # Floor 4.19 — original IntP development era.
+            # The script of 2022 reads cqm_rmid, which Linux 4.14 took out of
+            # struct hw_perf_event. It does not compile on 5.15 either (D58).
             if [ "$ALLOW_V0_ON_NEW_KERNEL" -eq 1 ]; then return 0; fi
-            if _kernel_lt 4 19; then warn "v0 needs kernel ≥4.19 (have $k)"; return 1; fi
-            if _kernel_ge 6 8;  then warn "v0 incompatible with kernel ≥6.8 (have $k); use v0.1"; return 1; fi
+            if _kernel_ge 4 14; then warn "v0 does not compile on kernel ≥4.14 (have $k); use v0.2 on 5.15, v0.1 or v1.1 on 6.8"; return 1; fi
             ;;
         v0.1)
             # Kernel-6.8 port of v0; same 4.19 floor.
@@ -1107,9 +1105,9 @@ variant_kernel_ok() {
             ;;
         v0.2)
             # V0 semantics with userspace helper for the RCU-unsafe IMC/RDT
-            # operations. Target kernel is 5.15 GA (Ubuntu 22.04). On kernel
-            # ≥6.8 cqm_rmid is gone -- but v0.2 doesn't use cqm_rmid (resctrl
-            # path via the helper), so technically it could run there. Cap at
+            # operations. Target kernel is 5.15 GA (Ubuntu 22.04). v0.2 reads
+            # the occupancy from resctrl via the helper and not from cqm_rmid,
+            # so technically it could run on newer kernels too. Cap at
             # <6.0 anyway: the entire point of v0.2 is to be the U22/5.15 leg
             # of the experiment; on 6.x v1.1 is the right variant.
             if _kernel_lt 5 10; then warn "v0.2 needs kernel ≥5.10 (have $k)"; return 1; fi

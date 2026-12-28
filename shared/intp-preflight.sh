@@ -683,14 +683,15 @@ verdict() {
     record verdict "$variant.$phase" "$worst" "$detail"
 }
 
-# v0 -- SystemTap, kernel <=6.6, full RDT, debuginfo
+# v0 -- SystemTap, kernel <=4.13, full RDT, debuginfo
 if want_variant v0; then
-    if kernel_le 6 6; then
-        record kernel_v0 era OK "kernel $KREL <= 6.6"
+    if kernel_le 4 13; then
+        record kernel_v0 era OK "kernel $KREL <= 4.13"
     else
-        record kernel_v0 era MISSING "kernel $KREL > 6.6 -- V0 cannot run (cqm_rmid removed)"
+        record kernel_v0 era MISSING "kernel $KREL > 4.13 -- V0 does not compile (cqm_rmid removed in 4.14); use v0.2 on 5.15"
     fi
     verdict v0 BUILD \
+        kernel_v0:era:required \
         tools:stap:required \
         tools:stap_version:required \
         tools:gcc:required \

@@ -1,9 +1,10 @@
 #!/bin/bash
 # -----------------------------------------------------------------------------
 # setup-host-legacy.sh -- minimal idempotent bootstrap for the U22 / kernel
-# 5.15 leg of the legacy-V0 campaign.
+# 5.15 leg of the campaign, which measures v0.2. V0 itself does not compile
+# on this kernel (D58).
 #
-# Scope: only what the V0 reps need that isn't already in place after the
+# Scope: only what the v0.2 reps need that isn't already in place after the
 # operator has manually booted into the Ubuntu 22.04 disk. Does NOT touch
 # GRUB, boot order, or anything that could leave the host unrebootable.
 #
@@ -37,7 +38,7 @@ KREL=$(uname -r)
 log "kernel: $KREL"
 case "$KREL" in
     5.15.*) : ;;
-    *) warn "expected 5.15.x kernel for legacy V0; got $KREL" ;;
+    *) warn "expected 5.15.x kernel for v0.2; got $KREL" ;;
 esac
 
 # -- 1. apt index ------------------------------------------------------------
@@ -151,4 +152,4 @@ log "  kernel.sysrq        $(cat /proc/sys/kernel/sysrq)"
 log "  resctrl             $([ -d /sys/fs/resctrl/info/L3_MON ] && echo OK || echo not-mounted)"
 log "  intel_cqm           $([ -e /sys/devices/intel_cqm ] && echo present || echo missing)"
 log "  uncore_imc          $(ls -d /sys/devices/uncore_imc* 2>/dev/null | wc -l) channel(s)"
-log "done. Next: run shared/intp-preflight.sh --variant v0 and the V0 smoke test."
+log "done. Next: run shared/intp-preflight.sh --variants v0.2, and then ub22run.sh."
