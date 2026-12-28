@@ -1060,6 +1060,10 @@ stage_build() {
     if variant_selected v1.1 && [ ! -f "$V1_1_STP" ]; then warn "v1.1 selected but $V1_1_STP missing"; fi
     if variant_selected v3.1 && [ ! -x "$V3_1_RUNNER" ]; then warn "v3.1 selected but runner $V3_1_RUNNER not executable"; fi
     if variant_selected v3.3 && [ ! -x "$V3_3_BIN" ]; then warn "v3.3 selected but $V3_3_BIN missing (build failed or not built)"; fi
+    local v
+    for v in v0.1 v0.2 v1 v1.1; do
+        if variant_selected "$v" && variant_kernel_ok "$v"; then stap_build_ahead "$v"; fi
+    done
 }
 
 # -----------------------------------------------------------------------------
@@ -3654,6 +3658,54 @@ _detect_stap_target() {
     printf '%s' "$target"
 }
 
+# stap_options VARIANT -- sets STAP_OPTIONS, the same for the module that the
+# build stage makes ahead and for the runs, so that stap finds it again.
+stap_options() {
+    STAP_OPTIONS=(--suppress-handler-errors -g
+        -B CONFIG_MODVERSIONS=y
+        -DMAXSKIPPED=1000000
+        -DSTP_OVERLOAD_THRESHOLD=2000000000LL
+        -DSTP_OVERLOAD_INTERVAL=1000000000LL)
+    # Variant-specific stap globals (v1.1 takes NIC line rate via -G so the
+    # netphy denominator adapts to 1/10/25/40/100 GbE without recompiling).
+    # `capabilities.env` was written at orchestrator startup but not eval'd
+    # into this shell; sourcing it here is cheap and keeps the function
+    # self-contained.
+    if [ "$1" = "v1.1" ]; then
+        local nic_mbps="${INTP_NIC_SPEED_MBPS:-}"
+        if [ -z "$nic_mbps" ] && [ -f "$OUTPUT_DIR/capabilities.env" ]; then
+            nic_mbps=$(awk -F= '/^INTP_NIC_SPEED_MBPS=/{print $2}' "$OUTPUT_DIR/capabilities.env" | head -1)
+        fi
+        if [ -n "$nic_mbps" ] && [ "$nic_mbps" -gt 0 ] 2>/dev/null; then
+            STAP_OPTIONS+=(-G "nic_bytes_per_sec=$((nic_mbps * 125000))")
+        fi
+    fi
+}
+
+# stap_build_ahead VARIANT -- compiles the script for stress-ng before any load
+# runs. The first time, stap reads the debug symbols of the kernel, 750 MB on
+# Ubuntu 22.04, and that can take longer than the 30 s that a run waits (D58).
+stap_build_ahead() {
+    local variant="$1" stp log
+    case "$variant" in
+        v0.1) stp=$V0_1_STP ;;
+        v0.2) stp=$V0_2_RECAL_STP ;;
+        v1)   stp=$V1_STP ;;
+        v1.1) stp=$V1_1_STP ;;
+    esac
+    log "Compiling the script of $variant..."
+    [ "$DRY_RUN" -eq 0 ] || return 0
+    command -v stap >/dev/null || return 0
+    log=$(mktemp)
+    stap_options "$variant"
+    if { [ "$variant" != v0.2 ] || "$V0_2_GENERATOR"; } >"$log" 2>&1 &&
+            stap -p4 "${STAP_OPTIONS[@]}" "$stp" stress-ng >>"$log" 2>&1; then :; else
+        warn "the script of $variant does not compile:"
+        tail -5 "$log" >&2
+    fi
+    rm -f "$log"
+}
+
 run_profiler_systemtap() {
     # $1 variant, $2 stp_path, $3 outfile, $4 duration, $5 target_pid
     local variant="$1" stp="$2" outfile="$3" duration="$4" pid="$5"
@@ -3696,29 +3748,8 @@ run_profiler_systemtap() {
     target=$(_detect_stap_target "$pid")
     log "  [$variant] stap target=$target (pid=$pid)"
 
-    # Variant-specific stap globals (v1.1 takes NIC line rate via -G so the
-    # netphy denominator adapts to 1/10/25/40/100 GbE without recompiling).
-    # `capabilities.env` was written at orchestrator startup but not eval'd
-    # into this shell; sourcing it here is cheap and keeps the function
-    # self-contained.
-    local extra_stap_args=()
-    if [ "$variant" = "v1.1" ]; then
-        local nic_mbps="${INTP_NIC_SPEED_MBPS:-}"
-        if [ -z "$nic_mbps" ] && [ -f "$OUTPUT_DIR/capabilities.env" ]; then
-            nic_mbps=$(awk -F= '/^INTP_NIC_SPEED_MBPS=/{print $2}' "$OUTPUT_DIR/capabilities.env" | head -1)
-        fi
-        if [ -n "$nic_mbps" ] && [ "$nic_mbps" -gt 0 ] 2>/dev/null; then
-            extra_stap_args+=(-G "nic_bytes_per_sec=$((nic_mbps * 125000))")
-        fi
-    fi
-
-    stap --suppress-handler-errors -g \
-        -B CONFIG_MODVERSIONS=y \
-        -DMAXSKIPPED=1000000 \
-        -DSTP_OVERLOAD_THRESHOLD=2000000000LL \
-        -DSTP_OVERLOAD_INTERVAL=1000000000LL \
-        "${extra_stap_args[@]}" \
-        "$stp" "$target" > "$stap_log" 2>&1 &
+    stap_options "$variant"
+    stap "${STAP_OPTIONS[@]}" "$stp" "$target" > "$stap_log" 2>&1 &
     local stap_pid=$!
 
     # Wait for /proc/.../intestbench
