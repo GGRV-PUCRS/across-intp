@@ -50,8 +50,11 @@ storage_dir_for() {
 
 require_unmounted() {
     # External copy / restore is only safe when no qemu has the image open.
-    local qcow2="$1"
-    if pgrep -af 'qemu-system' | grep -qF "$qcow2"; then
+    # The list is read to its end first: under pipefail, a `grep -q` that leaves
+    # early makes the pair fail, and an image in use would look free (D57).
+    local qcow2="$1" running
+    running=$(pgrep -af 'qemu-system' || true)
+    if [[ $running == *"$qcow2"* ]]; then
         die "$qcow2 is currently in use by a qemu process — stop the VM before save/restore"
     fi
 }

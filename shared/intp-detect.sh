@@ -16,6 +16,15 @@
 #   - CPU vendor (Intel, AMD, ARM)
 #   - Socket count
 #   - Memory bandwidth estimate (for mbw normalization)
+#
+# INTP_BENCH_MEM_BW_MAX_BPS (bytes/s) replaces the memory bandwidth found here.
+# The harness sets it to the value of the whole campaign, because the SystemTap
+# variants run this script again before each of their runs (D57).
+#
+# The options below make a pipeline fail when its last command stops reading
+# before the others are done. Read the whole output of a command first, and then
+# look for something in it: `dmidecode | grep -m1` lost the speed that it had
+# found, in some runs and not in others.
 # -----------------------------------------------------------------------------
 
 set -euo pipefail
@@ -218,6 +227,14 @@ detect_sockets() {
 # INTP_DETECT_SYSFS replaces /sys (for tests).
 
 detect_memory_bw() {
+    case "${INTP_BENCH_MEM_BW_MAX_BPS:-}" in
+        ''|*[!0-9]*) ;;
+        *)
+            echo "INTP_MEM_BW_MBPS=$((INTP_BENCH_MEM_BW_MAX_BPS / 1000000))"
+            echo "INTP_MEM_BW_SOURCE=given:INTP_BENCH_MEM_BW_MAX_BPS"
+            echo "INTP_MEM_BW_FALLBACK=0"
+            return ;;
+    esac
     local sys=${INTP_DETECT_SYSFS:-/sys}
     local bw_mbps=0 source="" fallback=0
     local sockets boxes=0 edac=0 dimms=0 speed="" width="" channels=0 how=""
@@ -254,7 +271,7 @@ detect_memory_bw() {
         dmi=$(dmidecode --type 17 2>/dev/null) || dmi=""
         dimms=$(printf '%s\n' "$dmi" | grep -c -E '^[[:space:]]*Size: [0-9]') || dimms=0
         speed=$(printf '%s\n' "$dmi" | sed -n -E 's/^[[:space:]]*Configured (Memory|Clock) Speed: ([0-9]+).*/\2/p' | sort -n | tail -1)
-        width=$(printf '%s\n' "$dmi" | sed -n -E 's/^[[:space:]]*Data Width: ([0-9]+).*/\1/p' | head -1)
+        width=$(printf '%s\n' "$dmi" | sed -n -E 's/^[[:space:]]*Data Width: ([0-9]+).*/\1/p' | awk 'NR == 1')
     fi
     width=${width:-64}
 
@@ -284,12 +301,13 @@ detect_memory_bw() {
         # operator passes an explicit ceiling.
         bw_mbps=42656
         fallback=1
+        # One word: a space or a parenthesis ends the eval of the callers.
         if ! command -v dmidecode >/dev/null 2>&1; then
-            source="fallback:DDR4-2666x2ch(dmidecode missing)"
+            source="fallback:DDR4-2666x2ch:dmidecode-missing"
         elif [ "$(id -u)" -ne 0 ]; then
-            source="fallback:DDR4-2666x2ch(dmidecode needs root)"
+            source="fallback:DDR4-2666x2ch:dmidecode-needs-root"
         else
-            source="fallback:DDR4-2666x2ch(dmidecode gave no speed/width)"
+            source="fallback:DDR4-2666x2ch:dmidecode-gave-no-speed"
         fi
         echo "WARNING: memory-bandwidth ceiling is a placeholder ($source);" \
              "pass an explicit ceiling (INTP_BENCH_MEM_BW_MAX_BPS / --mem-bw-max-bps)" >&2

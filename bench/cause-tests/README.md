@@ -2,9 +2,9 @@
 
 The campaign of the JSA article shows four differences that its own data do
 not explain. The first five tests look for their causes. Each of them runs the
-load of the campaign again and changes one thing at a time. The next four do the
+load of the campaign again and changes one thing at a time. The next five do the
 same for the first study, the one of the SBAC-PAD article: two differences between
-its systems, and two between its variants. `busy-cores.sh` is about the processor of a
+its systems, and three between its variants. `busy-cores.sh` is about the processor of a
 host, and the last two are about what the metrics mean: `llcocc` next to a program that
 reads files from a disk, and common events of the processor in the place of RDT. D51
 says which loads of the two studies read from the disk.
@@ -20,6 +20,7 @@ says which loads of the two studies read from the disk.
 | `socket-load.sh` | v2 reads `llcocc` at 96 % on the socket load (app11) with kernel 5.15, and at 38 % with kernel 6.8 | the kernel, and the version of stress-ng | both are causes: the load holds more of the cache on the older kernel, and also with the older stress-ng |
 | `stall-monitor.sh` | next to v0.2, the CPU reference is 4.3 % slower, and the host is busy for 88 s of CPU time more and has more than a million context switches more | the script that the harness runs next to v0.2 only, as it was in the study and as it is now. No profiler runs | the script of the study takes about one CPU, and slows the load by about 3 % while it works. That of now takes 2 to 5 s of CPU time in a run of 50 s, instead of 42 to 48 s |
 | `link-speed.sh` | on a stream between two network namespaces (app11b), v3.2 reads `netp` at 19 % and v2 at 96 % | the speed that v3.2 divides by | the speed is the cause: with the 10 Gbit/s that the interfaces of the pair report, v3.2 reads 19 %, and with the 1 Gbit/s that limits them, 100 % |
+| `connection-table.sh` | the two loads of the network pair (`net_v_net`) stand still in every run of v0.2, and in none of the other variants | whether the kernel keeps the connections of the loads, the number of ports, and the version of stress-ng. No profiler runs | v0.2 is not the cause. The older stress-ng opens a connection for every round of messages, and the kernel keeps each one for two minutes after its end. The two loads together fill the table, and then the kernel drops new connections |
 | `busy-cores.sh` | next to an aggressor, the clock of every victim falls by 17 to 21 % on bare metal | the number of busy cores in a socket, and a limit of the clock, on any host | it depends on the deep idle states. The host of the readings has them off, and the same 2.6 GHz with one busy core and with all of them. With them on, the clock falls from 3.4 to 2.6 GHz, and a limit at the base clock holds it |
 | `disk-reads.sh` | nothing. In use, `llcocc` of all programs together falls while one of them reads from a disk | whether the data come from the disk or from memory, with or without the page cache, and whether they are read, used or written | what a program reads from the disk and uses takes cache from the other programs, and the processor counts it for none. Through the page cache it takes most of it |
 | `portable-counters.sh` | nothing. Without RDT, a profiler has only events that most processors count, such as the miss ratio of the cache | the load, alone and next to app05, with both kinds of counters at the same time | no event stands for the occupancy: when a neighbor takes cache, the occupancy falls and the miss ratio rises. All misses of the cache rank the loads as the bandwidth does |
@@ -27,8 +28,8 @@ says which loads of the two studies read from the disk.
 [DECISIONS.md](../../DECISIONS.md) has the numbers and what follows from them:
 D40 for the first tests, D46 for `memory-use.sh` and the second part of
 `cache-misses.sh`, D43 for `disk-busy-time.sh`, D44 for `socket-load.sh`, D55 for
-`stall-monitor.sh` and `link-speed.sh`, D56 for `busy-cores.sh`, D51 for
-`disk-reads.sh`, and D53 for `portable-counters.sh`.
+`stall-monitor.sh` and `link-speed.sh`, D57 for `connection-table.sh`, D56 for
+`busy-cores.sh`, D51 for `disk-reads.sh`, and D53 for `portable-counters.sh`.
 
 ## The readings
 
@@ -105,6 +106,13 @@ v0.1.0. Three copies of it read the stream at the same time, and divide by three
 `found` is the one that the profiler finds by itself, here that of a network card that
 the stream does not use. `pair_mb_per_s` is what the counters of the two interfaces say.
 
+`connection-table.tsv` has three runs of 60 s of each case, on all CPUs of the host, whose
+table has the usual size (`table_size`). `most_connections` is how many the kernel kept at
+most. `full_after_s` is the time from the start of the loads to its first message about a
+full table. `busy_pct` and `busy_when_full_pct` say how busy the loads kept the host before
+and after that, and `still_pct` in how many of the seconds after it they used less than
+10 % of its CPU time.
+
 `busy-cores.tsv` has one run of 3 s for each number of cores, with stress-ng 0.20.01 and
 turbo on: with the limit that the host has, 3.4 GHz, and with its base clock as the limit.
 The test ran twice, with the idle states of the host as they are, and with its deep one
@@ -163,8 +171,11 @@ kernel. `socket-load.sh` takes the kernels to compare as files, and boots them i
 a virtual machine. `stall-monitor.sh` needs `perf`, version 2 of the cgroups, and the
 `date` of GNU. `link-speed.sh` needs iperf3 and what the build of v3.2 needs, and makes
 the network namespace of the harness for the time that it runs. Both take the code of
-the first study from the tag of v0.1.0. `busy-cores.sh` needs only `perf` and stress-ng, and
-runs on any host whose kernel shows the clock. `disk-reads.sh` needs resctrl mounted, one
-NUMA node for each socket, nothing else running on the host, and a directory with 6 GB free
-on the disk to look at. `portable-counters.sh` needs the same, an Intel processor with the
-events that it names, 16 cores in the first socket, and 40 GB free.
+the first study from the tag of v0.1.0. `connection-table.sh` needs iptables and, as a file,
+the stress-ng of Ubuntu 22.04. With that of Ubuntu 24.04, it also runs the last case. The
+loads have a network of their own, and no setting of the host changes. `busy-cores.sh`
+needs only `perf` and stress-ng, and runs on any host whose kernel shows the clock.
+`disk-reads.sh` needs resctrl mounted, one NUMA node for each socket, nothing else
+running on the host, and a directory with 6 GB free on the disk to look at.
+`portable-counters.sh` needs the same, an Intel processor with the events that it names,
+16 cores in the first socket, and 40 GB free.

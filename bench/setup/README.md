@@ -397,6 +397,11 @@ INTP_BENCH_V0_DEEP_CLEANUP_EVERY=1 \
     --workloads app10_search --reps 1 --duration 30
 ```
 
+If something on the host tracks connections, as Docker does, also run
+`sysctl -w net.netfilter.nf_conntrack_max=1048576` before a campaign with the pair
+`net_v_net`. The stress-ng of Ubuntu 22.04 fills the default table, and the pair
+then stands still (DECISIONS.md D57, item 2). The harness warns when this can happen.
+
 What `setup-host-legacy.sh` deliberately does not do: touch GRUB or
 boot order, install bpftrace / libbpf-dev (ebpf-ring / bpftrace are not in scope
 on the legacy host), or build any of the modern variants. It is safe

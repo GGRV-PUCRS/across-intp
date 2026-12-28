@@ -11,8 +11,8 @@ behind D46 (cache-misses-after-restart, cache-misses-after-memory-use and
 memory-use), those behind D43, D44 and Section 5.7 of the dissertation
 (disk-busy-time and socket-load), those behind D51 (disk-reads), those behind D53
 (portable-counters), those behind D55 and Chapter 5 of the dissertation
-(link-speed and stall-monitor), and those behind D56 (busy-cores and
-cache-misses-performance-governor).
+(link-speed and stall-monitor), those behind D56 (busy-cores and
+cache-misses-performance-governor), and those behind D57 (connection-table).
 
 The cache misses have several rounds, on bare metal and in Docker, and each round
 has one run of every case. Two cases are compared within the round, because the
@@ -226,6 +226,15 @@ def stall_monitor_turns(rows):
               f"| {', '.join(f'{x:+.1f}' for x in slower) or '--'} | {f'{statistics.fmean(slower):+.1f}' if slower else '--'} |")
 
 
+def connection_table(rows):
+    header("Network pair without a profiler, one value per run", "case", "stress-ng", "size of the table",
+           "connections that the kernel keeps, at most", "s until the table is full", "host busy, %",
+           "host busy when the table is full, %", "time with less than 10 %, when the table is full, %")
+    for (case, version, size), rs in groups(rows, "case", "stress_ng", "table_size").items():
+        print(f"| {case} | {version} | {int(size):,} | {each(rs, 'most_connections')} | {each(rs, 'full_after_s')} "
+              f"| {each(rs, 'busy_pct', 1)} | {each(rs, 'busy_when_full_pct', 1)} | {each(rs, 'still_pct')} |")
+
+
 def busy_cores(rows):
     counts = sorted({int(r["busy_cores"]) for r in rows})
     header("Clock of the processor against the number of busy cores of one socket, GHz", "limit, GHz",
@@ -321,7 +330,7 @@ def main():
     shows = {"incus-preemptions": incus, "network-preemptions": network, "reference-preemptions": reference,
              "disk-busy-time": disk, "socket-load": sockets, "memory-use": memory, "disk-reads": disk_reads,
              "portable-counters": portable, "link-speed": link_speed, "stall-monitor": stall_monitor,
-             "stall-monitor-turns": stall_monitor_turns, "busy-cores": busy_cores}
+             "stall-monitor-turns": stall_monitor_turns, "busy-cores": busy_cores, "connection-table": connection_table}
     tables = {name: rows for name in shows if (rows := table(args.dir, name))}
     misses = {name: rows for name in sorted(x[:-4] for x in os.listdir(args.dir) if x.startswith("cache-misses") and x.endswith(".tsv"))
               if (rows := table(args.dir, name))}

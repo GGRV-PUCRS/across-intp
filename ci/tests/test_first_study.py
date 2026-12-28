@@ -1,5 +1,5 @@
-"""bench/analyze-first-study.py (DECISIONS.md D55), on a small made-up campaign whose
-answers are known."""
+"""bench/analyze-first-study.py (DECISIONS.md D55 and D57), on a small made-up campaign
+whose answers are known."""
 from __future__ import annotations
 
 import os
@@ -82,9 +82,22 @@ def _campaign(tmp: Path) -> tuple[Path, Path]:
         for rep in (1, 2):
             _run(payload / f"bare/{var}/solo/app13_query_scan/rep{rep}",
                  [{"blk": 99, "cpu": 3 + rep}] * 90, [{"disk_write_mb": rate}] * 100)
-    # the network pair stops when v0.2 attaches
+    # the network pair is idle next to v0.2, because the kernel drops new connections since 18.5 s after its start.
+    # The first look at the log still has a message of the run before
     _run(payload / "bare/v0.2/pairwise/net_v_net/rep1",
-         [{"netp": 5}] * 90, [{"cpu_busy_pct": 88}] * 4 + [{"cpu_busy_pct": 1}] * 96)
+         [{"netp": 5}] * 88, [{"cpu_busy_pct": 88}] * 4 + [{"cpu_busy_pct": 1}] * 96)
+    log = "epoch=1 iso=2026-05-22T01:00:20+00:00\n--- dmesg new ---\n" + "".join(f"2026-05-22T{t}+00:00 {text}\n" for t, text in (
+        ("00:59:58,000000", "nf_conntrack: nf_conntrack: table full, dropping packet"),
+        ("01:00:18,500000", "nf_conntrack: nf_conntrack: table full, dropping packet"),
+        ("01:00:18,750000", "stap_1 (intp.recal.stp): systemtap: 5.2/0.186, base: 0"),
+        ("01:00:19,000000", "nf_conntrack: nf_conntrack: table full, dropping packet")))
+    for load, kernel in (("net_v_net", log), ("cpu_v_cache", log.replace("nf_conntrack: table full", "something else"))):
+        _write(tmp / RAW / f"bare/v0.2/pairwise/{load}/rep1/run.json", '{\n  "start_iso": "2026-05-22T01:00:00+00:00"\n}\n')
+        _write(tmp / RAW / f"bare/v0.2/pairwise/{load}/rep1/stall-monitor/heartbeat-1779411620.txt", kernel)
+    # one run of app04 divides by the placeholder
+    for rep, (mbw, ceiling) in enumerate(((0.1, 281600), (0.8, 42656), (0.3, 281600)), 1):
+        _run(payload / f"bare/v0.2/solo/app04_ml_llc/rep{rep}", [{"mbw": mbw}] * 90, [{"cpu_busy_pct": 9}] * 100)
+        _write(payload / f"bare/v0.2/solo/app04_ml_llc/rep{rep}/profiler.helper.log", f"[00:55:12] info: dram_bw={ceiling} MB/s l3=1 KB\n")
     rows = [("solo", "app03", 40, 20), ("pairwise", "net_v_net", 0, 0), ("pairwise", "cpu_v_cache", 50, 30)]
     _write(payload / "aggregate-means.tsv", "\t".join(["env", "variant", "stage", "workload", "rep", *METRICS]) + "\n" + "".join(
         f"bare\tv0.2\t{stage}\t{load}\t1\t0\t0\t0\t0\t{cache}\t{cache}\t{cpu}\n" for stage, load, cache, cpu in rows))
@@ -103,16 +116,34 @@ def test_what_the_script_next_to_v0_2_costs(tmp_path):
 def test_samples_that_are_missing_and_alarms(tmp_path):
     payload, raw = _campaign(tmp_path)
     title = next(t for t in _tables(payload, raw) if t.startswith("Samples that are missing"))
-    assert _tables(payload, raw)[title] == {("v0.2", "app15_query_merge"): ["1", "9", "77", "100", "2"]}
-    assert _tables(payload)[title] == {("v0.2", "app15_query_merge"): ["1", "9", "77", "100", "--"]}
+    assert _tables(payload, raw)[title] == {("v0.2", "app15_query_merge"): ["1", "9", "77", "82", "2"]}
+    assert _tables(payload)[title] == {("v0.2", "app15_query_merge"): ["1", "9", "77", "82", "--"]}
 
 
 def test_the_network_pair(tmp_path):
     tables = _tables(*_campaign(tmp_path))
-    pair = tables["The pair net_v_net: how busy the host is, and netp (item 3)"]
-    assert pair["v0.2",] == ["1", "88", "1", "5"]
+    pair = tables["The pair net_v_net: how busy the host is, netp, and the samples that are missing (item 3)"]
+    assert pair["v0.2",] == ["1", "88", "1", "5", "2"]
     index = tables["Discrimination index: mean change of the metrics from the loads alone to the pairs, in points (item 3)"]
     assert index["v0.2",] == ["-15.0", "-5.0", "+10.0", "+10.0"]
+
+
+def test_the_kernel_drops_the_connections_of_the_pair(tmp_path):
+    payload, raw = _campaign(tmp_path)
+    title = next(t for t in _tables(payload, raw) if t.startswith("v0.2: when the kernel says"))
+    found = _tables(payload, raw)[title]
+    assert found["net_v_net",] == ["1", "1", "1", "18.5", "18.5", "18.8", "18.8", "1"]
+    assert found["all others",][1:] == ["1", "0", *["--"] * 5]         # only cpu_v_cache has a log here
+    assert title not in _tables(payload)
+
+
+def test_runs_that_divide_by_the_placeholder(tmp_path):
+    tables = _tables(*_campaign(tmp_path))
+    count = next(t for title, t in tables.items() if title.startswith("Runs that divide mbw by the placeholder"))
+    assert count["v0.2",] == ["3", "1", "281,600"]
+    assert count["v1.1",] == ["0", "0", "--"]
+    assert tables["mbw of these runs, in % (D57, item 1)"] == {
+        ("v0.2", "app04_ml_llc"): ["2", "0.80", "0.12", "0.10 to 0.30", "0.40", "0.17"]}
 
 
 def test_a_load_that_does_not_change_has_no_correlation(tmp_path):

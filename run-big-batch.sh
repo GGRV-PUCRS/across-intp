@@ -223,8 +223,12 @@ RUN_PLOTS="${RUN_PLOTS:-1}"
 # ── Calibration knobs (host-specific ground-truth normalisation) ──────────────
 # Pass through to run-hibench-subset.sh so utilization metrics aren't pinned
 # to default detect.c estimates that may be off for this NIC/DRAM/LLC.
-MEM_BW_MAX_BPS="${MEM_BW_MAX_BPS:-}"
-NIC_SPEED_BPS="${NIC_SPEED_BPS:-}"
+# Those of the memory and of the network go to run-intp-bench.sh too, so that
+# all runs of the batch have one scale (D57).
+MEM_BW_MAX_BPS="${MEM_BW_MAX_BPS:-${INTP_BENCH_MEM_BW_MAX_BPS:-}}"
+if [ -n "$MEM_BW_MAX_BPS" ]; then export INTP_BENCH_MEM_BW_MAX_BPS="$MEM_BW_MAX_BPS"; fi
+NIC_SPEED_BPS="${NIC_SPEED_BPS:-${INTP_BENCH_NIC_SPEED_BPS:-}}"
+if [ -n "$NIC_SPEED_BPS" ]; then export INTP_BENCH_NIC_SPEED_BPS="$NIC_SPEED_BPS"; fi
 LLC_SIZE_BYTES="${LLC_SIZE_BYTES:-}"
 
 # ── V1 guard ───────────────────────────────────────────────────────────────────

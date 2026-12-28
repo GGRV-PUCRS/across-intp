@@ -77,9 +77,10 @@ RESUME="${RESUME:-0}"
 INTERVAL=1
 WARMUP=15                   # seconds to let Spark ramp before recording
 MAX_WORKLOAD_DURATION=600   # max profiler window per Spark job (seconds)
-# Memory-bandwidth ceiling (bytes/sec) used by v2/v3/v3.1/v3.2 to normalise
+# Memory-bandwidth ceiling (bytes/sec) used by every variant to normalise
 # mbw to a percentage. Empty here = derive it at startup via
 # resolve_mem_bw_ceiling() (see below); an explicit env/CLI value wins.
+# INTP_BENCH_MEM_BW_MAX_BPS, the name in run-intp-bench.sh, works here too.
 #
 # Why the script must resolve this rather than let the binary autodetect:
 #   1. The binaries' built-in dmidecode autodetect (detect.c) is unreliable on
@@ -91,7 +92,7 @@ MAX_WORKLOAD_DURATION=600   # max profiler window per Spark job (seconds)
 #      sample then trips "exceeded ceiling" and the column is unusable.
 # resolve_mem_bw_ceiling() reads intp-detect.sh and does the MB/s→B/s
 # conversion (×1e6) in one place so neither trap can recur.
-MEM_BW_MAX_BPS="${MEM_BW_MAX_BPS:-}"
+MEM_BW_MAX_BPS="${MEM_BW_MAX_BPS:-${INTP_BENCH_MEM_BW_MAX_BPS:-}}"
 LLC_SIZE_BYTES="${LLC_SIZE_BYTES:-}"
 NIC_SPEED_BPS="${NIC_SPEED_BPS:-}"
 # Spark executor/driver heap. Empty = auto-scale from --size via
@@ -610,7 +611,8 @@ _start_v1_1_profiler() {
     # range (free_running pseudos already filtered out), DRAM bandwidth and
     # L3 size, as on the v0.2 path; stap gets the NIC line rate below. Empty
     # values (detect failed) keep each side's defaults; parent-env overrides
-    # (INTP_HELPER_*) win.
+    # (INTP_HELPER_*) win, but not for the DRAM bandwidth, which is the ceiling
+    # of all variants (resolve_mem_bw_ceiling).
     local detect_out
     detect_out="$("$REPO_ROOT/shared/intp-detect.sh" 2>/dev/null || true)"
     # shellcheck disable=SC2046
@@ -620,7 +622,7 @@ _start_v1_1_profiler() {
     # uncore-IMC + resctrl reading before stap attaches.
     local helper_log="${outfile%.tsv}.helper.log"
     rm -f /tmp/intp-hw-data
-    INTP_HELPER_DRAM_BW_MBPS="${INTP_HELPER_DRAM_BW_MBPS:-${INTP_MEM_BW_MBPS:-}}" \
+    INTP_HELPER_DRAM_BW_MBPS="${INTP_MEM_BW_MBPS:-}" \
     INTP_HELPER_L3_SIZE_KB="${INTP_HELPER_L3_SIZE_KB:-${INTP_LLC_SIZE_KB:-}}" \
     INTP_HELPER_IMC_PMU_TYPE="${INTP_HELPER_IMC_PMU_TYPE:-${INTP_IMC_PMU_TYPE:-}}" \
     INTP_HELPER_IMC_PMU_TYPE_FIRST="${INTP_HELPER_IMC_PMU_TYPE_FIRST:-${INTP_IMC_PMU_TYPE_FIRST:-}}" \
@@ -1270,7 +1272,7 @@ run_workload_with_profiler() {
         [ "$rep_rc" -eq 0 ] && successful_reps=$((successful_reps + 1))
 
         cat > "$rep_outdir/run.json" <<EOF
-{"env":"hibench","variant":"$variant","workload":"$workload_name","rep":$r,"elapsed_s":$run_elapsed,"samples":$rep_samples,"sample_interval_s":$INTERVAL,"status":"$rep_status"}
+{"env":"hibench","variant":"$variant","workload":"$workload_name","rep":$r,"elapsed_s":$run_elapsed,"samples":$rep_samples,"sample_interval_s":$INTERVAL,"mbw_ceiling_bps":${MEM_BW_MAX_BPS:-null},"status":"$rep_status"}
 EOF
     done
 
@@ -1667,23 +1669,37 @@ trap '_on_exit' EXIT INT TERM
 # operator did not pass an explicit value. intp-detect.sh reports
 # INTP_MEM_BW_MBPS in MB/s; the v2/v3/v3.1/v3.2 binaries expect --mem-bw-max-bps
 # in bytes/sec and do NOT convert -- so the ×1e6 conversion happens here.
+# The exported value is for v0.2 and v1.1, which call intp-detect.sh again
+# before each run (D57). As in run-intp-bench.sh, a placeholder ends the script
+# unless INTP_BENCH_ALLOW_MBW_FALLBACK=1.
 resolve_mem_bw_ceiling() {
     if [ -n "$MEM_BW_MAX_BPS" ]; then
+        [ "$MEM_BW_MAX_BPS" -ge 1000000000 ] 2>/dev/null \
+            || die "the mbw ceiling takes bytes per second, 1000000000 or more (got '$MEM_BW_MAX_BPS')"
+        export INTP_BENCH_MEM_BW_MAX_BPS="$MEM_BW_MAX_BPS"
         log "mbw ceiling: ${MEM_BW_MAX_BPS} B/s (explicit override)"
         return 0
     fi
-    local detect="$REPO_ROOT/shared/intp-detect.sh" mbps=""
-    # `|| true` and the END-print awk (no early `exit`) keep this safe under
-    # `set -o pipefail` -- an early awk exit would SIGPIPE intp-detect.sh.
-    [ -x "$detect" ] && mbps=$("$detect" 2>/dev/null \
-        | awk -F= '/^INTP_MEM_BW_MBPS=/{v=$2} END{print v}' || true)
+    local detect="$REPO_ROOT/shared/intp-detect.sh" out="" mbps="" fb="" src=""
+    [ -x "$detect" ] && out=$("$detect" 2>/dev/null || true)
+    # END-print awk (no early `exit`): under `set -o pipefail`, one that stops
+    # reading early makes the pipeline fail.
+    mbps=$(printf '%s\n' "$out" | awk -F= '/^INTP_MEM_BW_MBPS=/{v=$2} END{print v}')
+    fb=$(printf '%s\n' "$out" | awk -F= '/^INTP_MEM_BW_FALLBACK=/{v=$2} END{print v}')
+    src=$(printf '%s\n' "$out" | awk -F= '/^INTP_MEM_BW_SOURCE=/{v=$2} END{print v}')
     case "$mbps" in
         ''|*[!0-9]*)
-            warn "mbw ceiling: could not derive from intp-detect.sh -- v2/v3/v3.2 will fall back to their unreliable built-in autodetect" ;;
-        *)
-            MEM_BW_MAX_BPS=$(( mbps * 1000000 ))
-            log "mbw ceiling: ${MEM_BW_MAX_BPS} B/s (derived: ${mbps} MB/s × 1e6 from intp-detect.sh)" ;;
+            warn "mbw ceiling: could not derive from intp-detect.sh -- v2/v3/v3.2 will fall back to their unreliable built-in autodetect"
+            return 0 ;;
     esac
+    if [ "$fb" = "1" ] && [ "$DRY_RUN" -eq 0 ]; then
+        [ "${INTP_BENCH_ALLOW_MBW_FALLBACK:-0}" = "1" ] \
+            || die "mbw ceiling is a placeholder ($src). Pass --mem-bw-max-bps <bytes/s> (e.g. the DRAM theoretical peak), or INTP_BENCH_ALLOW_MBW_FALLBACK=1 for a smoke test."
+        warn "mbw ceiling is a PLACEHOLDER ($src); absolute mbw values are NOT valid"
+    fi
+    MEM_BW_MAX_BPS=$(( mbps * 1000000 ))
+    export INTP_BENCH_MEM_BW_MAX_BPS="$MEM_BW_MAX_BPS"
+    log "mbw ceiling: ${MEM_BW_MAX_BPS} B/s (derived: ${mbps} MB/s × 1e6 from intp-detect.sh; $src)"
 }
 
 main() {

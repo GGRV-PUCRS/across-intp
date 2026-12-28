@@ -1154,7 +1154,10 @@ dmidecode path failed at campaign time. A fresh detect on the testbed now
 derives the correct 281 600 MB/s (4400 MT/s x 64 bit x 8 channels from 16
 DIMMs), and the campaign dir's capabilities.env already carries it (refreshed
 by the aborted W5 attempt's detect stage), so new runs in that dir inherit
-the right scale with no code change. Consequence for the BANKED v3.3 mbw
+the right scale with no code change. *Added on 2026-12-28 (DECISIONS.md D57):* the
+script of that release lost the speed of the memory by chance, in some calls and not
+in others. This explains why the same host gave both answers. No file of the campaign
+proves it. Consequence for the BANKED v3.3 mbw
 column: values were normalized against the low fallback -> multiply by
 42 656/281 600 ~= 0.151 for absolute claims (app05 "320" ~= 48 %); env-vs-bare
 ratios within v3.3 are unaffected (the ceiling cancels). The D12 smoke passed

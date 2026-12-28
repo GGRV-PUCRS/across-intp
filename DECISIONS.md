@@ -2481,7 +2481,10 @@ Median and range of eight runs, in % of the cache:
 rounds through each one (`--sock-msgs`). What in the kernel does it was not found.
 It is not that Linux 5.19 and later return network buffers to the CPU that
 allocated them: with this turned off on 6.8 (`net.core.skb_defer_max=0`, four runs
-per version), the medians change by less than 2 points.
+per version), the medians change by less than 2 points. Nor is it the table in which the
+kernel keeps the connections (D57), which the guests of this test did not use and the
+first host did: on this host itself (Linux 7.3.8, three runs each), the load of 0.13.12
+holds 87 % of the cache with it and 85 % without.
 
 *Limits.* The test explains the direction of the difference and not its size, 58
 points on the first host. There the cache is larger, and the load ran next to a
@@ -3195,7 +3198,7 @@ the numbers of items 1 to 5 from the two archives of v0.1.0, and two tests are n
      script works than while it stands still (2.4 to 3.1 % in four runs). At 79 % of the
      time, that is 2.3 of the 4.3 %. The study itself agrees: next to v0.2, that load
      loses 4.3 % in the overhead runs, and 3.1 % in the runs of app10 alone, where the
-     script worked 44 % of the time. In the runs before the study, which are not public,
+     script worked 44 % of the time. In the runs before the study (10.5281/zenodo.25722566),
      it loses 4.1 to 4.5 %, at 67 to 78 %. So more than half of the 4.3 % is the script.
      For the memory reference, that is not known. In the test it is 1.2 % slower while the
      script works, but in the study it loses as much at 38 % of the time (1.4 %, app04
@@ -3220,11 +3223,13 @@ the numbers of items 1 to 5 from the two archives of v0.1.0, and two tests are n
    more than eight processes that wait for a disk as a stall, which is normal for the disk
    loads: 72 of the alarms are in app15, 71 in the disk pair, 4 in app13 and 1 in app14.
 
-3. **v0.2 stops the two loads of the network pair (`net_v_net`) when it attaches.** In all
-   12 runs, the host is 86 to 90 % busy until then, and almost idle afterwards, but for
-   the script of item 1. `netp` of v0.2 reads 5 % there, and 99 % for one of these loads
-   alone. Without this pair, the discrimination index of v0.2 is +6.2 points for the
-   cache and +0.6 for the CPU, instead of -1.5 and -3.0. Why the loads stop is not known.
+3. **The two loads of the network pair (`net_v_net`) stand still next to v0.2.** In all
+   12 runs, the host is 86 to 90 % busy until about the time when v0.2 attaches, and almost
+   idle afterwards, but for the script of item 1. `netp` of v0.2 reads 5 % there, and 99 %
+   for one of these loads alone. Without this pair, the discrimination index of v0.2 is
+   +6.2 points for the cache and +0.6 for the CPU, instead of -1.5 and -3.0. *Corrected by
+   D57, item 2:* this entry said that v0.2 stops the loads. It does not. The table in
+   which the kernel keeps its connections was full.
 
 4. **Most of the correlations with the references say little about the backends.** The
    paper gives, for each variant, the mean r of `cpu`, `blk` and `netp` over its runs,
@@ -3385,3 +3390,122 @@ what the clock did.
 - A preflight check that ended a run left the governor at `performance`. It is now put back.
 - The tests of `bench/cause-tests/` set the governor as the harness does (`clock.sh`), and
   `stall-monitor.sh` gives each worker of the load a core.
+
+## D57 - Why `mbw` of v0.2 is wrong in some runs, and why the network pair stands still (2026-12-28)
+
+Whoever repeats the first study or uses its data has to know two things about the runs of
+v0.2. In some of them, `mbw` is a percentage of a wrong bandwidth. And the two loads of the
+network pair stand still, which D55 took for an effect of SystemTap. The profiler causes
+neither. `bench/analyze-first-study.py` prints the numbers from the archives of v0.1.0.
+
+1. **In some runs, `mbw` is a percentage of a placeholder.** `mbw` is the traffic of the
+   memory as a percentage of the bandwidth of the host. The harness asks
+   `shared/intp-detect.sh` for this bandwidth again before each run of v0.2.
+   - *Cause.* In v0.1.0 to v0.2.2, the script reads the speed of the memory with
+     `dmidecode --type 17 | grep -m1 'Configured Memory Speed'`. `grep` leaves at the first
+     match. When `dmidecode` still has something to write then, it ends with an error. The
+     script runs with `pipefail`, where this error counts for the whole pipeline, so it
+     throws away the speed that it has just read. It answers with a placeholder instead:
+     42,656 MB/s, two channels of DDR4-2666. The host of the study has 281,600 MB/s. Which
+     of the two programs is faster changes from call to call.
+   - *How often.* In 3 of the 817 runs of v0.2 in the study. In the runs of May
+     (10.5281/zenodo.25722566), in 75 of the 233 of the first set, in 7 and 2 of the 277 of
+     the two others, and in 4 of the 504 with HiBench. On the 2x Xeon Silver 4514Y host, the
+     script of v0.1.0 gives the placeholder in 35 of 150 calls when the host is idle, and in
+     122 of 150 when all CPUs are busy. That of v0.2.2 does so in 40 and 117, and that of
+     v0.3.1 in none.
+   - *Effect.* `mbw` is 6.6 times too high. In the study, app15 reads 0.63 % instead of
+     0.10 % in run 3, and the HiBench job `dfsioe` next to the network-stack load 5.41 %
+     instead of 0.82 % in run 2. The CPU reference reads 0 in run 11, as in all others. With
+     these three corrected, the figures of the paper and of the dissertation stay the same
+     in every pixel, except for differences in Figure 2 of the paper that the eye does not
+     see. No correlation of `mbw` between two variants changes by more than 0.003.
+   - *How to find such a run.* The helper writes the bandwidth into `profiler.helper.log`,
+     here `dram_bw=42656`. Multiply `mbw` of that run by 42,656 and divide it by the
+     bandwidth of the others. A reading at its limit of 99 cannot be corrected.
+   - *Other variants.* Up to v0.2.2, the helper of v1.1 got no value, and took 281,600 MB/s
+     on any host. The C and eBPF variants get one value for a whole campaign, so all of its
+     runs have the placeholder or none has. In the JSA campaign, v3.3 had it until 12 June
+     (C34), and the analysis corrects that (C39). The same cause is probable there, but no
+     file proves it.
+
+   v0.2.3 reads the whole output of `dmidecode` first, so its answer no longer changes from
+   call to call. Four defects around it stayed until v0.3.1, and are corrected now:
+   - Nothing checked what v0, v0.2 and v1.1 got before each run. C39 made a placeholder an
+     error for the other variants only, and a bandwidth given by hand
+     (`INTP_BENCH_MEM_BW_MAX_BPS`) did not reach these three. The harness now looks once,
+     ends the campaign if it finds only the placeholder, and gives one value to all variants
+     and runs.
+   - The HiBench script took a placeholder for any variant without a word. It now ends too,
+     and `run.json` has the value (`mbw_ceiling_bps`). `run-big-batch.sh` gave a value that
+     was set by hand to the HiBench runs and not to the others.
+   - On a host whose memory cannot be read, the generators of v0 and v0.2 failed, because
+     the text that explains the placeholder had parentheses, which their `eval` cannot read.
+   - The generator of v0 takes MB/s for Mbit/s, so `mbw` of v0 would read eight times too
+     high. v0 stays as it is, and the harness gives it eight times the value. No archive has
+     a run of v0.
+
+2. **The network pair stands still because the kernel drops its connections.** This
+   corrects item 3 of D55.
+   - *The log of the kernel.* The script of D55, item 1, kept it next to every run of v0.2.
+     In the 12 runs of the pair it says `nf_conntrack: table full, dropping packet`, and in
+     none of the other 301. The first message comes 16 to 20 s after the start of the load.
+     SystemTap loads its module at 18 to 19 s, which made it look like the cause. In 11 of
+     the 12 runs, the message comes first.
+   - *Why the table is full.* When something on a host asks for it, as Docker does, the
+     kernel keeps every connection in a table, and for two minutes after its end. By default
+     the table has 262,144 entries. The stress-ng of Ubuntu 22.04 (0.13.12) opens a
+     connection for every round of messages. The kernel gives its end of the connection one
+     of 14,116 port numbers, the even half of the usual range. So a load with 16 ports to
+     connect to leaves up to 225,856 entries, which fit, and the pair, with 24, up to
+     338,784, which do not. The kernel then drops each new connection, and both loads wait.
+   - *Test.* `connection-table.sh` runs the pair without a profiler on the 2x Xeon Silver
+     4514Y host, three times for 60 s. The loads keep the host 63 % busy for 21 s. Then the
+     table is full, and they use 1 % of its CPU time, and less than 10 % in 97 % of the
+     seconds. When the kernel does not keep their connections, the same loads keep the host
+     64 % busy to the end. So does the pair with the stress-ng of Ubuntu 24.04 (0.17.06),
+     67 % busy, which leaves fewer than 400 entries. The larger load alone leaves 224,626 to
+     224,736. In a virtual machine with 32 CPUs on that host, the pair also ran to the end
+     with a table of 1,048,576 entries, and left 285,358 in it after 110 s.
+   - *Limits of the test.* It ran on Linux 7.3.8, and not on the 5.15 of the study, whose
+     host is gone. The size of the table there is the default, and not a reading.
+   - *Why only v0.2.* It is the only variant of the study on Ubuntu 22.04. The others, and
+     the JSA campaigns, had stress-ng 0.17.06, which sends thousands of rounds over one
+     connection. In the runs of May, the two loads used some of the same ports, and seven of
+     the eight workers of one of them ended at the start.
+   - *What stays.* All values, and what D55 says about the discrimination index. In this
+     pair, v0.2 measured a host at rest, so its rows say nothing about v0.2.
+   - *Lost samples.* The rest of the host also hides how many samples v0.2 loses in this
+     pair: 4 % in the study, but 55 and 65 % in the second and the third set of May, in
+     which the pair ran. Over all loads, v0.2 loses 6.4 % in the study, and 8.0 and 8.7 % in
+     these sets, so the first number is too low for a host on which the pair runs.
+
+   The harness now warns before a campaign in which this can happen, and says which setting
+   avoids it: `sysctl -w net.netfilter.nf_conntrack_max=1048576`. It does not change the
+   setting. After each run it looks into the log of the kernel. A run during which the
+   table was full gets the note `connection_table_full` in `run.json` and `index.tsv`, and a
+   warning. `metadata.txt` has the size of the table.
+
+3. **Three more scripts could get a wrong answer in the way of item 1.** They look for a
+   name with `grep -q` in the output of a program that is still writing.
+   - `setup-host-legacy.sh` looks for the headers and the debug symbols of the kernel in
+     `dpkg -l`. On a laptop, this finds nothing in 200 of 200 calls, and the summary of the
+     script says that they are missing.
+   - `setup-spark-hibench.sh` looks for `ssh.service` in `systemctl list-unit-files`, to
+     restart it after a change of its keys. This misses it in 166 of 200 calls.
+   - `snapshot-vm.sh` looks for a virtual machine that still uses the image that it copies,
+     and could miss it.
+
+   All three now read the whole output first.
+
+*For whoever repeats the first study.*
+- Take the scripts from this entry on, and not those of v0.1.0 to v0.2.2. If you have runs
+  of these, look for `dram_bw=42656`. This shows how often a host loses the speed of its
+  memory (5 of 200 on the idle 2x Xeon Silver 4514Y host, and 65 of 200 with all CPUs busy):
+
+  ```bash
+  sudo bash -c 'set -o pipefail; n=0; for i in {1..200}; do dmidecode --type 17 | grep -m1 "Configured Memory Speed" >/dev/null || n=$((n + 1)); done; echo "$n of 200"' 2>/dev/null
+  ```
+
+- On Ubuntu 22.04 with Docker, make the table larger before the campaign (item 2).
+- Look for `connection_table_full` in `index.tsv`, and repeat those runs.
