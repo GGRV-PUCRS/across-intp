@@ -32,12 +32,15 @@ SLICE=intptest.slice
 UNITS=()
 declare -A PROFILER
 
+. "$HERE/clock.sh"
 cleanup() {
 	local u
 	for u in "${UNITS[@]}"; do systemctl stop "$u" 2>/dev/null; done
 	[ ${#UNITS[@]} = 0 ] || systemctl stop "$SLICE" 2>/dev/null
+	clock_off
 }
 trap cleanup EXIT
+clock_on
 
 # build [PATCH] -- the profilers of $REF, built in OUTDIR from a copy
 build() { build_release "${REF:-v0.2.8}" "" "$@"; }

@@ -1,6 +1,6 @@
 """bench/cause-tests: the archived readings give the numbers that the texts
-quote (DECISIONS.md D40, D43, D44, D46, D51 and D53), and the helper reads what the
-tools write."""
+quote (DECISIONS.md D40, D43, D44, D46, D51, D53, D55 and D56), and the helper reads
+what the tools write."""
 from __future__ import annotations
 
 import importlib.util
@@ -103,6 +103,47 @@ def test_socket_load_holds_more_cache_on_the_older_system(tables):
         assert abs(statistics.median(off) - statistics.median(held[kernels[1], p])) < 2
 
 
+def test_the_script_next_to_v0_2_takes_a_cpu(tables):
+    """The one of the study does. That of now takes 2 to 5 s in the 50 s of a run."""
+    t = _table(tables, "Script that ran next to v0.2: the whole host")
+    for load in ("cpu", "stream"):
+        cpu_time, switches = ({case: _per_run(t[f"{load} / {case}"][n]) for case in ("none", "published", "present")} for n in (1, 2))
+        assert {len(x) for x in (*cpu_time.values(), *switches.values())} == {3}
+        alone = statistics.fmean(cpu_time["none"])
+        assert min(cpu_time["published"]) > alone + 42 and max(cpu_time["present"]) < alone + 5
+        assert min(switches["published"]) > 400_000 and max(switches["present"]) < 50_000
+
+
+@pytest.mark.parametrize("load, mean", [("cpu", "-2.9"), ("stream", "-1.2")])
+def test_the_load_is_slower_while_that_script_works(tables, load, mean):
+    t = _table(tables, "Script that ran next to v0.2, working and standing still")[load]
+    difference = _per_run(t[3])
+    assert len(difference) == 4 and max(difference) < -1 and t[4] == mean
+
+
+def test_v3_2_divided_by_the_speed_of_one_interface(tables):
+    t = _table(tables, "Stream between two network namespaces")
+    speeds = {"found": 1000, "pair": 10000, "limit": 1000}
+    read, counted = ({(load, case): _per_run(t[f"{load} / {case} / {speed}"][n]) for load in ("tcp", "udp") for case, speed in speeds.items()} for n in (0, 1))
+    assert {len(x) for x in read.values()} == {3}
+    assert [read["tcp", case] for case in speeds] == [[100] * 3, [19.17] * 3, [100] * 3]
+    # what the counters of the interfaces say, where that is less than 100 %
+    for run in (("tcp", "pair"), ("udp", "found"), ("udp", "pair"), ("udp", "limit")):
+        assert read[run] == pytest.approx(counted[run], rel=0.01)
+
+
+def test_the_clock_falls_with_the_busy_cores_only_where_the_others_rest_deep(tables):
+    """The host of the readings has its deep idle state (C6) off. The base clock as a limit holds in both cases."""
+    t = _table(tables, "Clock of the processor against the number of busy cores")
+    for load in ("cpu", "stream"):
+        clock = {(limit, idle): [float(x) for x in t[f"{limit} / {idle} / {load}"]]
+                 for limit in ("3.40", "2.00") for idle in ("C1E", "C6")}
+        assert all(len(c) == 5 for c in clock.values())
+        assert min(clock["3.40", "C1E"]) >= 2.58 and max(clock["3.40", "C1E"]) <= 2.59
+        assert min(clock["3.40", "C6"][:4]) >= 3.30 and clock["3.40", "C6"][4] <= 2.59
+        assert all(1.98 <= x <= 2.00 for idle in ("C1E", "C6") for x in clock["2.00", idle])
+
+
 def _next_to(tables, case: str, sockets) -> tuple[list[float], list[float], list[float]]:
     """What all groups have in the cache, and one access of the neighbor after its rest
     and without its data in the cache: the lowest and the highest value of the runs."""
@@ -192,6 +233,17 @@ def test_the_network_load_after_a_restart(tables, case, rounds, misses, operatio
     for what, expected in (("cache misses", misses), ("operations", operations)):
         cells = _table(tables, f"Network load, after restart, with the reference: {what}")[f"{case}, against no profiler"]
         assert cells[0] == str(rounds) and _difference(cells) == expected
+
+
+@pytest.mark.parametrize("case, misses, operations", [
+    ("v2.1", (-12, -14, -10), (6, 5, 8)),
+    ("cache counters of v2.1 alone", (-12, -14, -10), (7, 6, 7)),
+    ("v3.3", (11, 4, 19), (-1, -2, 0)),
+])
+def test_the_network_load_with_the_governor_of_the_harness(tables, case, misses, operations):
+    for what, expected in (("cache misses", misses), ("operations", operations)):
+        cells = _table(tables, f"Network load, performance governor, with the reference: {what}")[f"{case}, against no profiler"]
+        assert cells[0] == "3" and _difference(cells) == expected
 
 
 def test_the_samples_add_misses_only_where_the_load_has_few(tables):
@@ -295,6 +347,28 @@ def test_counts_of_a_socket(tmp_path):
     assert helper.counts(str(perf), "S0", 2, 4.5, "cache-misses", "instructions") == ["--"] * 3
     perf.write_text(perf.read_text().replace(";400;;", ";<not counted>;;"))
     assert helper.counts(str(perf), "S0", 2, 4.5, "cache-misses", "cycles") == ["--"] * 3
+
+
+def test_a_load_next_to_a_script_in_turns(tmp_path):
+    """The load has 100e9 instructions per second alone, 96e9 next to the script, and grows by 1e9 from time to time."""
+    perf = tmp_path / "run.perf"
+
+    def write(*times):
+        rows, now, base = ["# started on Mon Dec 28 09:00:00 2026", ""], 0.0, 100
+        for works in times:
+            for i in range(6):
+                now += 0.5
+                forks = 60 if i == 0 else 600 if works else 3     # the state changes within the first interval
+                rows += [f"{now:.9f};{(base * (0.96 if works else 1)) * 0.5e9:.0f};;instructions;1;100.00;;", f"{now:.9f};{forks};;sched:sched_process_fork;1;100.00;;"]
+            base += 1
+        perf.write_text("\n".join(rows) + "\n")
+
+    write(True, False, True, False, True, False, True)
+    times, slow, alone, difference, sd = helper.turns(str(perf))
+    assert (times, slow, alone) == ("2", "99.84", "104.00")     # without the first time, which has the start of the load
+    assert float(difference) == pytest.approx(-4, abs=0.01) and float(sd) < 0.01     # the growth is not in it
+    write(True, False, True, False, True)
+    assert helper.turns(str(perf)) == ["1"] + ["--"] * 4
 
 
 def test_rates_without_resctrl(monkeypatch):
