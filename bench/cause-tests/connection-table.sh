@@ -23,6 +23,9 @@
 REPS=${REPS:-3} T=${T:-60}
 modprobe nf_conntrack && SIZE=$(cat /proc/sys/net/netfilter/nf_conntrack_max) || exit 1
 CPUS=$(nproc --all)
+for program in "$STRESS_NG" ${LATER:+"$LATER"}; do
+	"$program" --version >/dev/null || { echo "$0: $program does not run here" >&2; exit 1; }
+done
 
 run() { # run CASE REP
 	local c=$1 i=$2 u=intptest-table-$1-$2 f=$OUT/$1-$2 program=$STRESS_NG kept=yes pid cg before now loads
