@@ -63,7 +63,7 @@ direct.
 
 | Var | Stack | Status on this host | Use in the comparison |
 |---|---|---|---|
-| V0 (stap-2022) | SystemTap, kernel <= 6.6 | Does not compile on kernel 6.8 (cqm_rmid removed) | Historical reference, archived evidence of ABI breakage |
+| V0 (stap-2022) | SystemTap, kernel <= 4.13 | Does not compile on 5.15, 6.5 or 6.8 (cqm_rmid removed in 4.14) | Historical reference, archived evidence of ABI breakage |
 | V0.1 (stap-nollc) | SystemTap, kernel 6.8 minimal patch | Compiles, `llcocc=0` | Bridge step in the historical narrative |
 | V0.2 (legacy-intp-baseline) | SystemTap + userspace helper, kernel 5.15 GA | Works with full 7 metrics; stap-2022-faithful, RCU-safe | **Measured** legacy-faithful baseline (UB22 leg) |
 | V1 (stap-nohelper) | SystemTap, stap-native probes only | Works on 6.8; `mbw=0`, `llcocc=0` (no embedded I/O) | Reliability baseline for stap probes alone |
@@ -328,9 +328,9 @@ and feeds `validate-intp-coverage.py`.
 
 ### 8.1 V0 (stap-2022) portability failure (documented in findings)
 
-stap-2022 cannot compile on kernel >= 6.8 (and on the HWE 6.5 used in the
-baseline host, the field `cqm_rmid` of `struct hw_perf_event` was
-already refactored out). The failure is deterministic and is treated as
+stap-2022 cannot compile on kernel >= 4.14, which removed the field
+`cqm_rmid` of `struct hw_perf_event`. It was tried on 5.15 (D58), on the
+HWE 6.5 of the baseline host and on 6.8. The failure is deterministic and is treated as
 **evidence of portability degradation**, not as missing data. See
 `bench/findings/v0-baseline-failure-diagnosis.md`.
 

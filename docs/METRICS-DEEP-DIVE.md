@@ -351,7 +351,7 @@ util_pct     = (total_bytes * 10000 / 34_000_000) / 100
 
 - Counts what programs bring to the cache. What is read from a disk can take most
   of it, and is counted for no program, in any variant (D51).
-- Requires kernel <= 6.6 (CQM perf-event API).
+- Requires kernel <= 4.13 (CQM perf-event API, removed in 4.14).
 - Requires Intel server CPU with CMT (Haswell-EP and newer Xeon).
 - Requires kernel debuginfo to resolve `pe->hw.cqm_rmid`.
 - Not portable to AMD, ARM, or kernel 6.8+; this is the single hardest

@@ -4,14 +4,13 @@
 for `netp`, `nets`, `blk`, `llcmr`, and `cpu` (all RCU-safe) while moving
 the two RCU-unsafe operations -- uncore IMC perf events and `cqm_rmid`
 LLC occupancy -- into a userspace helper. The target kernel is **5.15 GA
-(Ubuntu 22.04)**; on that kernel V0 is technically still runnable (cqm_rmid
-has not yet been removed) but the Canonical RCU-checking backports
-destabilise V0's embedded `perf_event_create_kernel_counter()` path inside
-stap probe context, surfacing as stapio orphans, `stap_*` module
-accumulation, and eventually systemd-logind deadlock.
+(Ubuntu 22.04)**. V0 does not compile there: it reads the field `cqm_rmid`,
+which Linux 4.14 removed. The other operation, a perf event that is opened
+from inside a probe, can stall the kernel. The signs are stapio orphans,
+`stap_*` modules that pile up, and in the end a systemd-logind deadlock.
+`DESIGN.md` has the details.
 
-`v0.2` runs paper-faithfully on kernel 5.15 *without* triggering that
-fragility cascade. It coexists with:
+`v0.2` does neither. It coexists with:
 
 - `variants/v0-stap-2022/` — the read-only paper-original (preserved by contract);
 - `variants/v0.1-stap-nollc/` — the minimal kernel-6.8 patch (LLC occupancy disabled);
@@ -110,10 +109,9 @@ cat /proc/intestbench
 
 ## Status
 
-Scaffolded 2026-05-11. Not yet validated on a U22 / kernel 5.15 host —
-the operator runs the smoke test as part of the legacy-V0 campaign
-preflight (`bench/setup/setup-host-legacy.sh` + the V0.2 smoke step
-once added to `run-smoke-all.sh`).
+Measured in the first study (SBAC-PAD) on Ubuntu 22.04 with kernel
+5.15.0-177: 817 runs. The version of today also compiles, loads and
+measures on that kernel (D58).
 
 ## Standalone use (packaging)
 

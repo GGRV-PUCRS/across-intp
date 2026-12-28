@@ -545,7 +545,7 @@ Other:
     env INTP_BENCH_SET_CPU_GOVERNOR=0
                                                     Disable governor pinning (default: on -> 'performance')
   --skip-build             Do not auto-build missing variants
-  --allow-v0               Allow V0 on kernel >= 6.8 (will fail at runtime)
+  --allow-v0               Allow V0 on kernel >= 4.14 (it does not compile there)
   --portable-metrics       SEPARATE VM-portable benchmark (C26): capture the 6
                            portable metrics (schedlat psi_mem membw_est psi_io
                            schedthr steal) into portable.tsv + aggregate-portable-
@@ -852,7 +852,9 @@ deepest_idle() {
 # CPU counts for itself, so one event of the whole package counts many times.
 # Unknown where the kernel does not count it (AMD, VMs).
 throttle_events() {
-    cat /sys/devices/system/cpu/cpu[0-9]*/thermal_throttle/{core,package}_throttle_count 2>/dev/null |
+    # a virtual machine, or a processor of another maker, has no such files, and
+    # the error of cat would end the harness under pipefail (D58)
+    { cat /sys/devices/system/cpu/cpu[0-9]*/thermal_throttle/{core,package}_throttle_count 2>/dev/null || true; } |
         awk '{ n += $1 } END { print NR ? n : "unknown" }'
 }
 
@@ -1058,6 +1060,10 @@ stage_build() {
     if variant_selected v1.1 && [ ! -f "$V1_1_STP" ]; then warn "v1.1 selected but $V1_1_STP missing"; fi
     if variant_selected v3.1 && [ ! -x "$V3_1_RUNNER" ]; then warn "v3.1 selected but runner $V3_1_RUNNER not executable"; fi
     if variant_selected v3.3 && [ ! -x "$V3_3_BIN" ]; then warn "v3.3 selected but $V3_3_BIN missing (build failed or not built)"; fi
+    local v
+    for v in v0.1 v0.2 v1 v1.1; do
+        if variant_selected "$v" && variant_kernel_ok "$v"; then stap_build_ahead "$v"; fi
+    done
 }
 
 # -----------------------------------------------------------------------------
@@ -1088,12 +1094,10 @@ variant_kernel_ok() {
     local k; k=$(uname -r)
     case "$variant" in
         v0)
-            # SystemTap with embedded C calling perf_event_create_kernel_counter
-            # broke on kernel ≥6.8 (cqm_rmid removed, MSR header relocations).
-            # Floor 4.19 — original IntP development era.
+            # The script of 2022 reads cqm_rmid, which Linux 4.14 took out of
+            # struct hw_perf_event. It does not compile on 5.15 either (D58).
             if [ "$ALLOW_V0_ON_NEW_KERNEL" -eq 1 ]; then return 0; fi
-            if _kernel_lt 4 19; then warn "v0 needs kernel ≥4.19 (have $k)"; return 1; fi
-            if _kernel_ge 6 8;  then warn "v0 incompatible with kernel ≥6.8 (have $k); use v0.1"; return 1; fi
+            if _kernel_ge 4 14; then warn "v0 does not compile on kernel ≥4.14 (have $k); use v0.2 on 5.15, v0.1 or v1.1 on 6.8"; return 1; fi
             ;;
         v0.1)
             # Kernel-6.8 port of v0; same 4.19 floor.
@@ -1101,9 +1105,9 @@ variant_kernel_ok() {
             ;;
         v0.2)
             # V0 semantics with userspace helper for the RCU-unsafe IMC/RDT
-            # operations. Target kernel is 5.15 GA (Ubuntu 22.04). On kernel
-            # ≥6.8 cqm_rmid is gone -- but v0.2 doesn't use cqm_rmid (resctrl
-            # path via the helper), so technically it could run there. Cap at
+            # operations. Target kernel is 5.15 GA (Ubuntu 22.04). v0.2 reads
+            # the occupancy from resctrl via the helper and not from cqm_rmid,
+            # so technically it could run on newer kernels too. Cap at
             # <6.0 anyway: the entire point of v0.2 is to be the U22/5.15 leg
             # of the experiment; on 6.x v1.1 is the right variant.
             if _kernel_lt 5 10; then warn "v0.2 needs kernel ≥5.10 (have $k)"; return 1; fi
@@ -3652,6 +3656,54 @@ _detect_stap_target() {
     printf '%s' "$target"
 }
 
+# stap_options VARIANT -- sets STAP_OPTIONS, the same for the module that the
+# build stage makes ahead and for the runs, so that stap finds it again.
+stap_options() {
+    STAP_OPTIONS=(--suppress-handler-errors -g
+        -B CONFIG_MODVERSIONS=y
+        -DMAXSKIPPED=1000000
+        -DSTP_OVERLOAD_THRESHOLD=2000000000LL
+        -DSTP_OVERLOAD_INTERVAL=1000000000LL)
+    # Variant-specific stap globals (v1.1 takes NIC line rate via -G so the
+    # netphy denominator adapts to 1/10/25/40/100 GbE without recompiling).
+    # `capabilities.env` was written at orchestrator startup but not eval'd
+    # into this shell; sourcing it here is cheap and keeps the function
+    # self-contained.
+    if [ "$1" = "v1.1" ]; then
+        local nic_mbps="${INTP_NIC_SPEED_MBPS:-}"
+        if [ -z "$nic_mbps" ] && [ -f "$OUTPUT_DIR/capabilities.env" ]; then
+            nic_mbps=$(awk -F= '/^INTP_NIC_SPEED_MBPS=/{print $2}' "$OUTPUT_DIR/capabilities.env" | head -1)
+        fi
+        if [ -n "$nic_mbps" ] && [ "$nic_mbps" -gt 0 ] 2>/dev/null; then
+            STAP_OPTIONS+=(-G "nic_bytes_per_sec=$((nic_mbps * 125000))")
+        fi
+    fi
+}
+
+# stap_build_ahead VARIANT -- compiles the script for stress-ng before any load
+# runs. The first time, stap reads the debug symbols of the kernel, 750 MB on
+# Ubuntu 22.04, and that can take longer than the 30 s that a run waits (D58).
+stap_build_ahead() {
+    local variant="$1" stp log
+    case "$variant" in
+        v0.1) stp=$V0_1_STP ;;
+        v0.2) stp=$V0_2_RECAL_STP ;;
+        v1)   stp=$V1_STP ;;
+        v1.1) stp=$V1_1_STP ;;
+    esac
+    log "Compiling the script of $variant..."
+    [ "$DRY_RUN" -eq 0 ] || return 0
+    command -v stap >/dev/null || return 0
+    log=$(mktemp)
+    stap_options "$variant"
+    if { [ "$variant" != v0.2 ] || "$V0_2_GENERATOR"; } >"$log" 2>&1 &&
+            stap -p4 "${STAP_OPTIONS[@]}" "$stp" stress-ng >>"$log" 2>&1; then :; else
+        warn "the script of $variant does not compile:"
+        tail -5 "$log" >&2
+    fi
+    rm -f "$log"
+}
+
 run_profiler_systemtap() {
     # $1 variant, $2 stp_path, $3 outfile, $4 duration, $5 target_pid
     local variant="$1" stp="$2" outfile="$3" duration="$4" pid="$5"
@@ -3694,29 +3746,8 @@ run_profiler_systemtap() {
     target=$(_detect_stap_target "$pid")
     log "  [$variant] stap target=$target (pid=$pid)"
 
-    # Variant-specific stap globals (v1.1 takes NIC line rate via -G so the
-    # netphy denominator adapts to 1/10/25/40/100 GbE without recompiling).
-    # `capabilities.env` was written at orchestrator startup but not eval'd
-    # into this shell; sourcing it here is cheap and keeps the function
-    # self-contained.
-    local extra_stap_args=()
-    if [ "$variant" = "v1.1" ]; then
-        local nic_mbps="${INTP_NIC_SPEED_MBPS:-}"
-        if [ -z "$nic_mbps" ] && [ -f "$OUTPUT_DIR/capabilities.env" ]; then
-            nic_mbps=$(awk -F= '/^INTP_NIC_SPEED_MBPS=/{print $2}' "$OUTPUT_DIR/capabilities.env" | head -1)
-        fi
-        if [ -n "$nic_mbps" ] && [ "$nic_mbps" -gt 0 ] 2>/dev/null; then
-            extra_stap_args+=(-G "nic_bytes_per_sec=$((nic_mbps * 125000))")
-        fi
-    fi
-
-    stap --suppress-handler-errors -g \
-        -B CONFIG_MODVERSIONS=y \
-        -DMAXSKIPPED=1000000 \
-        -DSTP_OVERLOAD_THRESHOLD=2000000000LL \
-        -DSTP_OVERLOAD_INTERVAL=1000000000LL \
-        "${extra_stap_args[@]}" \
-        "$stp" "$target" > "$stap_log" 2>&1 &
+    stap_options "$variant"
+    stap "${STAP_OPTIONS[@]}" "$stp" "$target" > "$stap_log" 2>&1 &
     local stap_pid=$!
 
     # Wait for /proc/.../intestbench

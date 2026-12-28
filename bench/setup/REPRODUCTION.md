@@ -59,7 +59,7 @@ boot-order toggle):
 
 | Disk | Distro | Kernel | Used for |
 |---|---|---|---|
-| `nvme0n1` | Ubuntu 22.04 LTS (jammy) + HWE 6.5 | 6.5.x pinned | V0 (stap-2022) baseline (kernel must be ≤6.7) |
+| `nvme0n1` | Ubuntu 22.04 LTS (jammy) + HWE 6.5 | 6.5.x pinned | V0 (stap-2022) baseline. V0 does not compile there; the study ran V0.2 on the stock kernel 5.15 (`setup-host-legacy.sh`) |
 | `nvme1n1` | Ubuntu 24.04 LTS (noble) | 6.8.0-111-generic stock | stap-nollc, stap-nohelper, stap-modern, C-ABI, ebpf-ring, bpftrace |
 
 The current campaign runs on **noble (nvme1n1)**. Templates:

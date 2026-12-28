@@ -45,7 +45,7 @@ def host(tmp_path):
 def _run(host: Path, during: str = "", limit: str = "", check: bool = True) -> subprocess.CompletedProcess:
     body = "".join(map(_function, FUNCTIONS)).replace("/sys/devices/system/cpu", f"{host}/cpu")
     body = body.replace("/proc/sys/kernel/sched_autogroup_enabled", f"{host}/autogroup")
-    script = f"""set -u
+    script = f"""set -euo pipefail
 DRY_RUN=0 SET_CPU_GOVERNOR=1 CPU_MAX_KHZ={limit} OUTPUT_DIR={host} _ORIG_GOVERNORS= _ORIG_MAX_KHZ= _ORIG_AUTOGROUP= _ORIG_THROTTLE=
 {body}
 trap restore_cpu_env EXIT

@@ -246,9 +246,10 @@ independent ground truth by RDT-CMT design). See C25 / C24a.
 
 ## v0 (stap-2022) — legacy baseline on Ubuntu 22.04 + kernel 5.15
 
-The legacy-V0 campaign runs stap-2022 against the modern variants on a host
-booted into Ubuntu 22.04 + kernel 5.15 GA. stap-nollc remains *legacy
-reference only* (see next section).
+**It did not run.** stap-2022 does not compile on kernel 5.15, which has no
+`cqm_rmid` (D58). The campaign on Ubuntu 22.04 measured v0.2 in its place. The
+plan stays here because v0.2 took over its template, its watchdog and its
+settings. stap-nollc remains *legacy reference only* (see next section).
 
 ### What's in scope
 
