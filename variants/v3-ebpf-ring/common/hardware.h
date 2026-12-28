@@ -39,6 +39,8 @@ struct hw {
 
     enum { CACHE_NONE, CACHE_LOST, CACHE_OPEN } cache;
     struct perfev_set loads, misses;
+    bool timed;        /* the misses of a cgroup go by a clock on each CPU: */
+    struct perfev_set clocks, timed_misses;
     double cache_at;   /* when the baseline was read, see intp_now() */
     bool generic;      /* the events are those that Linux has for every CPU */
     bool lower_level;  /* ... or not those of the last level */

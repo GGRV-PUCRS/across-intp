@@ -121,6 +121,11 @@ v3.2 miss some of the processes that a target starts, so `cpu` and `blk` can rea
 too low (D50). The campaigns had no other program that counts a cgroup and no such
 kernel, and no profile shows a target that ended, so no published row changes.
 
+v0.3.0 and v0.3.1 have one more. `membw_est` of a cgroup can read too high in v2.1 and
+v3.3: by a sixth in many samples, and 3 to 19 times as high in others, most of all while
+another program counts the same cgroup (D59). No other release has it, the published rows
+come from v0.2.0, and none of the readings in `bench/cause-tests/` shows it.
+
 Two more things about the archives are in D51. `disk_read_mb` and `disk_write_mb` of
 `groundtruth.tsv` are twice what the host read and wrote, because the harness added up a
 disk and its partitions. `llcocc` does not count what a program reads from a disk, so it

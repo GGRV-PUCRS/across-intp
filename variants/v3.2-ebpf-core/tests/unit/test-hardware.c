@@ -15,10 +15,12 @@
 
 static double now = 1000.0;
 static system_capabilities_t caps;
+static struct hw h;
 
 static struct {
-    bool refuse, unreadable, outdated;
+    bool refuse, no_clock, unreadable, outdated;
     int family, opened, closed;
+    int clocks, by_clock;           /* opened, and read */
     double loads, misses;           /* since the start */
     double base_loads, base_misses;
 } pmu;
@@ -45,11 +47,24 @@ int perfev_open_llc_cache_cgroup(int fd, int cpu, int *l, int *m)
     abort();
 }
 
+int perfev_open_llc_misses_cgroup(int fd, int cpu, int *clock, int *m)
+{
+    (void)fd, (void)cpu, (void)clock, (void)m;
+    abort();
+}
+
 int perfev_open_cpus(pid_t pid, perfev_open_fn open_pair, struct perfev_set *l,
                      struct perfev_set *m)
 {
-    (void)l, (void)m;
-    CHECK(open_pair == perfev_open_llc_cache_cgroup && pid >= 0);
+    CHECK(pid >= 0);
+    if (open_pair == perfev_open_llc_misses_cgroup) {
+        CHECK(l == &h.clocks && m == &h.timed_misses);
+        if (pmu.no_clock) return -1;
+        pmu.clocks++;
+        return pmu.family;
+    }
+    CHECK(open_pair == perfev_open_llc_cache_cgroup);
+    CHECK(l == &h.loads && m == &h.misses);
     if (pmu.refuse) return -1;
     pmu.opened++;
     return pmu.family;
@@ -83,10 +98,19 @@ int perfev_pair_read(struct perfev_set *l, struct perfev_set *m, double *n_loads
     return pmu.unreadable ? -1 : 0;
 }
 
+/* Not for a cgroup: the time of its counters can go on without it (D59). */
 int perfev_set_read(struct perfev_set *s, double interval, double *events)
 {
-    (void)s;
-    CHECK(interval > 0.0);
+    CHECK(interval > 0.0 && s == &h.misses && !h.target.cgroup_path);
+    *events = pmu.misses - pmu.base_misses;
+    return pmu.unreadable ? -1 : 0;
+}
+
+int perfev_clocked_read(struct perfev_set *clocks, struct perfev_set *s,
+                        double interval, double *events)
+{
+    CHECK(interval > 0.0 && clocks == &h.clocks && s == &h.timed_misses);
+    pmu.by_clock++;
     *events = pmu.misses - pmu.base_misses;
     return pmu.unreadable ? -1 : 0;
 }
@@ -139,7 +163,6 @@ int resctrl_read_event(const char *file, struct resctrl_event *ev, double began,
 #define ALL (HW_CACHE | HW_MISS_TRAFFIC | HW_RESCTRL)
 
 static const struct hw_target a_cgroup = { .cgroup_path = "/" };
-static struct hw h;
 static struct hw_sample s;
 
 /* An Intel host with all of it. */
@@ -181,9 +204,30 @@ static void test_all(void)
         NEAR(s.miss_bps, 16000.0);
         NEAR(s.mbm_bps, 5e6);
         NEAR(s.occupancy, 3e6);
+        CHECK(pmu.clocks == (i == 0) && pmu.by_clock == (i == 0));
         hw_close(&h);
         CHECK(rdt.groups == 0);
     }
+}
+
+/* Without the clocks there is no traffic, and the ratio goes on. */
+static void test_no_clock(void)
+{
+    start(&a_cgroup, HW_CACHE);
+    second();
+    NEAR(s.miss_ratio, 25.0);
+    NONE(s.miss_bps);
+    CHECK(pmu.clocks == 0);
+
+    pmu.no_clock = true;
+    hw_open(&h, &a_cgroup, HW_CACHE | HW_MISS_TRAFFIC);
+    second();
+    NEAR(s.miss_ratio, 25.0);
+    NONE(s.miss_bps);
+    second();
+    NEAR(s.miss_ratio, 25.0);
+    NONE(s.miss_bps);
+    CHECK(pmu.by_clock == 0);
 }
 
 /* What is not wanted is not opened. */
@@ -351,6 +395,7 @@ int main(void)
 {
     test_all();
     test_none();
+    test_no_clock();
     test_idle();
     test_unreadable();
     test_outdated();

@@ -30,8 +30,8 @@ Active profiler variant. Binary `intp-ebpf-core-cgroup` (Prometheus label
 - **8 portable and regime columns** (`schedlat psi_mem membw_est psi_io schedthr
   steal psp idle_preempt`) emitted as a SEPARATE block under `--portable-metrics`
   (C26/C27). `schedlat` is the eBPF `sched_wakeup`→`sched_switch` run-queue wait;
-  `membw_est` uses the misses that `llcmr` counts (× 64 B / interval → MB/s) so it
-  survives the in-guest vPMU gap; `psi_mem`/`psi_io`/`schedthr`/`steal` are
+  `membw_est` counts the misses that `llcmr` counts (× 64 B / interval → MB/s) so it
+  survives the in-guest vPMU gap, and for a cgroup it goes by a clock on each CPU (D59); `psi_mem`/`psi_io`/`schedthr`/`steal` are
   guest-kernel file reads (PSI, `cpu.stat`, `/proc/stat`). `schedthr` reads 0
   without a `cpu.max` limit and counts only the cgroup's own limit; `steal` is
   VM-global and reflects host CPU contention only. The scheduling-regime pair

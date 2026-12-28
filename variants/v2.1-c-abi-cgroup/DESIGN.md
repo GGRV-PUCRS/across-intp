@@ -130,7 +130,9 @@ a cgroup comes from resctrl only (D12). Instead of `perf_event_paranoid <= -1`,
 When the events of all programs do not fit in the counters of a PMU, the kernel
 counts them in turns. `mbw`, `llcmr` and `membw_est` go by the time that each
 event was counted, and have no value for a sample in which one had no turn
-(D39, D45).
+(D39, D45). For the `membw_est` of a cgroup, a clock on each CPU says how long
+the cgroup ran there. The time that the kernel gives with the counter can go on
+after the cgroup has left the CPU (D59).
 
 On Linux 6.2 to 6.6.1, `mbw` of the whole host also has no value while another
 program counts a cgroup and tasks of different cgroups take turns on the CPU that

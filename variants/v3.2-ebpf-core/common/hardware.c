@@ -17,7 +17,7 @@
 #define MBM_TOTAL  "mbm_total_bytes"
 #define OCCUPANCY  "llc_occupancy"
 
-/* The counters of a cgroup take two descriptors per CPU, and those of
+/* The counters of a cgroup take up to four descriptors per CPU, and those of
  * processes two per thread. */
 static void raise_fd_limit(void)
 {
@@ -46,6 +46,11 @@ static int open_pairs(struct hw *h)
     int family = perfev_open_cpus(fd, perfev_open_llc_cache_cgroup, &h->loads,
                                   &h->misses);
 
+    /* What the misses move goes by the time that the cgroup ran on each CPU,
+     * which the counters do not have (D59). */
+    h->timed = family >= 0 && (h->what & HW_MISS_TRAFFIC) &&
+               perfev_open_cpus(fd, perfev_open_llc_misses_cgroup, &h->clocks,
+                                &h->timed_misses) >= 0;
     close(fd);
     return family;
 }
@@ -54,6 +59,9 @@ static void close_pairs(struct hw *h)
 {
     perfev_set_free(&h->loads);
     perfev_set_free(&h->misses);
+    perfev_set_free(&h->clocks);
+    perfev_set_free(&h->timed_misses);
+    h->timed = false;
 }
 
 static void open_cache(struct hw *h)
@@ -61,7 +69,8 @@ static void open_cache(struct hw *h)
     const system_capabilities_t *c = detect_cached();
     int family = c->perf_usable ? open_pairs(h) : -1;
 
-    if (family < 0 || perfev_pair_start(&h->loads, &h->misses) != 0) {
+    if (family < 0 || perfev_pair_start(&h->loads, &h->misses) != 0 ||
+        (h->timed && perfev_pair_start(&h->clocks, &h->timed_misses) != 0)) {
         close_pairs(h);
         return;
     }
@@ -74,6 +83,16 @@ static void open_cache(struct hw *h)
     h->cache       = CACHE_OPEN;
 }
 
+/* The misses of so many seconds. Without the clocks of a cgroup it leaves them
+ * as they are, NAN. */
+static int read_traffic(struct hw *h, double sec, double *misses)
+{
+    if (!(h->what & HW_MISS_TRAFFIC)) return 0;
+    if (!h->target.cgroup_path) return perfev_set_read(&h->misses, sec, misses);
+    if (!h->timed) return 0;
+    return perfev_clocked_read(&h->clocks, &h->timed_misses, sec, misses);
+}
+
 static void read_cache(struct hw *h, struct hw_sample *out)
 {
     const system_capabilities_t *c = detect_cached();
@@ -84,8 +103,7 @@ static void read_cache(struct hw *h, struct hw_sample *out)
 
     /* The events of a time are an estimate where the counters took turns. Those
      * of a ratio are the ones that were counted. */
-    int rc = h->what & HW_MISS_TRAFFIC
-                 ? perfev_set_read(&h->misses, at - h->cache_at, &traffic) : 0;
+    int rc = read_traffic(h, at - h->cache_at, &traffic);
 
     rc |= perfev_pair_read(&h->loads, &h->misses, &loads, &misses);
     if (perfev_set_outdated(&h->misses)) {
@@ -102,6 +120,8 @@ static void read_cache(struct hw *h, struct hw_sample *out)
         out->miss_bps = traffic * LINE_BYTES / (at - h->cache_at);
     perfev_set_advance(&h->loads);
     perfev_set_advance(&h->misses);
+    perfev_set_advance(&h->clocks);
+    perfev_set_advance(&h->timed_misses);
     h->cache_at = at;
 }
 
