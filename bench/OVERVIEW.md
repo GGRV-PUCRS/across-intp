@@ -148,6 +148,11 @@ victim workload against an antagonist that saturates a known resource.
 | `disk_v_disk` | `--hdd 4 --hdd-bytes 2G --hdd-write-size 4K` | `--hdd 12 --hdd-bytes 4G --hdd-write-size 1M` | blk |
 | `net_v_net` | `--sock 8 --sock-port 23440` | `--sock 16 --sock-port 23450` | netp |
 
+With the stress-ng of Ubuntu 22.04 (0.13.12) on a host with Docker, `net_v_net` stands
+still after some seconds, because the table in which the kernel keeps its connections is
+full. `sysctl -w net.netfilter.nf_conntrack_max=1048576` avoids it. The harness warns
+before the campaign, and marks a run in which it happened (DECISIONS.md D57, item 2).
+
 ### 4.4 Application-realistic workloads (HiBench Spark)
 
 Used by `bench/hibench/run-hibench-subset.sh`. Single-node Spark on

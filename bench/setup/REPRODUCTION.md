@@ -613,6 +613,8 @@ job).
 | Kernel mitigations status not captured | small perf shift if next host differs |
 | CPU governor not pinned | resolved: the harness sets `performance` (default since 17 May 2026) and records it in `metadata.txt` |
 | `MEM_BW_MAX_BPS=24 GB/s` source unclear | calibration is reproducible only if value is documented |
+| Memory bandwidth found again before each run of v0.2 | resolved: one value for the whole campaign, and a placeholder ends it. In releases v0.1.0 to v0.2.2, `mbw` of v0.2 is 6.6 times too high in some runs (DECISIONS.md D57, item 1) |
+| Default size of the connection table of the kernel | with Docker on the host and the stress-ng of Ubuntu 22.04, the pair `net_v_net` stands still (DECISIONS.md D57, item 2). `sysctl -w net.netfilter.nf_conntrack_max=1048576` avoids it; the harness warns and marks the runs |
 | MLClassifier.java patch out-of-tree (historical) | resolved: patch is in `bench/iada/patches/` and applied by `setup-iada.sh`. The default fork (GGRV-PUCRS) already carries the change, so the apply step is a no-op there. |
 | resctrl schemata not persisted | reboot loses CAT/MBA state until first run re-creates |
 | Veth pair not in `WORKLOADS` array | `netp`/`nets` gap on V2+ unless veth-driven workload is invoked manually |

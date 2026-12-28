@@ -59,7 +59,8 @@ figure changes.
 | The cache counters of v3.x take one sample per 1,000 events, and the kernel drops the samples over its limit | v3.3 `llcmr` of app11, `membw_est` of app17 and both of app13 on the host (JSA) | app11 reads up to 2.1 times what v2.1 reads, in part because the load has more misses under v3.3 than under v2.1 (D40, D46); the median `membw_est` of app17 is up to 34 % lower than that of v2.1; that of app13 is up to 41 % lower, in part from the load itself, and next to app05 on bare metal it rises in v3.3 and falls in v2.1; the other loads, the KVM guest and the conclusions are unaffected | D35, corrected by D38; fixed by D45 |
 | v2.1 put no task of an Incus container in its monitoring group | v2.1 `mbw` and `llcocc` of the 84 Incus runs of the JSA campaign: 14 rows of `cross-deployment.tsv` and the Incus cells of the C variant in Figures 9, S2 and S4 | reads 0 instead of the target; not a measurement, and not an effect of Incus: v3.3 reads `llcocc` in Incus within 7 points of bare metal. The analysis leaves both metrics out (`provenance/unmeasured-metrics.tsv`) | docs/DECISIONS-container.md C38, F2 in Incus |
 | The harness ran a script of its own next to v0.2 only (`bench/v0-stall-monitor.sh`), and it kept about one CPU busy | the overhead of v0.2 in the SBAC-PAD campaign; no JSA row | nearly all of the extra CPU time and context switches are the script, and more than half of the 4.3 % of throughput on the CPU reference; v2 and v3.2 ran without it | D55, item 1 |
-| v0.2 stops the two loads of the pair `net_v_net` when it attaches | the rows of v0.2 for that pair, and its discrimination index (SBAC-PAD); no JSA row | `netp` reads 5 instead of 99; without the pair, the index is +6.2 points for the cache and +0.6 for the CPU instead of -1.5 and -3.0 | D55, item 3 |
+| The two loads of the pair `net_v_net` stand still next to v0.2. The cause is not v0.2: the table in which the kernel keeps its connections was full | the rows of v0.2 for that pair, and its discrimination index and lost samples (SBAC-PAD); no JSA row | `netp` reads 5 instead of 99; without the pair, the index is +6.2 points for the cache and +0.6 for the CPU instead of -1.5 and -3.0; v0.2 loses 4 % of the samples of the pair, and 55 and 65 % in runs of May 2026 in which the pair did not stop | D55, item 3, corrected by D57, item 2 |
+| In some runs, `intp-detect.sh` lost the memory bandwidth that it had found and answered with a placeholder (releases v0.1.0 to v0.2.2) | `mbw` of 3 of the 817 runs of v0.2 in the SBAC-PAD campaign. In the JSA campaign, `mbw` of all v3.3 runs until 12 June 2026, probably for the same reason; the analysis corrects those (C39) | reads 6.6 times too high: 0.63 instead of 0.10 % in app15, run 3, and 5.41 instead of 0.82 % in one HiBench run. No figure changes visibly. `dram_bw=42656` in `profiler.helper.log` marks such a run | D57, item 1 |
 | The disk of the testbed writes at one of two speeds, and no analysis looked at which | app13 and app14 between the variants of the SBAC-PAD campaign; app13 alone in the JSA campaign | v2 had 2.8 GB/s and v3.2 1.2 GB/s, so a part of the difference in `cpu` (3.4 and 4.0 against 1.5 and 1.6) is the disk; in the JSA, the rise of `blk` next to app05 under v2.1 in Docker (effect size 0.58) is 0.00 among the faster runs | D55, item 5 |
 | `netp` of v3.2 as a percentage of the speed of another interface | v3.2 `netp` of app11b, app12b and `tcp_v_tcp_veth` (SBAC-PAD); no JSA row | reads 19 where v2 reads 96 to 97 | D27, item 3, and D55, item 6 |
 
@@ -138,6 +139,9 @@ The host of both campaigns ran with turbo, and its clock falls as more CPUs beco
 (D56). When app05 starts next to a victim of the JSA campaign, the clock falls by 17 to
 21 %, which is a part of what the victim loses on bare metal. No metric of the profilers
 counts it.
+
+D57 also says what to look at when you repeat the first study: the releases whose `mbw`
+can be wrong, and the kernel setting that keeps the network pair running.
 
 ### SBAC-PAD 2026 paper
 
@@ -520,6 +524,12 @@ Cloning the repository will not produce them; download them instead.
 | `across-intp-sbac-results-v0.1.0.tar.gz` | The anonymized campaign payload: the fusion tree of `run.json` records and profiler traces, `aggregate-means.tsv`, the fragility tables, the §V backing tables under `paper-tables/`, and `published/` with the 33 figure PDFs (13 of them camera-ready renders) plus `QA-FIGS.md`, the typography gate report |
 | `consolidation-raw.tar.gz` | The pre-anonymization raw sources: the five measurement sessions, on the two systems of one host (D41), the auxiliary reruns behind the §V-B amplification result, and the fusion trees with their PROVENANCE records |
 | `SHA256SUMS` | Integrity reference covering both tarballs |
+
+- **The runs of May 2026 before the SBAC-PAD campaign**: Zenodo record
+  [25722566](https://zenodo.org/records/25722566) (DOI 10.5281/zenodo.25722566), 93 MB.
+  Eight figures of the dissertation compare the first study with them
+  ([bench/plot/dissertation](bench/plot/dissertation/README.md)). Their variants were not
+  final. For results, use the v0.1.0 assets.
 
 What this repository *does* carry is everything that **produced** those assets:
 the eleven variants under `variants/`, the campaign drivers and complete plotting

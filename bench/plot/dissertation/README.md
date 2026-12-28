@@ -65,8 +65,10 @@ python3 bench/plot/dissertation/plot-first-study.py PUBLISHED OUTDIR
 `exploratory/` holds what the figures read from these runs. The 47 files in its
 directories are copies without changes, and `v2-kernel-5.15.tsv` has means
 computed from 204 runs. The runs are from the host of the first study and follow
-its design, but the variants were not final yet. The rest of their data is not
-public.
+its design, but the variants were not final yet. All their files are in the Zenodo
+record [10.5281/zenodo.25722566](https://doi.org/10.5281/zenodo.25722566). Its script
+`check-means.py` compares this directory with them, and computes the means again
+from the samples of each run.
 
 | Files | What they hold | Variants | Dates (2026) |
 |---|---|---|---|

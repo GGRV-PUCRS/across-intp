@@ -173,8 +173,9 @@ a virtual machine. `stall-monitor.sh` needs `perf`, version 2 of the cgroups, an
 the network namespace of the harness for the time that it runs. Both take the code of
 the first study from the tag of v0.1.0. `connection-table.sh` needs iptables and, as a file,
 the stress-ng of Ubuntu 22.04. With that of Ubuntu 24.04, it also runs the last case. The
-loads have a network of their own, and no setting of the host changes. `busy-cores.sh` needs
-only `perf` and stress-ng, and runs on any host whose kernel shows the clock. `disk-reads.sh` needs resctrl mounted, one
-NUMA node for each socket, nothing else running on the host, and a directory with 6 GB free
-on the disk to look at. `portable-counters.sh` needs the same, an Intel processor with the
-events that it names, 16 cores in the first socket, and 40 GB free.
+loads have a network of their own, and no setting of the host changes. `busy-cores.sh`
+needs only `perf` and stress-ng, and runs on any host whose kernel shows the clock.
+`disk-reads.sh` needs resctrl mounted, one NUMA node for each socket, nothing else
+running on the host, and a directory with 6 GB free on the disk to look at.
+`portable-counters.sh` needs the same, an Intel processor with the events that it names,
+16 cores in the first socket, and 40 GB free.
