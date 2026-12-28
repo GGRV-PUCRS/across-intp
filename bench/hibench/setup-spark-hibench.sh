@@ -185,7 +185,9 @@ ensure_localhost_ssh_noninteractive() {
     } > /etc/ssh/ssh_config.d/99-hibench-localhost.conf
 
     # If sshd exists, refresh to ensure auth path is ready.
-    if command -v systemctl >/dev/null 2>&1 && systemctl list-unit-files | grep -q '^ssh\.service'; then
+    # grep -c reads the whole list. With -q it leaves early, and under pipefail
+    # the pair then fails although the service is there (D57).
+    if command -v systemctl >/dev/null 2>&1 && systemctl list-unit-files | grep -c '^ssh\.service' >/dev/null; then
         systemctl restart ssh >/dev/null 2>&1 || true
     fi
 

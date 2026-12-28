@@ -138,11 +138,14 @@ else
 fi
 
 # -- 6. Summary --------------------------------------------------------------
+# dpkg -l goes on writing after `grep -q` has left, and under pipefail the pair
+# then fails although the package is there (D57): read the list first.
+packages=$(dpkg -l)
 log "summary:"
 log "  kernel              $KREL"
-log "  stap                $(stap -V 2>&1 | head -1 || echo missing)"
-log "  headers-$KREL       $(dpkg -l | grep -q "linux-headers-$KREL" && echo installed || echo MISSING)"
-log "  dbgsym-$KREL        $(dpkg -l | grep -q "linux-image-$KREL-dbgsym" && echo installed || echo missing)"
+log "  stap                $(stap -V 2>&1 | awk 'NR == 1' || echo missing)"
+log "  headers-$KREL       $([[ $packages == *"linux-headers-$KREL"* ]] && echo installed || echo MISSING)"
+log "  dbgsym-$KREL        $([[ $packages == *"linux-image-$KREL-dbgsym"* ]] && echo installed || echo missing)"
 log "  perf_event_paranoid $(cat /proc/sys/kernel/perf_event_paranoid)"
 log "  kernel.sysrq        $(cat /proc/sys/kernel/sysrq)"
 log "  resctrl             $([ -d /sys/fs/resctrl/info/L3_MON ] && echo OK || echo not-mounted)"
