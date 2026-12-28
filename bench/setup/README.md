@@ -31,8 +31,12 @@ Use this chain when moving from setup instructions to evidence and analysis:
 ## Why two disks, two OSes
 
 V0 (the original SystemTap probe) relies on the `cqm_rmid` field in
-`struct hw_perf_event`, which kernel 6.8 removed. So the V0 baseline must
-run on a kernel <= 6.7. V0.1..V3 are designed against 6.8.
+`struct hw_perf_event`. When this setup was written, we thought that kernel
+6.8 removed it, and chose 6.5 for the V0 baseline. It went away in 4.14, so
+V0 does not compile on 6.5 either
+([diagnosis](../findings/v0-baseline-failure-diagnosis.md)). In the study,
+V0.2 took its place, on the stock kernel 5.15 of Ubuntu 22.04
+(`setup-host-legacy.sh`). V0.1..V3 are designed against 6.8.
 
 Rather than juggle GRUB entries on a single disk, we use the box's two NVMe
 drives: `nvme0n1` for the V0 baseline OS (Ubuntu 22.04 + HWE 6.5, newest

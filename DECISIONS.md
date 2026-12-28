@@ -1005,6 +1005,7 @@ item 4 states.
    a process with threads on several CPUs read at most about one CPU;
    they now key by thread. SystemTap 5.3 resolves no tracepoint on the
    host's kernel 7.x, so v1 and v1.1 were checked by `stap -p1 -g` only.
+   *Added by D58:* they now ran on the kernels 5.15 and 6.8, and read right.
    v0, v0.1 and v0.2 sample with `timer.profile` (v0.1 has no `cpu`) and
    are not affected; v0 is not changed in any case.
    *Effect on the archives.* What decides it is contention, not the
@@ -3468,7 +3469,8 @@ neither. `bench/analyze-first-study.py` prints the numbers from the archives of 
      224,736. In a virtual machine with 32 CPUs on that host, the pair also ran to the end
      with a table of 1,048,576 entries, and left 285,358 in it after 110 s.
    - *Limits of the test.* It ran on Linux 7.3.8, and not on the 5.15 of the study, whose
-     host is gone. The size of the table there is the default, and not a reading.
+     host is gone. The size of the table there is the default, and not a reading. *Added by
+     D58:* in virtual machines with the kernels 5.15 and 6.8, the answer is the same.
    - *Why only v0.2.* It is the only variant of the study on Ubuntu 22.04. The others, and
      the JSA campaigns, had stress-ng 0.17.06, which sends thousands of rounds over one
      connection. In the runs of May, the two loads used some of the same ports, and seven of
@@ -3509,3 +3511,85 @@ neither. `bench/analyze-first-study.py` prints the numbers from the archives of 
 
 - On Ubuntu 22.04 with Docker, make the table larger before the campaign (item 2).
 - Look for `connection_table_full` in `index.tsv`, and repeat those runs.
+
+## D58 - The variants of today on the two kernels of the first study (2026-12-28)
+
+SystemTap does not work on the kernel 7.3.8 of the 2x Xeon Silver 4514Y host, and the host
+of the first study is gone. So what D27 corrected in v1 and v1.1 had never run, and the
+test of D57, item 2, had not run on the kernel of the study. An Ubuntu 22.04 with both
+kernels of the study, 5.15.0-177 and 6.8.0-111, now runs in virtual machines on that host.
+It has the SystemTap of the study (5.2, from source) and the stress-ng of its v0.2 runs
+(0.13.12).
+
+1. **v0 does not compile on kernel 5.15.** The compiler stops at the two lines that read
+   `cqm_rmid`, a field that Linux 4.14 removed. Several files knew this, and others named
+   6.6, 6.7 or 6.8 as the limit: the quick start, the README of v0.2, and the harness and
+   the preflight, which both let v0 run on 5.15. They now say 4.13. On Ubuntu 22.04, v0.2
+   stands for v0, as in the study. `variants/v0-stap-2022/` is frozen, with its README, which
+   still says that the study measures v0 on 5.15.
+
+2. **The CPU time of a program with several threads is right in v1 and v1.1 (D27, item 5).**
+   A program keeps four threads busy, each on a CPU of its own, on a machine with eight. The
+   right value of `cpu` is 50.
+
+   | Variant | Kernel | Before D27 | Now |
+   | --- | --- | --- | --- |
+   | v1 | 5.15 | 12 | 50 |
+   | v1.1 | 5.15 | 12 | 50 |
+   | v1.1 | 6.8 | 12 | 50 |
+
+   The old versions count one of the four threads. This is the defect behind `cpu` of v1.1 in
+   the HiBench runs of the SBAC-PAD tree, 14.8 where v2 reads 30.4.
+   v0.2 is not affected. It reads 55 here, because it counts ticks of the clock, and the
+   idle CPUs of a virtual machine lose some of them. On the host of the study it reads 49
+   where the right value is 50 (app10).
+
+3. **The network pair also stands still on the kernels of the study (D57, item 2).**
+   `connection-table.sh` ran three times for 60 s in a virtual machine with 32 CPUs, without
+   a profiler, and with the table of the default size:
+
+   | Kernel | Case | Full after, s | Host busy before, % | and after, % | Seconds below 10 % after it |
+   | --- | --- | --- | --- | --- | --- |
+   | 5.15.0-177 | the pair | 28, 29, 28 | 92 | 9 to 12 | 82 to 83 % |
+   | 5.15.0-177 | the pair, connections not kept | never | 92 | -- | -- |
+   | 5.15.0-177 | the larger load alone | never | 85 | -- | -- |
+   | 6.8.0-111 | the pair | 46, 46, 46 | 91 | 43 to 47 | 23 to 31 % |
+   | 6.8.0-111 | the pair, connections not kept | never | 92 | -- | -- |
+   | 6.8.0-111 | the larger load alone | never | 83 | -- | -- |
+
+   So the cause in D57 also holds on the kernel of the study. The table fills later here than
+   in the study (16 to 20 s), whose host had 48 CPUs. On 6.8, it fills so late that the runs
+   end soon after. The last case of the test, with the stress-ng of Ubuntu 24.04, needs a
+   newer C library than Ubuntu 22.04 has. The test now says so and ends; before, it went on
+   and measured nothing. The rows are in
+   `bench/cause-tests/readings/connection-table-kernels.tsv`.
+
+4. **What builds on Ubuntu 22.04.** v2 and v2.1 build with its own packages, and read 50 for
+   the program of item 2 on both kernels. v3, v3.2 and v3.3 do not build. They need libbpf 0.8,
+   and v3.3 needs 1.0, which its README did not say. Ubuntu 22.04 has 0.5.
+
+5. **Three defects on the way to repeat the leg of Ubuntu 22.04.** A short campaign with v0,
+   v0.2, v2 and v2.1 ran on kernel 5.15, after `setup-host-legacy.sh` and the preflight.
+   - *The harness ended at its start, without a word, on a host that does not count the heat
+     events of its CPUs.* A virtual machine does not, nor does a processor of AMD or ARM. The
+     defect came with D56 and is in no release. There was a test for such a host, but it ran
+     the functions without the options of the harness, under which a failed command ends it.
+   - *The first run of v0.2 had no sample.* A run waits 30 s for the module of SystemTap.
+     The first time, SystemTap reads 750 MB of debug symbols from the disk, which took 32 s
+     here. The harness now compiles the scripts in its build stage, before any load runs.
+   - *The last line of `setup-host-legacy.sh` named an option that the preflight does not
+     have*, and v0 instead of v0.2.
+
+6. **`nets` of the SystemTap variants is in seconds.** It adds up time in whole seconds and
+   does not divide by the interval, as the script of 2022 does. An iperf3 over loopback keeps
+   the CPUs in the network softirqs for 0.24 s of each second on 6.8, and v2 reads 22 %. Next
+   to v1.1 it is 0.48 s, and v1.1 reads 0. On 5.15, v2 reads 19 %, and v0.2 reads 0 while the
+   CPUs spend 0.39 s. This stays as it is, because these variants keep the output of the
+   script of 2022.
+
+*Limits.* A virtual machine has no RDT and no counters of the memory controllers. So `mbw` and
+`llcocc` of v0.2 and v1.1 are not tested here, and their overhead is not either. v0.1, v0.2 and
+v1 need the debug symbols of the kernel, which were there only for 5.15. The tests of items
+2, 4 and 6 are short and ran once.
+
+*Effect on the archives:* none.

@@ -170,9 +170,9 @@ If `intp-detect.sh` reports a memory bandwidth figure significantly lower
 than ~300 GB/s, half the channels are likely unpopulated -- DDR5
 single-channel can artificially inflate `mbw`.
 
-v0 (stap-2022) requires kernel <= 6.7. The script refuses to run stap-2022 on newer kernels
+v0 (stap-2022) requires kernel <= 4.13, and v0.2 stands for it on Ubuntu 22.04. The script refuses to run stap-2022 on newer kernels
 unless `--allow-v0` is passed; the recommended flow is to dual-boot
-Ubuntu 22.04 for the stap-2022 baseline and Ubuntu 24.04 for stap-nollc..ebpf-ring, then run
+Ubuntu 22.04 for the legacy-intp-baseline (v0.2) and Ubuntu 24.04 for stap-nollc..ebpf-ring, then run
 the script under each boot and keep the two output directories side by
 side -- the plotter will merge them if you point it at a parent dir.
 

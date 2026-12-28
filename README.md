@@ -577,7 +577,7 @@ measurement fixes of intp 0.11.0 here (D34), and v0.3.0 those of intp 0.12.0
 | Debuginfo required       |    Yes     |   Yes    |     Yes     |    Yes    |     Yes     |      No       |     No      |   No (BTF)    |   No (BTF)   |   No (BTF)     |     No (BTF)      |
 | Kernel crash risk        |    High    |   High   |     Low     |    Low    |     Low     |     None      |    None     |    None       |     None     |     None       |      None        |
 | Min kernel (technical)   |   <=4.13   |   6.8+   |  5.15 GA    |    6.8+   |     6.8+    |     4.10+     |    5.8+     |    5.8+       |     5.8+     |    5.8+        |      5.8+         |
-| Kernel tested/gated      | 4.19-<6.8  |  >=4.19  | 5.10-<6.0   |4.19-<6.8* |   >=4.19    |     >=5.8     |    >=5.8    |    >=5.4      |    >=5.10    |    >=5.10      |      >=5.8        |
+| Kernel tested/gated      |   <4.14    |  >=4.19  | 5.10-<6.0   |4.19-<6.8* |   >=4.19    |     >=5.8     |    >=5.8    |    >=5.4      |    >=5.10    |    >=5.10      |      >=5.8        |
 | Per-cgroup attribution   |     No     |    No    |     No      |     No    |     No      |      No       |     Yes     |     No        |      No      |      No        |      Yes         |
 | netp                     |     x      |    x     |      x      |     x     |      x      |       x       |      x      |       x       |       x      |       x        |       x          |
 | nets (service-time)      |     x      |    x     |      x      |     x     |      x      |       ~       |      ~      |       x       |       x      |       x        |       x          |
@@ -727,14 +727,16 @@ drivers above, and its published form ships as the release assets described in
 
 ## Quick Start
 
-### V0 (stap-2022) -- Original IntP (kernel <= 6.6)
+### V0 (stap-2022) -- Original IntP (kernel <= 4.13)
 
 ```bash
 cd variants/v0-stap-2022
 sudo stap -g intp.stp <PID> <interval_ms>
 ```
 
-Requires: SystemTap, kernel debuginfo, kernel <= 6.6.
+Requires: SystemTap, kernel debuginfo, kernel <= 4.13. Later kernels do not have the
+field `cqm_rmid`, which the script reads, so it does not compile on them. On Ubuntu
+22.04 (kernel 5.15), use V0.2.
 
 ### V0.1 (stap-nollc) -- Updated for Kernel 6.8 (LLC disabled)
 

@@ -28,14 +28,14 @@ says which loads of the two studies read from the disk.
 [DECISIONS.md](../../DECISIONS.md) has the numbers and what follows from them:
 D40 for the first tests, D46 for `memory-use.sh` and the second part of
 `cache-misses.sh`, D43 for `disk-busy-time.sh`, D44 for `socket-load.sh`, D55 for
-`stall-monitor.sh` and `link-speed.sh`, D57 for `connection-table.sh`, D56 for
+`stall-monitor.sh` and `link-speed.sh`, D57 and D58 for `connection-table.sh`, D56 for
 `busy-cores.sh`, D51 for `disk-reads.sh`, and D53 for `portable-counters.sh`.
 
 ## The readings
 
 `readings/` has one line per run, of 23, 24, 26 and 28 December 2026. All but those
-of `disk-busy-time.tsv` come from a host with two Xeon Silver 4514Y processors and
-kernel 7.3.8. The profilers are those of v0.2.8, and stress-ng is 0.17.06, as in
+of `disk-busy-time.tsv` and `connection-table-kernels.tsv` come from a host with two Xeon
+Silver 4514Y processors and kernel 7.3.8. The profilers are those of v0.2.8, and stress-ng is 0.17.06, as in
 the campaign, but for the tests of 28 December (below). This prints the numbers
 that the texts quote:
 
@@ -111,7 +111,9 @@ table has the usual size (`table_size`). `most_connections` is how many the kern
 most. `full_after_s` is the time from the start of the loads to its first message about a
 full table. `busy_pct` and `busy_when_full_pct` say how busy the loads kept the host before
 and after that, and `still_pct` in how many of the seconds after it they used less than
-10 % of its CPU time.
+10 % of its CPU time. `connection-table-kernels.tsv` has the same test in two virtual
+machines with 32 CPUs and Ubuntu 22.04, one with each kernel of the first study (`kernel`),
+without the last case.
 
 `busy-cores.tsv` has one run of 3 s for each number of cores, with stress-ng 0.20.01 and
 turbo on: with the limit that the host has, 3.4 GHz, and with its base clock as the limit.
@@ -172,7 +174,8 @@ a virtual machine. `stall-monitor.sh` needs `perf`, version 2 of the cgroups, an
 `date` of GNU. `link-speed.sh` needs iperf3 and what the build of v3.2 needs, and makes
 the network namespace of the harness for the time that it runs. Both take the code of
 the first study from the tag of v0.1.0. `connection-table.sh` needs iptables and, as a file,
-the stress-ng of Ubuntu 22.04. With that of Ubuntu 24.04, it also runs the last case. The
+the stress-ng of Ubuntu 22.04. With that of Ubuntu 24.04, it also runs the last case, but
+not on a system as old as Ubuntu 22.04, which lacks the C library for it. The
 loads have a network of their own, and no setting of the host changes. `busy-cores.sh`
 needs only `perf` and stress-ng, and runs on any host whose kernel shows the clock.
 `disk-reads.sh` needs resctrl mounted, one NUMA node for each socket, nothing else

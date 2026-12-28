@@ -113,9 +113,8 @@ to avoid the RCU-unsafe pattern, recovering the full 7-metric coverage.
   legacy-V0 campaign. It uses the same userspace-helper pattern v1.1
   uses, but targets kernel 5.15 GA so the U22 leg of the experiment
   doesn't trip V0's stability cliff. Gated by `variant_kernel_ok` to
-  `5.10 ≤ k < 6.0`; on 6.x v1.1 is the right variant. Not yet
-  validated on a real U22 host -- pending the operator-side smoke
-  test.
+  `5.10 ≤ k < 6.0`; on 6.x v1.1 is the right variant. It is the
+  variant of the first study on Ubuntu 22.04 (817 runs).
 - Cross-environment campaign infrastructure (BENCH_CPUS/BENCH_MEM
   parity knobs, orphan-qemu PID reaping, Kruskal-Wallis + Mann-Whitney
   + Cliff's delta analysis over `aggregate-means.tsv`) is integrated

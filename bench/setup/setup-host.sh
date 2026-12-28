@@ -5,8 +5,9 @@
 # Auto-detects Ubuntu version and installs everything the bench script needs:
 #
 #   Ubuntu 22.04 (legacy / V0 baseline):
-#       * pins HWE 6.5 kernel (latest pre-6.8, still has cqm_rmid for V0,
-#         has full Sapphire Rapids uncore IMC support unlike kernel 5.10)
+#       * pins HWE 6.5 kernel (latest pre-6.8, has full Sapphire Rapids uncore
+#         IMC support unlike kernel 5.10). V0 does not compile on it: cqm_rmid
+#         is gone since 4.14. The study ran V0.2 on 5.15 (setup-host-legacy.sh)
 #       * SystemTap 5.2 + matching debuginfo via the ddebs archive
 #       * intel-cmt-cat (RDT user-space)
 #       * stress-ng / iperf3 / sysstat / perf / numactl / jq for the bench

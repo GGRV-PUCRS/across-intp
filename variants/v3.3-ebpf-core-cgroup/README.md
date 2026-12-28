@@ -108,7 +108,7 @@ contract intact on every environment.
 ## Build
 
 ```sh
-make            # build intp-ebpf-core-cgroup (needs clang, libbpf-dev, bpftool, BTF)
+make            # build intp-ebpf-core-cgroup (needs clang >= 11, libbpf-dev >= 1.0, bpftool, BTF)
 make test-unit  # the calculations and the modules of the loader (no root, no BPF)
 sudo make test  # the profiler on this kernel, with a simulated resctrl
 ```
