@@ -58,6 +58,10 @@ figure changes.
 | `mbw` of the first sample always 0 in v3.x | v3.2 `mbw` means of the SBAC-PAD campaign; the JSA analysis drops the first sample | low by 1.1 % of its value in the solo runs and 2.4 % in HiBench | D34, item 8 |
 | The cache counters of v3.x take one sample per 1,000 events, and the kernel drops the samples over its limit | v3.3 `llcmr` of app11, `membw_est` of app17 and both of app13 on the host (JSA) | app11 reads up to 2.1 times what v2.1 reads, in part because the load has more misses under v3.3 than under v2.1 (D40, D46); the median `membw_est` of app17 is up to 34 % lower than that of v2.1; that of app13 is up to 41 % lower, in part from the load itself, and next to app05 on bare metal it rises in v3.3 and falls in v2.1; the other loads, the KVM guest and the conclusions are unaffected | D35, corrected by D38; fixed by D45 |
 | v2.1 put no task of an Incus container in its monitoring group | v2.1 `mbw` and `llcocc` of the 84 Incus runs of the JSA campaign: 14 rows of `cross-deployment.tsv` and the Incus cells of the C variant in Figures 9, S2 and S4 | reads 0 instead of the target; not a measurement, and not an effect of Incus: v3.3 reads `llcocc` in Incus within 7 points of bare metal. The analysis leaves both metrics out (`provenance/unmeasured-metrics.tsv`) | docs/DECISIONS-container.md C38, F2 in Incus |
+| The harness ran a script of its own next to v0.2 only (`bench/v0-stall-monitor.sh`), and it kept about one CPU busy | the overhead of v0.2 in the SBAC-PAD campaign; no JSA row | nearly all of the extra CPU time and context switches are the script, and more than half of the 4.3 % of throughput on the CPU reference; v2 and v3.2 ran without it | D55, item 1 |
+| v0.2 stops the two loads of the pair `net_v_net` when it attaches | the rows of v0.2 for that pair, and its discrimination index (SBAC-PAD); no JSA row | `netp` reads 5 instead of 99; without the pair, the index is +6.2 points for the cache and +0.6 for the CPU instead of -1.5 and -3.0 | D55, item 3 |
+| The disk of the testbed writes at one of two speeds, and no analysis looked at which | app13 and app14 between the variants of the SBAC-PAD campaign; app13 alone in the JSA campaign | v2 had 2.8 GB/s and v3.2 1.2 GB/s, so a part of the difference in `cpu` (3.4 and 4.0 against 1.5 and 1.6) is the disk; in the JSA, the rise of `blk` next to app05 under v2.1 in Docker (effect size 0.58) is 0.00 among the faster runs | D55, item 5 |
+| `netp` of v3.2 as a percentage of the speed of another interface | v3.2 `netp` of app11b, app12b and `tcp_v_tcp_veth` (SBAC-PAD); no JSA row | reads 19 where v2 reads 96 to 97 | D27, item 3, and D55, item 6 |
 
 The `mbw` factors scale magnitudes and point differences. A per-metric
 correlation and the sign of each delta do not change; a correlation over
@@ -122,6 +126,18 @@ disk and its partitions. `llcocc` does not count what a program reads from a dis
 is a lower bound for app07 of the JSA campaign on bare metal and in Docker, where the
 effect is small, and for app15 of the SBAC-PAD campaign, where its size is not known. No
 published row changes.
+
+Some explanations of the SBAC-PAD paper do not hold, although its values do (D55). v0.2
+does not lose samples because of the polling of its helper or of a full buffer: SystemTap
+skips the probe that answers the read. The 148 stall heartbeats are alarms of the script
+in the table, on the disk loads. And most of the correlations with the reference
+measurements are low because the load hardly changes within a run, not because of what a
+variant can see.
+
+The host of both campaigns ran with turbo, and its clock falls as more CPUs become busy
+(D56). When app05 starts next to a victim of the JSA campaign, the clock falls by 17 to
+21 %, which is a part of what the victim loses on bare metal. No metric of the profilers
+counts it.
 
 ### SBAC-PAD 2026 paper
 
@@ -259,7 +275,7 @@ and the graphical abstract, which are not in the revised manuscript.
 | Table S2, evidence for the reliability levels | [docs/reports/W4-faithfulness-r2.md](docs/reports/W4-faithfulness-r2.md), [docs/reports/portable-faithfulness.md](docs/reports/portable-faithfulness.md) |
 | Table S4, correlation between the conference releases | `bench/analyze-conference-agreement.py` on `aggregate-means.tsv` of the v0.1.0 artifact (DECISIONS.md D36) |
 | Section 6.4.1, and Section S2, items (xvi) and (xvii): one load under both variants | `bench/analyze-variant-pairs.py` on `01-tier-a-cross-deployment/` (DECISIONS.md D35 and D36) |
-| Sections 6.2.3, 6.2.4, 6.3.2, 6.4.2, 7.4 and S2 to S5: numbers of the text that come straight from the archive | `bench/analyze-article-text.py` on the whole archive |
+| Sections 6.2.3, 6.2.4, 6.3.2, 6.4.2, 7.4 and S1 to S5: numbers of the text that come straight from the archive | `bench/analyze-article-text.py` on the whole archive |
 | Section S2, item (xvii), and Section S3: tests on the second host | `bench/analyze-cause-tests.py` on `bench/cause-tests/readings/` (DECISIONS.md D40 and D46) |
 
 Table 1 (comparison with prior systems) is drawn from the literature and has no

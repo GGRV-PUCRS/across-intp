@@ -1013,7 +1013,8 @@ three-tier **realism ladder**, each tier run at the breadth it needs (not the fu
   isolates each metric.
 
 - **Tier B — real-world ecological validity (3 deployment classes, fixed 1 s).** Redis + memtier
-  (latency/scheduling → `schedlat`/`psp`/`idle_preempt` + net; the IADA latency-sensitive narrative)
+  (the campaign ran `redis-benchmark` instead;
+  latency/scheduling → `schedlat`/`psp`/`idle_preempt` + net; the IADA latency-sensitive narrative)
   and a CloudSuite subset (web-search, in-memory-analytics, data-caching → the SOTA interference
   suite the proposal cites). Run on bare + one container + vm-guest (the 3 CLASSES), fixed 1 s,
   full reps → realistic MIXED 15-metric fingerprints. NOT the full 6-env/cadence grid (cadence is

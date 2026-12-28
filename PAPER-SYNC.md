@@ -233,6 +233,18 @@ No figure and no table of results changes. Done after the release:
 No table of results and no conclusion changes. Except for the marks of Figures 5 and
 6, the figures show the same data as before.
 
+## After v0.3.1 (D55, D56)
+
+Both texts still cite v0.3.1. No figure, no table of results and no archived value
+changes.
+
+| Section | Manuscript text | Source |
+|---|---|---|
+| Section 5.1; Section S1 | the harness sets the CPU frequency governor to `performance`, and turbo stays on: on bare metal, the clock is 3.5 GHz with eight busy CPUs and 2.4 GHz with 28 | D56; archive, `metadata.txt` and `groundtruth.tsv`, with `bench/analyze-article-text.py` |
+| Section S4 | the clock falls for all five victims when the aggressor starts, by 17 to 21 %, and per cycle the CPU victim does 20 % fewer operations. It was "21 %" twice, for the CPU victim only | the same |
+| The dissertation, Chapters 4 and 5, Table 10.3, Appendix A.3 | what the watchdog of the harness adds to the overhead of v0.2, why v0.2 and v1.1 lose samples, what the correlations with the references say, and the two speeds of the disk | D55, `bench/analyze-first-study.py`, `stall-monitor` and `link-speed` of `bench/cause-tests/` |
+| The dissertation, Sections 7.3, 9.3 and 10.5, Appendix A.3 | the clock is a part of what each victim loses on the first host, and not on the second, whose deep idle state (C6) is off | D56, and `busy-cores` of `bench/cause-tests/` |
+
 ## Not requiring any `.tex` change
 
 - CV-leakage fix (Phase 2.1): implemented, verified, does not move any number the paper currently cites — no text change forced, though a methods-section footnote noting the grouped-CV check would strengthen the reproducibility claim.

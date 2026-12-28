@@ -1020,10 +1020,10 @@ item 4 states.
    rep mean keeps the late credit as long as the lump stays under the
    cap, so app03, app04, app05, app08 and app09 read within 1.1 points
    of v2 (24.1 to 32.1 against 25 to 33). The cap cut app06 (27.6
-   against 33) and app10 (28.9 against 50). The per-second Pearson r of
-   v3.2 against `/proc/stat` busy time (0.23) does not rise when the v3.2
-   series is averaged over 4 s (0.20), so the cycle does not explain the
-   weak correlation the paper reports. The thread filter above shows in
+   against 33) and app10 (28.9 against 50). (Corrected by D55: this item
+   also said that the cycle does not lower the r of v3.2 against
+   `/proc/stat` busy time. It does, where that time varies.) The thread
+   filter above shows in
    `app12b_udp_veth` (iperf3, one thread per stream): v3.2 reads 0 where
    v2 reads 33.9 and the host was 35.6 % busy. With v2's value in that
    cell, the r of `cpu` between v2 and v3.2 over the 17 applications is
@@ -2709,7 +2709,7 @@ v3.3 after the restart:
 | --- | ---: | ---: | ---: | ---: |
 | the load alone | 313 M/s | 136 M/s | 15.1 k/s | 16.9 k/s |
 | v2.1 | -22 % | -6 % (-13 to +2) | +10 % | +7 % (+4 to +10) |
-| the cache counters of v2.1 alone | -21 % | -3 % (-8 to +1) | +9 % | +8 % (+4 to +13) |
+| the cache counters of v2.1 alone | -21 % | -3 % (-8 to +1) | +9 % | +7 % (+5 to +9) |
 | v3.3 | -9 % | +30 % (+26 to +33) | +1 % | -2 % (-3 to -1) |
 | v3.3 without its sampled events | -3 % | -6 % (-14 to +3) | -3 % | -4 % (-5 to -3) |
 | v3.3 without its network programs | -5 % | +30 % (+21 to +39) | +4 % | +1 % (-1 to +3) |
@@ -3167,3 +3167,221 @@ both texts, where they said "ground truth" and "corridor".
 No number changes in the figures or in the texts. `v0.3.1` (version DOI
 10.5281/zenodo.25686492) supersedes v0.3.0 as the code that both texts cite (D47). The
 data stays the record of v0.2.1.
+
+## D55 - What else ran in the first study, and which of its explanations do not hold (2026-12-28)
+
+Every number that the dissertation takes from the SBAC-PAD paper and from its data was
+computed again, from the files of v0.1.0 and the campaigns behind them. The values of
+the paper are right. Some of its explanations are not, and some of its loads did not run
+as the paper says. The campaign was not repeated. `bench/analyze-first-study.py` prints
+the numbers of items 1 to 5 from the two archives of v0.1.0, and two tests are new in
+`bench/cause-tests/`, on the 2x Xeon Silver 4514Y host.
+
+1. **The harness ran a script next to v0.2, and next to no other variant of the paper.**
+   `bench/v0-stall-monitor.sh` looks for signs that SystemTap is about to stall the host.
+   It went through the kernel log twice in each of its rounds, and started a shell and a
+   `date` for every line. The log had about 8,000 to 8,600 lines. In the overhead runs a
+   round took 24 s, of which the script slept for 5, so it was at work 79 % of the time,
+   on about one CPU.
+   - *CPU time and context switches.* Next to v0.2, the host has 88 s more of CPU time in
+     use on the CPU reference and 85 s on the memory reference, and 1.2 and 1.4 million
+     more context switches. Nearly all of it is the script. In app10, the host is 50.3 %
+     busy while the script sleeps and 52.4 % while it works, and 50.2 % next to v2 on the
+     same system (a run before the study). v1.1 is SystemTap as well and ran without the
+     script. It adds 3 to 4 s and fewer than 100,000 switches.
+   - *Throughput.* The paper gives 4.3 % for the CPU reference, as the cost of the
+     SystemTap bridge. `stall-monitor.sh` runs the same load without any profiler, and
+     stops the script and lets it go on every 3 s. The load is 2.9 % slower while the
+     script works than while it stands still (2.4 to 3.1 % in four runs). At 79 % of the
+     time, that is 2.3 of the 4.3 %. The study itself agrees: next to v0.2, that load
+     loses 4.3 % in the overhead runs, and 3.1 % in the runs of app10 alone, where the
+     script worked 44 % of the time. In the runs before the study, which are not public,
+     it loses 4.1 to 4.5 %, at 67 to 78 %. So more than half of the 4.3 % is the script.
+     For the memory reference, that is not known. In the test it is 1.2 % slower while the
+     script works, but in the study it loses as much at 38 % of the time (1.4 %, app04
+     alone) as at 79 % (1.3 %).
+   - *What stays.* v2 and v3.2 ran without the script. What SystemTap costs on a network
+     load does not come from it either: v1.1 costs as much there as v0.2.
+
+   The script now starts one `date` for each look at the log, and finds the same lines.
+   In the test, it takes 2 to 5 s of CPU time in 50 s instead of 42 to 48 s. Whole runs of
+   the CPU reference are 2.5 to 2.7 % slower next to the script of the study, and within
+   0.2 % of the load alone next to that of now in two runs of three. (In the third, the
+   load itself was busy for 1 % less.) The harness still runs it next to v0 and v0.2.
+
+2. **v0.2 and v1.1 lose a sample when SystemTap skips the probe that answers the read.**
+   The paper explains the 6.4 % that v0.2 loses with the polling of its helper and with a
+   full buffer, and counts 148 stall heartbeats. A sample is read from a procfs file that
+   a probe of the script fills in. SystemTap skips a probe that waits too long for the
+   variables that the probes share (`MAXTRYLOCK`), and then the read returns nothing. On
+   the UDP stream between two namespaces (app12b), v1.1 lacks 84 to 89 of the 90 samples
+   of each run, and reports 87 to 104 skipped probes. Two thirds of the samples that v0.2
+   loses are of app11 and app12. The 148 are alarms of the script of item 1. It takes
+   more than eight processes that wait for a disk as a stall, which is normal for the disk
+   loads: 72 of the alarms are in app15, 71 in the disk pair, 4 in app13 and 1 in app14.
+
+3. **v0.2 stops the two loads of the network pair (`net_v_net`) when it attaches.** In all
+   12 runs, the host is 86 to 90 % busy until then, and almost idle afterwards, but for
+   the script of item 1. `netp` of v0.2 reads 5 % there, and 99 % for one of these loads
+   alone. Without this pair, the discrimination index of v0.2 is +6.2 points for the
+   cache and +0.6 for the CPU, instead of -1.5 and -3.0. Why the loads stop is not known.
+
+4. **Most of the correlations with the references say little about the backends.** The
+   paper gives, for each variant, the mean r of `cpu`, `blk` and `netp` over its runs,
+   and explains the low ones by scope, by saturation, or by traffic that a hook does not
+   see. An r within one run needs a load that changes, and most of these do not.
+   - `cpu`: in most runs, the busy time of the host has a standard deviation of one point
+     or less, and next to v0.2 most of that is the script of item 1. In app01, where it
+     changes most (4.5 points), all three variants reach 0.95 to 0.98. The means are 0.24
+     for v0.2, 0.54 for v2 and 0.23 for v3.2.
+   - `blk`: in app05, app08 and app09, which write in bursts, all three reach 0.80 to
+     0.96. In app13 and app14 the disk is busy all the time. There, v2 and v3.2 have an r
+     of about 0, and v0.2, which reads 99 every second, has none. The means are 0.70 for
+     v0.2, 0.45 for v2 and 0.51 for v3.2.
+   - `netp`: the 0.07 of v0.2 comes from 12 runs, 11 of them of a stream that keeps the
+     metric at 99.
+   - The late credit of D27, item 5, does lower the r of `cpu` in v3.2, which that item
+     denied. In app02, its readings go from 27 to 100 % while the host stays between 60
+     and 67 %. The r is 0.18 with samples of 1 s, 0.63 with means of 4 s and 0.77 with
+     means of 8 s. v2 has 0.94.
+
+5. **The disk of the testbed writes at one of two speeds, in both studies.** Why is not
+   known. Nothing in the harness sets it, and it can change within a run.
+   - *SBAC-PAD.* app13 and app14 write 2.8 GB/s in all 24 runs of v2, and about 1.2 GB/s
+     in all 24 of v3.2 and in 17 of the 24 of v0.2. The disk reference does 2,680
+     operations per second in the session of v2, but for its first two rounds, and about
+     1,030 in that of v3.2, with or without the profiler. The paper explains the spread of
+     this reference by the queue depth. `blk` of v0.2 and v2 reads the same at both
+     speeds. `cpu` does not: v0.2 reads 7 % for app13 at the high one, and 2 to 3 % at the
+     low one.
+   - *JSA.* app13 alone in Docker under v2.1 spends more than half of the time at the low
+     speed in 7 of the 12 runs, and none of it next to app05. The effect size of app05 on
+     its `blk` is 0.58, and 0.00 among the faster runs. On bare metal under v3.3, 8 of
+     the 12 runs alone spend more than a tenth of the time at the low speed, so the disk
+     victim does 1.18 times as much work next to app05 as alone.
+
+6. **`netp` of v3.2 was a percentage of the speed of another interface (D27, item 3).**
+   On the streams between two namespaces (app11b, app12b and the pair), v2 reads 96 to
+   97 % and v3.2 reads 19 %. In `link-speed.sh`, three copies of the v3.2 of that study
+   read such a stream at the same time. With the 10 Gbit/s that the interfaces of the
+   pair report, it reads 19.2 %, which is what their counters say. With 1 Gbit/s, the
+   limit of the pair, it reads 100 %. The copy that found the speed by itself took that
+   of a card that the stream does not use.
+
+7. **Six more statements of the paper that its data do not support.**
+   - *The small discrimination index of v0.2.* The paper explains it with the polling of
+     1 s. All three variants read the occupancy of the cache once per second. v0.2 selects
+     its target by the name of the program, and both loads of a pair are stress-ng, so it
+     reads them together: 86 % in `cpu_v_cache`, where v2 and v3.2 read 2 % for the victim,
+     as they do when it runs alone.
+   - *The size of the index.* The victims of the pairs run fewer workers than the loads
+     alone. The whole fall of `cpu` in v2 is that: 16 % with eight workers, and 50 % with
+     24. About half of the fall of the cache is the choice of the loads for the pairs. The
+     sign of the index holds.
+   - *`mbw` of v2.* The paper says that it comes from resctrl. All 276 files record the
+     memory controllers, which count the whole host, so in a pair it includes the
+     antagonist. D39 changed the variant.
+   - *The four groups of loads.* The paper says that no variant changes them. They were
+     computed on the mean of the three variants. Alone, only v0.2 gives the same four: v2
+     and v3.2 set the loopback loads apart from those between two interfaces, which their
+     `netp` counts and loopback is not.
+   - *The largest metric.* It does not name the target of the load in all 17 loads.
+     `llcocc` is the largest one in app06 to app09, in all three variants.
+   - *A metric that is not available.* v2 prints `--` for it, not a zero.
+
+*What follows.* No published value changes, and no figure. An overhead run has to count
+what the harness starts next to each variant, and not only the variant. A load that is
+compared between variants has to be checked first, with its own count of operations or the
+bytes that the host moved. The dissertation has these explanations instead of those of
+the paper. The JSA article does not use the overhead of the first study, and has item 5
+in its supplement.
+
+*Two numbers of earlier records are corrected.* D27, item 5, says so in its place. In D46,
+the cache counters of v2.1 alone speed the load up by 7 % (+5 to +9) after the restart,
+not by 8 % (+4 to +13).
+
+## D56 - The clock of the processor: what the runs had, what changes it, and an option to hold it (2026-12-28)
+
+The harness sets the CPU frequency governor to `performance` for its runs. This is the
+default since 17 May 2026, just before the first published campaign. The logs of the
+SBAC-PAD campaigns and the metadata of every part of the JSA data have it. Turbo stayed
+on, and no run recorded that. The cycles that the harness counted (`groundtruth.tsv`) show
+what the clock did.
+
+1. **With turbo, the clock falls as more CPUs become busy.** On the host of the campaigns
+   (base clock 2.1 GHz), the median over the runs of the JSA data on bare metal is:
+
+   | Load | busy CPUs | clock |
+   | --- | ---: | ---: |
+   | app17 | 8 | 3.50 GHz |
+   | app01 | 10 | 3.37 GHz |
+   | app05 | 12 | 3.13 GHz |
+   | app10, app11 | 16 | 3.03 and 3.01 GHz |
+   | app01 next to app05 | 18 | 2.80 GHz |
+   | app10 or app11 next to app05 | 28 | 2.39 and 2.40 GHz |
+
+   Between the 12 runs of one case it differs by 1.5 % in the median, app13 left out,
+   which hardly uses the CPU.
+2. **So a part of what each victim loses next to app05 is the clock.** It falls by 17 to
+   21 % for all five. The article says so of the CPU victim. Against the same load alone:
+
+   | Victim | operations per second, v2.1 / v3.3 | clock | operations per cycle |
+   | --- | ---: | ---: | ---: |
+   | app01, cache | 0.38 / 0.37 | -17 / -17 % | 0.45 / 0.45 |
+   | app07, memory | 0.75 / 0.74 | -20 / -21 % | 0.94 / 0.93 |
+   | app10, CPU | 0.63 / 0.63 | -21 / -21 % | 0.79 / 0.80 |
+   | app11, network | 0.56 / 0.60 | -21 / -20 % | 0.71 / 0.75 |
+
+   `bench/analyze-article-text.py` prints both tables from the archive.
+
+   The loss is real for whoever runs the victim, but it does not all come from the cache
+   and the memory. On the 2x Xeon Silver 4514Y host, the clock of these victims does not
+   fall on bare metal when app05 starts (-0.2 % at the lowest), so what they lose there
+   has no such part.
+3. **The clock of that host is steady because its deep idle state is off.** Its processors
+   allow 3.4 GHz with up to 8 active cores in a socket, and 2.6 GHz with all 16. A core at
+   rest counts as active unless it is in a deep idle state, here C6. The firmware does not
+   list C6, so Linux leaves it off. `bench/cause-tests/busy-cores.sh` shows the effect
+   (`busy-cores.tsv`), for the CPU load and for the memory load. As the host is, the clock
+   is 2.6 GHz with one busy core of a socket and with all 16. With C6 switched on for the
+   test, it is 3.4 GHz with one, 3.3 GHz with eight, and 2.6 GHz with 16. With the base
+   clock of 2.0 GHz as the limit, it is 2.0 GHz in all of these cases.
+4. **Heat does not change the clock of that host.** In 8 minutes of the CPU load on all 64
+   CPUs, it is 2.59 GHz in every second, at 73 °C and 133 W per processor at most. In 2
+   minutes of vector operations it is the same. The kernel has counted no thermal event
+   since the start of the host, on 24 December. Without turbo, the CPU load is 23 %
+   slower, as much as the clock, and not steadier.
+5. **The speed of the CPU load there changes with the place of its workers.** In 12 runs
+   with 24 workers on both threads of 24 cores, 16 of one socket and 8 of the other, the
+   clock was 2.59 GHz in every half second, and the speed was not constant. The kernel at
+   times puts more than 8 workers on the 8 cores of the second socket and leaves cores of
+   the first one idle. Each worker too many costs 4.7 % of the speed of the whole load, up
+   to 14 % (r = -0.995 over 378 half seconds). With one thread of each core for the load,
+   three runs are within 0.3 %. The campaigns do not have this case: their host had one
+   socket.
+6. **The tests of `bench/cause-tests/` did not set the governor.** Their readings of 23 to
+   26 December (D40, D44, D46, D51 and D53) come from the default of that host,
+   `schedutil`. It keeps busy CPUs at the same 2.59 GHz. For the network load of D40 and
+   D46 the counts show it: next to v2.1, or to its cache counters alone, the 16 CPUs do
+   0.1 to 0.2 % fewer cycles per second, while the load does 7 to 10 % more operations.
+   Three more rounds with `performance` agree
+   (`cache-misses-performance-governor.tsv`): 6 and 7 % more operations, with 0.1 % fewer
+   cycles. The changes in the cache misses lie between those of D40 and D46, and so do
+   the misses of the load alone.
+
+*Decision.*
+- Turbo stays on by default, so that new runs can be compared with the published ones, and
+  because servers run like that.
+- `INTP_BENCH_CPU_MAX_KHZ` holds the clock. A limit that the processor keeps with all CPUs
+  busy, such as its base clock, makes the clock of a load the same alone and next to an
+  aggressor. It is the mode for a comparison that has to tell the cache and the memory from
+  the clock. `busy-cores.sh` shows whether a host needs one. That of item 3 does not, as
+  long as C6 stays off. The harness puts the old limit back at the end, and ends the run if
+  the host does not take it.
+- `metadata.txt` now has the state of turbo (`cpu_turbo`), the deepest idle state that is
+  on (`cpu_deepest_idle`), the limit (`cpu_max_khz`), and how many slowdowns because of
+  heat the CPUs counted during the runs (`cpu_throttle_events`). The harness warns when
+  that is not zero.
+- A preflight check that ended a run left the governor at `performance`. It is now put back.
+- The tests of `bench/cause-tests/` set the governor as the harness does (`clock.sh`), and
+  `stall-monitor.sh` gives each worker of the load a core.
