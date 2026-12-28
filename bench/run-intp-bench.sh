@@ -852,7 +852,9 @@ deepest_idle() {
 # CPU counts for itself, so one event of the whole package counts many times.
 # Unknown where the kernel does not count it (AMD, VMs).
 throttle_events() {
-    cat /sys/devices/system/cpu/cpu[0-9]*/thermal_throttle/{core,package}_throttle_count 2>/dev/null |
+    # a virtual machine, or a processor of another maker, has no such files, and
+    # the error of cat would end the harness under pipefail (D58)
+    { cat /sys/devices/system/cpu/cpu[0-9]*/thermal_throttle/{core,package}_throttle_count 2>/dev/null || true; } |
         awk '{ n += $1 } END { print NR ? n : "unknown" }'
 }
 
