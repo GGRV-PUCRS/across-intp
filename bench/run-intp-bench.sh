@@ -956,6 +956,7 @@ write_metadata() {
         echo "host_top_cpu=${HOST_TOP_CPU}"
         echo "host_disk=${HOST_DISK}"
         echo "host_disk_util_pct=${HOST_DISK_UTIL}"
+        echo "connection_table_max=$(cat /proc/sys/net/netfilter/nf_conntrack_max 2>/dev/null || echo "not in use")"
         echo "stages=$STAGES_CSV"
         echo "variants=$VARIANTS_CSV"
         echo "envs=$ENVS_CSV"
@@ -1959,6 +1960,29 @@ preflight_swap() {
     if [ "$have" -lt "$want" ]; then
         warn "host swap ($(numfmt --to=iec "$have")) is smaller than the per-tenant swap limit ($BENCH_MEM): engines behave alike only until it fills; a memory-bound workload that outgrows memory plus swap reads differently per engine (C43)"
     fi
+}
+
+# The kernel keeps an entry for every connection, also for two minutes after it
+# is closed, when something on the host asks for it, as Docker does. When this
+# table is full, the kernel drops new connections, and a load that needs them
+# stands still without an error (D57). stress-ng 0.13.12, of Ubuntu 22.04, opens
+# a connection for every round of messages, from 14,116 source ports. The two
+# loads of net_v_net have 24 ports, so up to 338,784 entries; most hosts have
+# 262,144. stress-ng 0.17.06 uses a connection for thousands of rounds.
+preflight_connection_table() {
+    local max version
+    max=$(cat /proc/sys/net/netfilter/nf_conntrack_max 2>/dev/null) || return 0
+    stage_enabled pairwise && [[ " ${PAIRWISE[*]}" == *" net_v_net|"* ]] && workload_selected net_v_net || return 0
+    [ "$max" -lt 338784 ] || return 0
+    version=$(stress-ng --version 2>/dev/null | awk 'NR == 1 { sub(/,$/, "", $3); print $3 }')
+    [ "$(printf '%s\n0.17.06\n' "$version" | sort -V | awk 'NR == 1')" != 0.17.06 ] || return 0
+    warn "the kernel tracks up to $max connections, and with stress-ng ${version:-(unknown)} the loads of net_v_net can fill this table and stand still (D57). To avoid it: sysctl -w net.netfilter.nf_conntrack_max=1048576"
+}
+
+# The last message of the kernel about a full table, with its time: a run during
+# which it changes had one. Nothing when there is none.
+_connection_table_message() {
+    dmesg 2>/dev/null | awk '/nf_conntrack: table full/ { l = $0 } END { print l }'
 }
 
 # preflight_idle: is the host quiet before the campaign? Two seconds of
@@ -4631,6 +4655,9 @@ run_one() {
     export CURRENT_CONTAINER_NAME="$cname"
     export RUN_OUTDIR="$outdir"
 
+    local _table_message="" _table_now=""
+    [ "$DRY_RUN" -eq 1 ] || _table_message=$(_connection_table_message)
+
     local wl_pid
     wl_pid=$(launch_workload "$env" "$wl_log" "$total" "$wl_args" "$cname" 2>&1 | tail -1 || echo 0)
     # Harden against multi-line/non-numeric launcher tails (seen as "0\n0" on a
@@ -4735,6 +4762,12 @@ run_one() {
     start_groundtruth "$outdir" "$duration" "$wl_pid"
     run_profiler "$variant" "$prof" "$duration" "$wl_pid" "$wl_cgroup" || true
     stop_groundtruth "$outdir"
+
+    [ "$DRY_RUN" -eq 1 ] || _table_now=$(_connection_table_message)
+    if [ -n "$_table_now" ] && [ "$_table_now" != "$_table_message" ]; then
+        warn "$env/$variant/$stage/$wl_id rep=$rep: the connection table of the kernel was full, and it dropped new connections. A load that needs them stood still (D57); repeat the run with a larger net.netfilter.nf_conntrack_max"
+        notes="${notes:+$notes;}connection_table_full"
+    fi
 
     # The profilers resolve a container's cgroup from its PID themselves, after
     # target_scope was set above; take the scope they actually used from the
@@ -5357,6 +5390,7 @@ main() {
     prepare_output_dir
     preflight_workdir
     preflight_swap
+    preflight_connection_table
     preflight_idle
     write_metadata
     preflight_mem_bw_ceiling
