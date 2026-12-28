@@ -272,7 +272,10 @@ void perfev_set_advance(struct perfev_set *s)
     s->cpu_base = s->cpu_now;
 }
 
-static int add_up(const struct perfev_set *s, double interval, double *events)
+/* clocks: count the time (ns) of the cgroup on the CPU of each counter, or
+ * NULL. */
+static int add_up(const struct perfev_set *s, const struct perfev_set *clocks,
+                  double interval, double *events)
 {
     double sum = 0.0, untimed = 0.0;
     double enabled = 0.0, running = 0.0, counted = 0.0;
@@ -284,11 +287,20 @@ static int add_up(const struct perfev_set *s, double interval, double *events)
         double n = scale * since(c->now.value, c->base.value);
         double on = scale * since(c->now.enabled, c->base.enabled);
         double ran = scale * since(c->now.running, c->base.running);
+        bool timed = on > 0.0;
 
         /* Since Linux 6.12, the counter of a cgroup on a CPU that is
          * busy with it counts at once, but its times stand still until
-         * a task of another cgroup runs there. */
-        if (on <= 0.0) {
+         * a task of another cgroup runs there. They can then start with
+         * the time since the boot of the machine. */
+        if (clocks) {
+            const struct perfev_counter *k = &clocks->v[i];
+
+            on = scale * since(k->now.value, k->base.value);
+            timed = on > 0.0 && (ran > 0.0 || n <= 0.0) &&
+                    ran <= 1.01 * on + 1e7;
+        }
+        if (!timed) {
             untimed += n;
             continue;
         }
@@ -306,15 +318,24 @@ static int add_up(const struct perfev_set *s, double interval, double *events)
 
 int perfev_set_read(struct perfev_set *s, double interval, double *events)
 {
-    return read_counters(s, NULL) != 0 ? -1 : add_up(s, interval, events);
+    return read_counters(s, NULL) != 0 ? -1
+                                       : add_up(s, NULL, interval, events);
+}
+
+int perfev_clocked_read(struct perfev_set *clocks, struct perfev_set *s,
+                        double interval, double *events)
+{
+    return read_counters(clocks, s) != 0 ? -1
+                                         : add_up(s, clocks, interval, events);
 }
 
 int perfev_pair_read(struct perfev_set *loads, struct perfev_set *misses,
                      double *n_loads, double *n_misses)
 {
-    if (read_counters(loads, misses) != 0 || add_up(loads, 0, n_loads) != 0)
+    if (read_counters(loads, misses) != 0 ||
+        add_up(loads, NULL, 0, n_loads) != 0)
         return -1;
-    return add_up(misses, 0, n_misses);
+    return add_up(misses, NULL, 0, n_misses);
 }
 
 /* The CPUs that are online, as the kernel lists them, or NULL. The caller
@@ -536,6 +557,29 @@ int perfev_open_llc_cache_cgroup(int cgroup_fd, int cpu, int *fd_loads,
         return -1;
     }
     return PERFEV_LLC_ARCH;
+}
+
+int perfev_open_llc_misses_cgroup(int cgroup_fd, int cpu, int *fd_clock,
+                                  int *fd_misses)
+{
+    int loads = -1;
+    int family = perfev_open_llc_cache_cgroup(cgroup_fd, cpu, &loads,
+                                              fd_misses);
+
+    *fd_clock = -1;
+    if (family < 0) return -1;
+    perfev_close(loads);
+    *fd_clock = perfev_open_cgroup_one(PERF_TYPE_SOFTWARE,
+                                       PERF_COUNT_SW_CPU_CLOCK, cgroup_fd, cpu);
+    if (*fd_clock < 0) {
+        int saved = errno;
+
+        close(*fd_misses);
+        *fd_misses = -1;
+        errno = saved;
+        return -1;
+    }
+    return family;
 }
 
 /* Highest CPU id accepted in a CPU list; the kernel's NR_CPUS limit is

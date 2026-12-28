@@ -89,6 +89,13 @@ int perfev_pair_start(struct perfev_set *loads, struct perfev_set *misses);
 int perfev_pair_read(struct perfev_set *loads, struct perfev_set *misses,
                      double *n_loads, double *n_misses);
 
+/* As perfev_set_read(), for counters of a cgroup, each with a clock that says
+ * for how long (ns) a task of the cgroup was on its CPU. `enabled` does not:
+ * the kernel can go on with it on a CPU that the cgroup has left, most of all
+ * while another program reads counters of the cgroup (D59). */
+int perfev_clocked_read(struct perfev_set *clocks, struct perfev_set *s,
+                        double interval, double *events);
+
 /* Make the last reading the baseline. */
 void perfev_set_advance(struct perfev_set *s);
 
@@ -156,7 +163,12 @@ int perfev_target_threads(const pid_t *pids, int n_pids, pid_t **tids_out);
 int perfev_open_llc_cache_cgroup(int cgroup_fd, int cpu, int *fd_loads,
                                  int *fd_misses);
 
-/* One of the two above, or another one that opens such a pair. */
+/* The misses alone, with a clock for perfev_clocked_read() in the place of the
+ * loads. */
+int perfev_open_llc_misses_cgroup(int cgroup_fd, int cpu, int *fd_clock,
+                                  int *fd_misses);
+
+/* One of those above, or another one that opens such a pair. */
 typedef int (*perfev_open_fn)(pid_t pid, int cpu, int *fd_loads,
                               int *fd_misses);
 

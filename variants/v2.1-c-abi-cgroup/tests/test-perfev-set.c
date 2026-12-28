@@ -31,7 +31,7 @@
 
 #define N 3
 
-static int wr[N + 1]; /* the writing ends of the pipes */
+static int wr[2 * N]; /* the writing ends of the pipes */
 
 static void count(int i, uint64_t value, uint64_t enabled, uint64_t running)
 {
@@ -521,6 +521,122 @@ static void test_pair(void)
     perfev_set_free(&misses);
 }
 
+/* The counters of a cgroup, each with a clock of the time that the cgroup was
+ * on its CPU. The clocks have the pipes from N on. */
+static void clocked(double want, struct perfev_set *clocks,
+                    struct perfev_set *s)
+{
+    double v = -1;
+
+    if (perfev_clocked_read(clocks, s, 0, &v) != 0)
+        v = -1;
+    else {
+        perfev_set_advance(clocks);
+        perfev_set_advance(s);
+    }
+    if (!(fabs(v - want) < 1e-6))
+        INTP_FAIL_("reads %g, not %g", v, want);
+}
+
+static void test_clocked(void)
+{
+    const uint64_t boot = 1000000000000;
+    struct perfev_set clocks, s;
+
+    INTP_EXPECT_EQ(perfev_set_alloc(&clocks, N), 0);
+    INTP_EXPECT_EQ(perfev_set_alloc(&s, N), 0);
+    for (int i = 0; i < 2 * N; i++) {
+        int p[2];
+
+        INTP_EXPECT_EQ(pipe2(p, O_NONBLOCK | O_CLOEXEC), 0);
+        (i < N ? &s : &clocks)->v[i % N].fd = p[0];
+        wr[i] = p[1];
+        count(i, 0, 0, 0);
+    }
+    INTP_EXPECT_EQ(perfev_pair_start(&clocks, &s), 0);
+
+    /* The whole time on the PMU, half of it, and a CPU that the cgroup has
+     * left, where the kernel goes on with the time of the counter. */
+    count(0, 10, 100, 100);
+    count(1, 10, 100, 50);
+    count(2, 0, 100, 0);
+    count(N, 100, 0, 0);
+    count(N + 1, 100, 0, 0);
+    count(N + 2, 0, 0, 0);
+    clocked(10 + 20, &clocks, &s);
+
+    /* It ran there, and the counter had no turn: as many events as in the
+     * time of the others. */
+    count(0, 20, 200, 200);
+    count(1, 15, 200, 100);
+    count(2, 0, 200, 0);
+    count(N, 200, 0, 0);
+    count(N + 1, 200, 0, 0);
+    count(N + 2, 100, 0, 0);
+    clocked((10 + 10) * 1.5, &clocks, &s);
+
+    /* The time of the second one began long before the sample. */
+    count(0, 30, 300, 300);
+    count(1, 25, 200 + boot, 150);
+    count(2, 0, 200, 0);
+    count(N, 300, 0, 0);
+    count(N + 1, 300, 0, 0);
+    count(N + 2, 100, 0, 0);
+    clocked(10 + 20, &clocks, &s);
+
+    /* The third one counts while its times stand still, and then they start
+     * with the time since the boot of the machine. */
+    count(0, 35, 400, 350);
+    count(1, 25, 200 + boot, 150);
+    count(2, 3, 200, 0);
+    count(N, 400, 0, 0);
+    count(N + 1, 300, 0, 0);
+    count(N + 2, 200, 0, 0);
+    clocked((5 + 3) * 2, &clocks, &s);
+    count(0, 45, 500, 450);
+    count(1, 25, 200 + boot, 150);
+    count(2, 7, 300 + boot, 100 + boot);
+    count(N, 500, 0, 0);
+    count(N + 1, 300, 0, 0);
+    count(N + 2, 300, 0, 0);
+    clocked(10 + 4, &clocks, &s);
+
+    /* No turn for any of them is not a 0. Nothing ran is one. */
+    count(0, 45, 600, 450);
+    count(1, 25, 200 + boot, 150);
+    count(2, 7, 300 + boot, 100 + boot);
+    count(N, 600, 0, 0);
+    count(N + 1, 300, 0, 0);
+    count(N + 2, 300, 0, 0);
+    clocked(-1, &clocks, &s);
+    count(0, 55, 700, 550);
+    count(1, 25, 200 + boot, 150);
+    count(2, 7, 300 + boot, 100 + boot);
+    count(N, 700, 0, 0);
+    count(N + 1, 300, 0, 0);
+    count(N + 2, 300, 0, 0);
+    clocked(20, &clocks, &s);
+    count(0, 55, 900, 550);
+    count(1, 25, 400 + boot, 150);
+    count(2, 7, 500 + boot, 100 + boot);
+    count(N, 700, 0, 0);
+    count(N + 1, 300, 0, 0);
+    count(N + 2, 300, 0, 0);
+    clocked(0, &clocks, &s);
+
+    /* There is no value without one of the clocks. */
+    count(0, 65, 1000, 650);
+    count(1, 25, 400 + boot, 150);
+    count(2, 7, 500 + boot, 100 + boot);
+    count(N, 800, 0, 0);
+    count(N + 1, 300, 0, 0);
+    clocked(-1, &clocks, &s);
+    for (int i = 0; i < 2 * N; i++)
+        close(wr[i]);
+    perfev_set_free(&clocks);
+    perfev_set_free(&s);
+}
+
 /* intp lost its CPU for a second before it read the second counter for the
  * baseline: its events are those of a shorter time. */
 static void test_interval(void)
@@ -773,6 +889,7 @@ int main(void)
     }
     test_read();
     test_pair();
+    test_clocked();
     test_interval();
     test_open_threads();
     test_open_clocks();

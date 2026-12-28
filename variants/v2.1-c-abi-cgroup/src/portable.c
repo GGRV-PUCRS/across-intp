@@ -1097,6 +1097,7 @@ metric_t *metric_steal(void) { return &steal_m; }
 
 static struct {
     struct perfev_set misses;
+    struct perfev_set clocks; /* of a cgroup, for its misses */
     int valid;
     bool generic; /* not the events of the last-level cache */
     const char *bid;
@@ -1104,25 +1105,27 @@ static struct {
 
 static void mb_cleanup(void)
 {
+    perfev_set_free(&mb.clocks);
     perfev_set_free(&mb.misses);
     memset(&mb, 0, sizeof(mb));
 }
 
-/* Take the baseline of the counters that were opened with the result rc. The
+/* Take the baseline of the counters that were opened with this result. The
  * generic misses are those of the last-level cache on Intel, but of the L1 on
  * ARM. */
-static int mb_start(const char *bid, int rc)
+static int mb_start(const char *bid, int family)
 {
-    if (rc == PERFEV_LLC_ARCH && detect_cached()->vendor != VENDOR_INTEL) {
+    if (family == PERFEV_LLC_ARCH && detect_cached()->vendor != VENDOR_INTEL) {
         errno = EOPNOTSUPP;
-        rc = -1;
+        family = -1;
     }
-    if (rc < 0 || perfev_set_start(&mb.misses) != 0) {
+    if (family < 0 || (mb.clocks.v ? perfev_pair_start(&mb.clocks, &mb.misses)
+                                   : perfev_set_start(&mb.misses)) != 0) {
         mb_cleanup();
         return -1;
     }
     mb.bid = bid;
-    mb.generic = rc == PERFEV_LLC_ARCH;
+    mb.generic = family == PERFEV_LLC_ARCH;
     mb.valid = 1;
     return 0;
 }
@@ -1162,7 +1165,7 @@ static int mb_cg_init(void)
 
     if (cgfd < 0) return -1;
 
-    int rc = perfev_open_cpus(cgfd, perfev_open_llc_cache_cgroup, NULL,
+    int rc = perfev_open_cpus(cgfd, perfev_open_llc_misses_cgroup, &mb.clocks,
                               &mb.misses);
 
     close(cgfd);
@@ -1193,10 +1196,13 @@ static int mb_read(metric_sample_t *out, double iv)
 
     if (!mb.valid || iv <= 0.0) return -1;
 
-    int rc = perfev_set_read(&mb.misses, iv, &misses);
+    int rc = mb.clocks.v ? perfev_clocked_read(&mb.clocks, &mb.misses, iv,
+                                               &misses)
+                         : perfev_set_read(&mb.misses, iv, &misses);
 
     if (perfev_set_outdated(&mb.misses)) return METRIC_REOPEN;
     if (rc != 0) return -1;
+    perfev_set_advance(&mb.clocks);
     perfev_set_advance(&mb.misses);
     /* MB/s, NOT a percentage */
     out->value = misses * CACHELINE_BYTES / iv / 1.0e6;

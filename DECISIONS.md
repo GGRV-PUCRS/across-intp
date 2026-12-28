@@ -3593,3 +3593,53 @@ v1 need the debug symbols of the kernel, which were there only for 5.15. The tes
 2, 4 and 6 are short and ran once.
 
 *Effect on the archives:* none.
+
+## D59 - `membw_est` of a cgroup goes by a clock, and intp is synced with v0.3.1 (2026-12-28)
+
+`membw_est` of a cgroup could be far too high in v2.1 and v3.3, without a warning. Only
+v0.3.0 and v0.3.1 have the defect, since D45 made the counters go by their time. `intp`
+0.12.0 has it too. It was found there, and the correction is the one of `intp` 0.13.0.
+
+**The cause.** When there are more events than counters, the kernel lets the events take
+turns, and tells for how long each one was enabled and for how long it really counted. The
+variants divide one by the other to estimate what a counter missed. For the counters of a
+cgroup, the first time should stand still while the cgroup is not on the CPU. But the kernel
+can go on with it on a CPU that the cgroup has left. The variants then took a time in which
+nothing ran for one in which the counter waited for its turn, and estimated misses that
+never happened. When the kernel does this is not known: a program that only watches those
+times did not see it. `llcmr` is a ratio of two counts with the same error, and is right.
+
+**The correction.** A software clock of the kernel, opened for the same cgroup on each CPU,
+says for how long the cgroup ran there, and takes the place of the first time. In v3.3 this
+takes one more counter for each CPU, as in v2.1, and only with `--portable-metrics`. Where
+the clock cannot be opened, `membw_est` has no value and `llcmr` goes on. The counters of
+the whole host and of processes do not have the defect and stay as they were.
+
+**What was measured.** Six threads that read 64 MB each at random, on the 2x Xeon Silver
+4514Y host (kernel 7.3.8), four samples of 1 s each, in GB/s. The misses of the whole host,
+which has no other load, are the reference: 2.9 to 3.0.
+
+| What else counts the cgroup | v2.1, v0.3.1 | v3.3, v0.3.1 | both, now |
+| --- | --- | --- | --- |
+| nothing | 29.52, 3.49, 3.49, 3.49 | 2.99, 2.99, 4.48, 3.49 | 2.99 in all |
+| `perf stat -I 100 -G`, one event | 3.49 in all | 3.49, 2.99, 2.98, 2.99 | 2.97 to 2.99 |
+| the same with two events, so that they take turns | 9.11 to 9.81 | 9.11 to 9.80 | 2.97 to 2.98 |
+
+How often it happens changes from run to run. With 16 threads that work for 5 ms and sleep
+for 45 ms, `main` of `intp` read 1.6 times the right value alone, and 19 times next to
+`perf stat` with two events.
+
+**The published data.** Not affected. The campaigns ran v0.2.0, whose v2.1 did not scale its
+counts and whose v3.3 sampled the events (D38). The readings of `bench/cause-tests/` that
+came from the later code do not show it: next to the misses of the socket, `membw_est` of the
+versions that scale is the same as that of v0.2.8, or lower. Where these tests count a cgroup
+with `perf stat`, which divides the same two times, the events never had to wait.
+
+**In step with `intp`.** `intp` 0.13.0 moves its pin from v0.2.6 to v0.3.1 (its ADR-0022).
+Without comments, layout and names, the code of both that reads the counters and makes the
+values from them is the same, this correction included. The BPF programs of v3.3 and of
+`intp` are identical.
+
+**Tests.** `test-perfev-set` (v2.1) has counters whose time goes on without the cgroup, and
+`test-hardware` (v3, v3.2 and v3.3) checks which reading takes the clock. Both fail without
+the correction.
