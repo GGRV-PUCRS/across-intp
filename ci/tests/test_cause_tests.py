@@ -1,5 +1,5 @@
 """bench/cause-tests: the archived readings give the numbers that the texts
-quote (DECISIONS.md D40, D43, D44, D46, D51, D53, D55 and D56), and the helper reads
+quote (DECISIONS.md D40, D43, D44, D46, D51, D53, D55, D56 and D57), and the helper reads
 what the tools write."""
 from __future__ import annotations
 
@@ -130,6 +130,22 @@ def test_v3_2_divided_by_the_speed_of_one_interface(tables):
     # what the counters of the interfaces say, where that is less than 100 %
     for run in (("tcp", "pair"), ("udp", "found"), ("udp", "pair"), ("udp", "limit")):
         assert read[run] == pytest.approx(counted[run], rel=0.01)
+
+
+def test_the_network_pair_stands_still_when_the_table_is_full(tables):
+    """The kernel takes its end of a connection from 14,116 port numbers, so the number of
+    ports that the loads listen on says how many entries they can leave (D57, item 2)."""
+    size, numbers = 262_144, 14_116
+    t = _table(tables, "Network pair without a profiler")
+    kept, full, busy, after, still = map(_per_run, t["pair / 0.13.12 / 262,144"])
+    assert kept == [size] * 3 and full == [21] * 3
+    assert min(busy) > 63 and max(after) < 1.5 and still == [97] * 3
+    for case, least in (("pair-not-kept / 0.13.12", 64), ("one / 0.13.12", 42), ("pair-later / 0.17.06", 67)):
+        cells = t[f"{case} / 262,144"]
+        assert min(_per_run(cells[2])) > least and cells[1] == cells[3] == cells[4] == "--"
+    one = _per_run(t["one / 0.13.12 / 262,144"][0])
+    assert 0.99 * 16 * numbers < min(one) and max(one) <= 16 * numbers < size < 24 * numbers
+    assert max(_per_run(t["pair-later / 0.17.06 / 262,144"][0])) < 400
 
 
 def test_the_clock_falls_with_the_busy_cores_only_where_the_others_rest_deep(tables):
