@@ -15,7 +15,7 @@ archives. It needs Python 3 with `pip install -r bench/plot/requirements.txt`, a
 takes about a minute. From an empty directory:
 
 ```bash
-git clone --branch v0.3.1 https://github.com/GGRV-PUCRS/across-intp.git
+git clone --branch v0.3.2 https://github.com/GGRV-PUCRS/across-intp.git
 mkdir sbac-data jsa-data
 curl -L https://github.com/GGRV-PUCRS/across-intp/releases/download/v0.1.0/across-intp-sbac-results-v0.1.0.tar.gz | tar xz -C sbac-data
 curl -L https://zenodo.org/records/23071202/files/IntP-JSA-complete-data-20260918.tar.xz | tar xJ -C jsa-data

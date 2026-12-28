@@ -22,9 +22,9 @@ abstract: >
   unchanged from v0.2.0. Release 0.2.2 rescales the banked v3.3 memory-bandwidth
   cells onto the audited ceiling in the analysis, renders the JSA figures in
   the revised manuscript's vocabulary, and adds an opt-in cgroup CPU
-  normalization; campaign data unchanged. Releases 0.2.3 to 0.3.1 correct
+  normalization; campaign data unchanged. Releases 0.2.3 to 0.3.2 correct
   defects found after publication in the code and in the analysis; release
-  0.3.1, the code the JSA article cites, has the tests that its supplement
+  0.3.2, the code the JSA article cites, has the tests that its supplement
   quotes, and renders its figures without the excluded Incus runs, without the
   two metrics that v2.1 did not measure in Incus, and with the guest
   LLC-occupancy estimate rebuilt from the archived miss ratio. Nothing is
@@ -36,7 +36,7 @@ authors:
     email: "andre.santos01@edu.pucrs.br"
     orcid: "https://orcid.org/0000-0002-1639-3238"
 repository-code: "https://github.com/GGRV-PUCRS/across-intp"
-doi: "10.5281/zenodo.25686492"
+doi: "10.5281/zenodo.21959350"
 identifiers:
   - type: doi
     value: "10.5281/zenodo.24507470"
@@ -67,10 +67,10 @@ identifiers:
     description: "Version DOI of release v0.3.0: the corrections of intp 0.12.0 in six variants, and tests for the causes of unexpected readings (D39 to D46)"
   - type: doi
     value: "10.5281/zenodo.25686492"
-    description: "Version DOI of release v0.3.1, the code the JSA article cites: one command for the figures of each text, and corrections to six variants (D48 to D54)"
+    description: "Version DOI of release v0.3.1: one command for the figures of each text, and corrections to six variants (D48 to D54)"
   - type: doi
     value: "10.5281/zenodo.21959350"
-    description: "Concept DOI: resolves to the latest release"
+    description: "Concept DOI: resolves to the latest release and lists the version DOI of each, also that of v0.3.2, the code the JSA article cites (D55 to D60)"
 license: MIT
 type: software
 keywords:
@@ -82,8 +82,8 @@ keywords:
   - eBPF
   - performance monitoring
   - cloud computing
-version: "0.3.1"
-date-released: "2026-12-27"
+version: "0.3.2"
+date-released: "2026-12-28"
 preferred-citation:
   type: conference-paper
   title: "Cross-Application Interference Profiling in Consolidated Cloud Servers: Improving Portability, Overhead and Fidelity in IntP"

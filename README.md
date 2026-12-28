@@ -2,7 +2,7 @@
 
 [![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.21959350.svg)](https://doi.org/10.5281/zenodo.21959350)
 
-## JSA artifact (release v0.3.1)
+## JSA artifact (release v0.3.2)
 
 This repository is the artifact of the JSA article *Interference Profiling in
 Containers and Virtual Machines with IntP*. Everything a reader needs to check
@@ -13,9 +13,9 @@ repository as a whole.
 
 | You are citing | Identifier |
 | --- | --- |
-| The JSA article's code | **Version DOI [10.5281/zenodo.25686492](https://doi.org/10.5281/zenodo.25686492)**, the record of release [`v0.3.1`](https://github.com/GGRV-PUCRS/across-intp/releases/tag/v0.3.1). The release has the tests that the supplement quotes ([bench/cause-tests/](bench/cause-tests/README.md)) and renders the figures as the article has them: without the 15 excluded Incus runs (C42), without the two metrics that v2.1 did not measure in Incus (C38) and with the guest `llcocc` rebuilt from the archived `llcmr` (D31). `render-jsa-paper-figures.sh --all-runs --raw-llcocc --raw-unmeasured` takes the data as they were before the three, except the two `netp` panels of Figure S2 (D32) |
+| The JSA article's code | Release [`v0.3.2`](https://github.com/GGRV-PUCRS/across-intp/releases/tag/v0.3.2). Zenodo gives a release its version DOI when it is published, so the files of the release cannot name it: it is in the list of versions of the [concept DOI](https://doi.org/10.5281/zenodo.21959350) and in this file on the `main` branch. The release has the tests that the supplement quotes ([bench/cause-tests/](bench/cause-tests/README.md)) and renders the figures as the article has them: without the 15 excluded Incus runs (C42), without the two metrics that v2.1 did not measure in Incus (C38) and with the guest `llcocc` rebuilt from the archived `llcmr` (D31). `render-jsa-paper-figures.sh --all-runs --raw-llcocc --raw-unmeasured` takes the data as they were before the three, except the two `netp` panels of Figure S2 (D32) |
 | The JSA article's data | **Version DOI [10.5281/zenodo.23071202](https://doi.org/10.5281/zenodo.23071202)**, the record of release [`v0.2.1`](https://github.com/GGRV-PUCRS/across-intp/releases/tag/v0.2.1), which holds the data files; no later release changes them |
-| Earlier code releases | v0.2.2 ([10.5281/zenodo.24507470](https://doi.org/10.5281/zenodo.24507470)) is the code of the figures before the [defects found after publication](#defects-found-after-publication) were corrected; v0.2.3 ([10.5281/zenodo.25133106](https://doi.org/10.5281/zenodo.25133106)), v0.2.4 ([10.5281/zenodo.25195982](https://doi.org/10.5281/zenodo.25195982)), v0.2.5 ([10.5281/zenodo.25199861](https://doi.org/10.5281/zenodo.25199861)), v0.2.6 ([10.5281/zenodo.25205568](https://doi.org/10.5281/zenodo.25205568)), v0.2.7 ([10.5281/zenodo.25218281](https://doi.org/10.5281/zenodo.25218281)), v0.2.8 ([10.5281/zenodo.25579627](https://doi.org/10.5281/zenodo.25579627)) and v0.3.0 ([10.5281/zenodo.25617184](https://doi.org/10.5281/zenodo.25617184)) carry those corrections in steps (see [Releases](#releases)) |
+| Earlier code releases | v0.2.2 ([10.5281/zenodo.24507470](https://doi.org/10.5281/zenodo.24507470)) is the code of the figures before the [defects found after publication](#defects-found-after-publication) were corrected; v0.2.3 ([10.5281/zenodo.25133106](https://doi.org/10.5281/zenodo.25133106)), v0.2.4 ([10.5281/zenodo.25195982](https://doi.org/10.5281/zenodo.25195982)), v0.2.5 ([10.5281/zenodo.25199861](https://doi.org/10.5281/zenodo.25199861)), v0.2.6 ([10.5281/zenodo.25205568](https://doi.org/10.5281/zenodo.25205568)), v0.2.7 ([10.5281/zenodo.25218281](https://doi.org/10.5281/zenodo.25218281)), v0.2.8 ([10.5281/zenodo.25579627](https://doi.org/10.5281/zenodo.25579627)), v0.3.0 ([10.5281/zenodo.25617184](https://doi.org/10.5281/zenodo.25617184)) and v0.3.1 ([10.5281/zenodo.25686492](https://doi.org/10.5281/zenodo.25686492)) carry those corrections in steps (see [Releases](#releases)) |
 | The latest release, whatever it is | Concept DOI [10.5281/zenodo.21959350](https://doi.org/10.5281/zenodo.21959350) (the badge above); it moves with every release, so do not use it to cite the JSA results |
 | The SBAC-PAD 2026 paper and its artifact | Paper: **DOI [10.1109/SBAC-PAD70266.2026.00014](https://doi.org/10.1109/SBAC-PAD70266.2026.00014)** (full citation in [SBAC-PAD 2026 paper](#sbac-pad-2026-paper)). Artifact: release [`v0.1.0`](https://github.com/GGRV-PUCRS/across-intp/releases/tag/v0.1.0). It predates the Zenodo integration and has no version DOI; cite it by its tag, never by the concept DOI |
 
@@ -27,11 +27,11 @@ v3.3 `mbw` cells onto the audited memory-bandwidth ceiling in the analysis
 (docs/DECISIONS-container.md C39), which corrects the v3.3 victim `mbw` of
 Figures 5 and 6; renders every figure in the revised manuscript's vocabulary
 (DECISIONS.md D22); and adds the opt-in `--cpu-norm cgroup` to v2.1 and v3.3
-(C40), which no figure uses. Releases v0.2.3 to v0.3.1 re-measure nothing
+(C40), which no figure uses. Releases v0.2.3 to v0.3.2 re-measure nothing
 either: they correct the defects below in the code and in the analysis.
-v0.3.1, the release the article cites, renders its figures from the same data as
-v0.2.8 and v0.3.0. It corrects the marks of significance in Figures 5 and 6 (D52)
-and draws Figures 3 and S4 in a clearer way (D54).
+v0.3.2, the release the article cites, draws the same figures as v0.3.1, from the
+same data as v0.2.8 and v0.3.0. v0.3.1 corrected the marks of significance in
+Figures 5 and 6 (D52) and drew Figures 3 and S4 in a clearer way (D54).
 
 ### Defects found after publication
 
@@ -123,7 +123,7 @@ kernel, and no profile shows a target that ended, so no published row changes.
 
 v0.3.0 and v0.3.1 have one more. `membw_est` of a cgroup can read too high in v2.1 and
 v3.3: by a sixth in many samples, and 3 to 19 times as high in others, most of all while
-another program counts the same cgroup (D59). No other release has it, the published rows
+another program counts the same cgroup (D59). v0.3.2 corrects it. No other release has it, the published rows
 come from v0.2.0, and none of the readings in `bench/cause-tests/` shows it.
 
 Two more things about the archives are in D51. `disk_read_mb` and `disk_write_mb` of
@@ -302,7 +302,7 @@ Needs Python 3 with `pip install -r bench/plot/requirements.txt`; no root, no
 RDT hardware. From an empty directory:
 
 ```bash
-git clone --branch v0.3.1 https://github.com/GGRV-PUCRS/across-intp.git
+git clone --branch v0.3.2 https://github.com/GGRV-PUCRS/across-intp.git
 mkdir jsa-data && cd jsa-data
 for f in IntP-JSA-complete-data-20260918.tar.xz SHA256SUMS; do
   curl -LO "https://zenodo.org/records/23071202/files/$f"
@@ -511,14 +511,14 @@ If you use this software in your research, please cite it using the metadata in
 **The campaign data and the rendered figures are not files in this repository.**
 Cloning the repository will not produce them; download them instead.
 
-- **JSA article (v0.2.0 campaigns; code cited as v0.3.1, data as v0.2.1)**: Zenodo record
+- **JSA article (v0.2.0 campaigns; code cited as v0.3.2, data as v0.2.1)**: Zenodo record
   [23071202](https://zenodo.org/records/23071202) (version DOI
   10.5281/zenodo.23071202) holds `across-intp-jsa-results-v0.2.0.tar.gz`,
   `IntP-JSA-complete-data-20260918.tar.xz` and `SHA256SUMS`. The same files are
   attached to the GitHub releases
   [`v0.2.0`](https://github.com/GGRV-PUCRS/across-intp/releases/tag/v0.2.0) and
   [`v0.2.1`](https://github.com/GGRV-PUCRS/across-intp/releases/tag/v0.2.1). See
-  [JSA artifact](#jsa-artifact-release-v031) for what each file holds.
+  [JSA artifact](#jsa-artifact-release-v032) for what each file holds.
 - **SBAC-PAD paper**: release assets of
   [`v0.1.0`](https://github.com/GGRV-PUCRS/across-intp/releases/tag/v0.1.0) only
   (no Zenodo record), about 350 MB of measurement output that would swamp a
@@ -563,15 +563,16 @@ In [docs/READER-MAP.md](docs/READER-MAP.md) every row is tagged **repo:** or
 | [`v0.2.7`](https://github.com/GGRV-PUCRS/across-intp/releases/tag/v0.2.7) | Version DOI 10.5281/zenodo.25218281; the JSA article's code until v0.2.8. The analysis rebuilds the v2.1 guest `llcocc`, recorded with the proxy D29 fixed, from the archived `llcmr` of the same rows (D31; `INTP_LLCOCC_RAW=1` keeps the archived readings), and `make-aggregate-means.py` keeps the guest's `netp` column (D32). No profiler code changes; nothing re-measured; data in the v0.2.1 record. |
 | [`v0.2.8`](https://github.com/GGRV-PUCRS/across-intp/releases/tag/v0.2.8) | Version DOI 10.5281/zenodo.25579627; the JSA article's code until v0.3.0. Readings of v2, v2.1, v3, v3.2 and v3.3 that were wrong without a warning, ported from intp 0.11.0 or found on the way (D34, D35); `mbw` and `llcocc` of v2.1 in Incus, which the campaigns did not measure, left out of the analysis (C38; `INTP_UNMEASURED_RAW=1` keeps them), which changes Figures 9, S2 and S4; the scripts behind two comparisons of the article (D36). Nothing re-measured; data in the v0.2.1 record. |
 | [`v0.3.0`](https://github.com/GGRV-PUCRS/across-intp/releases/tag/v0.3.0) | Version DOI 10.5281/zenodo.25617184; the JSA article's code until v0.3.1. The corrections of intp 0.12.0 in v2, v2.1, v3, v3.1, v3.2 and v3.3 (D39, D42, D45), which leave none of the wrong readings that D38 lists; tests for the causes of unexpected readings of both studies, with their readings (D40, D43, D44, D46); the scripts and tables of the figures computed for the dissertation. No figure of the two articles changes; nothing re-measured; data in the v0.2.1 record. |
-| [`v0.3.1`](https://github.com/GGRV-PUCRS/across-intp/releases/tag/v0.3.1) | Version DOI 10.5281/zenodo.25686492; the JSA article's code. One command for all figures of the article and one for all of the dissertation, which draw them as both texts have them: the marks of significance in Figures 5 and 6 corrected (D52), Figures 3 and S4 clearer (D54). `mbw` and `llcmr` of the whole host next to a program that counts a cgroup (D48), the metrics of a target that has ended (D49) and the processes of a target on Linux 7.0 and later (D50) corrected in the variants that had them wrong; two more tests, on what a disk reads (D51) and on common events of the processor (D53). Nothing re-measured; data in the v0.2.1 record. |
+| [`v0.3.1`](https://github.com/GGRV-PUCRS/across-intp/releases/tag/v0.3.1) | Version DOI 10.5281/zenodo.25686492; the JSA article's code until v0.3.2. One command for all figures of the article and one for all of the dissertation, which draw them as both texts have them: the marks of significance in Figures 5 and 6 corrected (D52), Figures 3 and S4 clearer (D54). `mbw` and `llcmr` of the whole host next to a program that counts a cgroup (D48), the metrics of a target that has ended (D49) and the processes of a target on Linux 7.0 and later (D50) corrected in the variants that had them wrong; two more tests, on what a disk reads (D51) and on common events of the processor (D53). Nothing re-measured; data in the v0.2.1 record. |
+| [`v0.3.2`](https://github.com/GGRV-PUCRS/across-intp/releases/tag/v0.3.2) | The JSA article's code. `membw_est` of a cgroup, which could read too high in v0.3.0 and v0.3.1, corrected in v2.1 and v3.3 (D59). What else ran in the first study, the clock of the processor, why its network pair stands still, and the variants of today on its two kernels, with four more tests and their readings (D55 to D58). The harness gives every variant the same `mbw` ceiling, records the state of the processor and can hold its clock. The figures are those of v0.3.1, pixel by pixel (D60). Nothing re-measured; data in the v0.2.1 record. |
 
 The production profiler built from V2.1 and V3.3 is `intp`, packaged for
 Ubuntu in [`ppa:norohim/intp`](https://launchpad.net/~norohim/+archive/ubuntu/intp);
-its `SYNC.md` names the commit of this repository it is synced with. intp
-0.12.0 is synced with v0.2.6, whose variants v0.2.7 does not change, and
-carries the opt-in `--cpu-norm cgroup` of v0.2.2 (C40). v0.2.8 brings the
-measurement fixes of intp 0.11.0 here (D34), and v0.3.0 those of intp 0.12.0
-(D39, D42, D45).
+its `SYNC.md` names the commit of this repository it is synced with. The
+code of v2.1 and v3.3 that reads the counters and makes the values from them is the
+same as that of `intp` 0.13.0 (D59). v0.2.8 brought the measurement fixes of intp
+0.11.0 here (D34), v0.3.0 those of intp 0.12.0 (D39, D42, D45), and v0.3.1 and v0.3.2
+the later ones (D48, D49, D59).
 
 ## Variant Comparison
 

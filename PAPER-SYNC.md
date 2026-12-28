@@ -215,7 +215,7 @@ No figure and no table of results changes. Done after the release:
 - [x] The dissertation: the table of figure sources in its appendix names the scripts of `bench/plot/dissertation/` and the exploratory runs next to them.
 - [x] The dissertation, Section 5.7: it quotes `disk-busy-time` and `socket-load` of `bench/cause-tests/` (D43, D44), and says where the tests are.
 
-## v0.3.1 (D51, D52, D54): release referenced by the revised manuscript
+## v0.3.1 (D51, D52, D54): release referenced by the revised manuscript until v0.3.2
 
 | Section | Manuscript text | Source |
 |---|---|---|
@@ -233,17 +233,19 @@ No figure and no table of results changes. Done after the release:
 No table of results and no conclusion changes. Except for the marks of Figures 5 and
 6, the figures show the same data as before.
 
-## After v0.3.1 (D55, D56)
+## v0.3.2 (D55 to D60): release referenced by the revised manuscript
 
-Both texts still cite v0.3.1. No figure, no table of results and no archived value
-changes.
+No figure, no table of results and no archived value changes.
 
 | Section | Manuscript text | Source |
 |---|---|---|
+| Data availability, reference list, supplement | code: release v0.3.2; data: unchanged, the v0.2.1 record | D60 |
 | Section 5.1; Section S1 | the harness sets the CPU frequency governor to `performance`, and turbo stays on: on bare metal, the clock is 3.5 GHz with eight busy CPUs and 2.4 GHz with 28 | D56; archive, `metadata.txt` and `groundtruth.tsv`, with `bench/analyze-article-text.py` |
 | Section S4 | the clock falls for all five victims when the aggressor starts, by 17 to 21 %, and per cycle the CPU victim does 20 % fewer operations. It was "21 %" twice, for the CPU victim only | the same |
 | The dissertation, Chapters 4 and 5, Table 10.3, Appendix A.3 | what the watchdog of the harness adds to the overhead of v0.2, why v0.2 and v1.1 lose samples, what the correlations with the references say, and the two speeds of the disk | D55, `bench/analyze-first-study.py`, `stall-monitor` and `link-speed` of `bench/cause-tests/` |
 | The dissertation, Sections 7.3, 9.3 and 10.5, Appendix A.3 | the clock is a part of what each victim loses on the first host, and not on the second, whose deep idle state (C6) is off | D56, and `busy-cores` of `bench/cause-tests/` |
+| Section S7; the dissertation, Chapters 4, 5 and 10, Appendix A.3 | the pair of network loads stands still because the table of connections of the kernel is full, and not because of v0.2; also on the two kernels of the first study | D57, D58, and `connection-table` of `bench/cause-tests/` |
+| The dissertation, Section 8.1 | the code that measures is the same in the research variants and in intp | D59 |
 
 ## Not requiring any `.tex` change
 

@@ -3594,7 +3594,7 @@ v1 need the debug symbols of the kernel, which were there only for 5.15. The tes
 
 *Effect on the archives:* none.
 
-## D59 - `membw_est` of a cgroup goes by a clock, and intp is synced with v0.3.1 (2026-12-28)
+## D59 - `membw_est` of a cgroup goes by a clock, and intp has the same code (2026-12-28)
 
 `membw_est` of a cgroup could be far too high in v2.1 and v3.3, without a warning. Only
 v0.3.0 and v0.3.1 have the defect, since D45 made the counters go by their time. `intp`
@@ -3635,7 +3635,7 @@ came from the later code do not show it: next to the misses of the socket, `memb
 versions that scale is the same as that of v0.2.8, or lower. Where these tests count a cgroup
 with `perf stat`, which divides the same two times, the events never had to wait.
 
-**In step with `intp`.** `intp` 0.13.0 moves its pin from v0.2.6 to v0.3.1 (its ADR-0022).
+**In step with `intp`.** `intp` 0.13.0 moves its pin from v0.2.6 to v0.3.2 (its ADR-0022).
 Without comments, layout and names, the code of both that reads the counters and makes the
 values from them is the same, this correction included. The BPF programs of v3.3 and of
 `intp` are identical.
@@ -3643,3 +3643,28 @@ values from them is the same, this correction included. The BPF programs of v3.3
 **Tests.** `test-perfev-set` (v2.1) has counters whose time goes on without the cgroup, and
 `test-hardware` (v3, v3.2 and v3.3) checks which reading takes the clock. Both fail without
 the correction.
+
+## D60 - v0.3.2: the code that both texts cite (2026-12-28)
+
+Both texts cite v0.3.1 (D54). They need a later release, for two reasons.
+
+- **They quote what came after it.** The dissertation has the tests `stall-monitor`,
+  `link-speed`, `busy-cores` and `connection-table`, and the article the clock of the
+  processor and the cause of the pair of network loads that stops (D55 to D58). A reader
+  should find all of it in the release that is cited.
+- **`membw_est` can read too high in v0.3.1** when its target is a cgroup (D59). It is one of
+  the metrics that the article adds, and somebody who runs the cited code on another host
+  would get wrong values without a warning.
+
+v0.3.2 supersedes v0.3.1 as the code that both texts cite. No script that draws a figure has
+changed. From the public files, the two commands of D54 give the same figures as before,
+pixel by pixel. No number in the texts changes. The data stays the record of v0.2.1.
+
+**A test that failed by chance.** `test-lost-events.sh` of v3 stopped the profiler for one
+second, in which two pairs of processes had to fill its buffer of 1 MiB. That takes 21,845
+changes from one process to another. On four CPUs of the 2x Xeon Silver 4514Y host there
+were 279 per second, since a process with a CPU of its own hardly ever waits for the other.
+The test failed there in one of three runs, and once in the CI. The two processes of a pair
+now share a CPU, and the profiler stays stopped until the buffer must be full. The test
+passes 20 times out of 20 there, on 64, 4, 2 and 1 CPU, and still fails when the warning is
+missing. The profiler was right, and did not change.
