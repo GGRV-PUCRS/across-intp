@@ -29,15 +29,17 @@ says which loads of the two studies read from the disk.
 D40 for the first tests, D46 for `memory-use.sh` and the second part of
 `cache-misses.sh`, D43 for `disk-busy-time.sh`, D44 for `socket-load.sh`, D55 for
 `stall-monitor.sh` and `link-speed.sh`, D57 and D58 for `connection-table.sh`, D56 for
-`busy-cores.sh`, D51 for `disk-reads.sh`, and D53 for `portable-counters.sh`.
+`busy-cores.sh`, D51 for `disk-reads.sh`, and D53 for `portable-counters.sh`. The checks
+of the profilers, at the end of the next section, are in D25, D26 and D34 to D36, and in
+C38 of [DECISIONS-container.md](../../docs/DECISIONS-container.md).
 
 ## The readings
 
-`readings/` has one line per run, of 23, 24, 26 and 28 December 2026. All but those
+`readings/` has one line per run, of 12, 23, 24, 26 and 28 December 2026. All but those
 of `disk-busy-time.tsv` and `connection-table-kernels.tsv` come from a host with two Xeon
 Silver 4514Y processors and kernel 7.3.8. The profilers are those of v0.2.8, and stress-ng is 0.17.06, as in
-the campaign, but for the tests of 28 December (below). This prints the numbers
-that the texts quote:
+the campaign, but for the tests of 28 December and the checks of the profilers (below).
+This prints the numbers that the texts quote:
 
 ```bash
 python3 bench/analyze-cause-tests.py
@@ -142,6 +144,43 @@ that host, `schedutil`. The harness sets it to `performance`, and the tests that
 the speed of a load do so since 28 December (`clock.sh`). `cache-misses-performance-governor.tsv`
 has three rounds of the network load with it. They agree with the earlier ones, because the
 default keeps busy CPUs at the same clock (D56).
+
+### Checks of the profilers
+
+The JSA article also quotes three checks from the same host that have no script here. Where
+their load is stress-ng, it is 0.20.01. `release` names the code of the profiler. A column of
+samples has one for each second, with a space between them.
+
+`conference-defects.tsv` has the defects of Table S2 of the supplement, before and after their corrections, of
+12 and 23 December. `reference` is what the kernel counted in the same run: the traffic of
+the memory controllers by its own definition of the events, the busy time of the disk, the
+cache events of the process, or the CPU time of the cgroup. The article quotes the means of
+all samples, and for the ceiling and the CPU time those without the first one; the script
+prints both.
+
+The bandwidths in it are whole percents of 140.8 GB/s, the ceiling of that host. In the case
+`encoding alone`, the events are right, but still those of the first socket only. v1.1 ran
+before its correction with an option of v0.2.3, which names the memory controllers of this
+host. The traffic that the kernel counted is divided by the 15 s of the test; the counters
+ran for 15.01 s, so it is 0.1 % too high. In `blk`, v2 reads the whole disk, and v3.2 and
+v3.3 only the requests of the target. ad34169 is a commit between v0.2.7 and v0.2.8.
+
+`incus-rdt.tsv` has `mbw` and `llcocc` of six threads that read memory in one container of
+Incus, on 23 December, for one release and variant after the other. v0.2.0 is the release of
+the campaign. `llcocc` rises from sample to sample, because it counts only what the load has
+brought into the cache since the profiler started.
+
+`sampled-cache-events.tsv` has `llcmr` of three loads of the campaign, with its commands, on
+23 December: 7 s next to v2.1, and then 7 s next to v3.3 and to a `perf stat` that counts
+the same events of the cgroup, all of the time. The direct count is the ratio of the totals of
+these 7 s, and the other columns are medians of the samples, which are lower for a load that comes
+in bursts: the mean of the v3.3 samples of app11 is 32.7 %, against 19.9 %. An earlier run, in which
+both profilers and `perf stat` shared the counters of the processor, is left out. It gave 31.7 %
+against 19.2 %.
+
+The victims of the campaign also ran on this host. Their 120 runs are in
+[bench/plot/dissertation/](../plot/dissertation/README.md#the-two-tables), and the script
+prints their speed, the clock, and how many workers of app07 the kernel ended.
 
 ## Running a test
 

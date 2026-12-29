@@ -1,6 +1,6 @@
 """bench/cause-tests: the archived readings give the numbers that the texts
-quote (DECISIONS.md D40, D43, D44, D46, D51, D53, D55, D56 and D57), and the helper reads
-what the tools write."""
+quote (DECISIONS.md D25, D26, D34 to D36, D40, D43, D44, D46, D51, D53, D55 to D57 and D63), and the
+helper reads what the tools write."""
 from __future__ import annotations
 
 import importlib.util
@@ -15,21 +15,30 @@ import pytest
 BENCH = Path(__file__).resolve().parents[2] / "bench"
 
 
-def _helper():
-    spec = importlib.util.spec_from_file_location("cause_helper", BENCH / "cause-tests/helper.py")
+def _module(name: str, path: str):
+    spec = importlib.util.spec_from_file_location(name, BENCH / path)
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     return mod
 
 
-helper = _helper()
+helper = _module("cause_helper", "cause-tests/helper.py")
+analysis = _module("cause_analysis", "analyze-cause-tests.py")
 
 
 @pytest.fixture(scope="module")
 def tables() -> dict[str, dict[str, list[str]]]:
+    return _printed()
+
+
+def _printed(*directory: object) -> dict[str, dict[str, list[str]]]:
+    """The tables that the script prints for a directory, or for the archived readings."""
+    return _parsed(subprocess.run([sys.executable, str(BENCH / "analyze-cause-tests.py"), *map(str, directory)],
+                                  check=True, capture_output=True, text=True).stdout)
+
+
+def _parsed(out: str) -> dict[str, dict[str, list[str]]]:
     """Title -> first cells joined -> the other cells, for every table."""
-    out = subprocess.run([sys.executable, str(BENCH / "analyze-cause-tests.py")],
-                         check=True, capture_output=True, text=True).stdout
     found: dict[str, dict[str, list[str]]] = {}
     rows: dict[str, list[str]] = {}
     for line in out.splitlines():
@@ -49,6 +58,11 @@ def _per_run(cell: str) -> list[float]:
 
 def _table(tables, start: str) -> dict[str, list[str]]:
     return next(rows for title, rows in tables.items() if title.startswith(start))
+
+
+def _lines(tables, start: str) -> dict[str, list[str]]:
+    """A table whose first cell names the line, and whose second one is a number."""
+    return {k: v for k, v in _table(tables, start).items() if " / " not in k and v[0].isdigit()}
 
 
 def test_incus_preempts_because_of_its_cookie(tables):
@@ -306,6 +320,158 @@ def test_the_network_load_on_32_cpus(tables):
              for v in ("v2.1", "v3.3") for q in ("with", "without")}
     assert found == {("v2.1", "without"): (2, -2, 7), ("v2.1", "with"): (6, 3, 8),
                      ("v3.3", "without"): (-5, -5, -4), ("v3.3", "with"): (-3, -5, 0)}
+
+
+def test_the_defects_of_the_conference_releases(tables):
+    """Table 2 of the JSA article. It quotes the means of all samples, and for the ceiling and the CPU time
+    those without the first one."""
+    t = _table(tables, "Defects of the conference releases")
+    every, later, reference = 3, 4, 5                                      # after the variants, the releases and the unit
+
+    def read(what: str, case: str, column: int) -> list[float]:
+        return _per_run(t[f"{what} / {case}"][column])
+
+    events, cases = "memory-controller event encoding / stream, 32 workers", ("before", "encoding alone", "after")
+    assert [t[f"{events} / {case}"][0] for case in cases] == ["v0.2, v1.1, v2, v2.1", "v2, v2.1", "v0.2, v1.1, v2, v2.1"]
+    assert [read(events, case, every) for case in cases] == [[28.2] * 4, [56.3] * 2, [114.0, 114.0, 112.7, 112.7]]
+    counted = [x for case in cases for x in read(events, case, reference)]
+    assert (min(counted), statistics.median(counted), max(counted)) == (113.0, 113.1, 113.2)
+
+    ceiling = "auto-detected bandwidth ceiling / stream, 4 workers"
+    assert read(ceiling, "its own ceiling, 422.4 GB/s", later) == [13.00]
+    assert read(ceiling, "a given ceiling, 281.6 GB/s", later) == [20.07, 19.93]                     # v2.1 and v3.3
+
+    block, cache, time = ("block request attribution / app13", "cache events of the target / one process with 8 threads", "CPU time of the target / app10")
+    assert [read(block, "before", n) for n in (every, later, reference)] == [[14.45], [15.21], [100]]
+    assert read(block, "after", every) == [100, 100]                                                 # v3.2 and v3.3
+    assert read(cache, "before", every) == [0] and read(cache, "after", every) == read(cache, "after", reference) == [20.20]
+    assert read(time, "before", later) == [32.23, 26.63, 20.33]
+    assert read(time, "after", later) == read(time, "after", reference) == read(time, "before", reference) == [37.5] * 3
+
+
+def test_the_disk_loads_of_the_conference_study(tables):
+    """The victim of the pair of disk loads, and the mixed load, which v3.2 read at 0 there as well."""
+    t = _table(tables, "Defects of the conference releases")
+    found = {case: [_per_run(t[f"block request attribution / {load} / {case}"][3])[0] for load in
+                    ("disk_v_disk, victim alone", "disk_v_disk, with its neighbor", "app15")] for case in ("before", "after", "not affected")}
+    assert found == {"before": [3.9, 1.6, 0.05], "after": [100, 100, 24.25], "not affected": [97.65, 99, 35.4]}
+
+
+def test_rdt_in_incus_before_and_after_the_correction(tables):
+    """The two variants agree on mbw in each pair of runs. llcocc changes more from run to run."""
+    t = _table(tables, "RDT for a load in an Incus container")
+    assert (t["v0.2.0 / v2.1"], t["v0.2.7 / v2.1"], t["v0.2.7 / v3.3"]) == (["0.0", "0.0"], ["44.9", "62.8"], ["43.0", "64.7"])
+    pairs = [[[float(x) for x in t[f"{release} / {v}"]] for v in ("v2.1", "v3.3")] for release in ("v0.2.7", "ad34169", "v0.2.8")]
+    assert max(abs(c[0] - e[0]) for c, e in pairs) < 2.5
+    assert [round(c[1] - e[1]) for c, e in pairs] == [-2, -7, 15]
+
+
+def test_v3_3_lost_cache_events_of_the_network_load(tables):
+    t = _table(tables, "Cache events that v3.3 samples")
+    assert t["app11"] == ["19.9", "30.7", "22 to 50", "12.4"]
+    assert all(abs(float(t[load][0]) - float(t[load][1])) < 0.2 for load in ("app17", "app05"))
+
+
+def test_the_clock_did_not_fall_next_to_the_aggressor(tables):
+    """In the four victims that keep their CPUs busy. app13 hardly uses the CPU, so its clock means nothing."""
+    t = {k: v for k, v in _table(tables, "Victims on the second host").items() if len(v) == 4 and k.startswith("the ")}
+    assert len(t) == 20
+    change = {k: int(v[2].rstrip(" %")) for k, v in t.items()}
+    disk = {k for k in t if "app13" in k}
+    assert min(change[k] for k in t if k not in disk) == -1 and max(change[k] for k in disk) == -15
+    alone = {k: float(v[3].split(" / ")[1]) for k, v in t.items()}
+    assert max(alone[k] for k in disk) < 1 and min(alone[k] for k in t if k not in disk) >= 5
+    assert [t[f"the same processor / {load} / v2.1"][0] for load in ("app01_ml_llc", "app11_sort_net", "app10_search", "app07_ordering")] \
+        == ["0.18", "0.59", "0.99", "0.56"]
+
+
+def test_the_kernel_ended_workers_of_the_memory_victim(tables):
+    """Next to app05 on the other processor as many as alone, so they do not explain what the victim loses on the same one."""
+    assert _lines(tables, "Workers of app07 that the kernel ended") == {
+        "none": ["12", "13", "12 to 14"], "on the same processor": ["6", "7", "6 to 8"], "on the other processor": ["6", "14", "12 to 15"]}
+
+
+def test_the_misses_of_the_network_load_in_each_state_of_the_host(tables):
+    lines = _lines(tables, "Network load alone on bare metal, with the reference")
+    assert {state: float(v[3]) for state, v in lines.items()} == {
+        "before the restart": 2.3, "after memory use, file": 1.3, "after memory use, pipes": 2.9, "after restart": 1.0, "performance governor": 1.4}
+
+
+# ---------------------------------------------- the tables, on made-up readings
+
+def _rows(columns: str, *lines: tuple) -> list[dict[str, str]]:
+    """Rows as the script reads them from a file."""
+    return [dict(zip(columns.split(), map(str, line), strict=True)) for line in lines]
+
+
+def _shown(capsys, show, *readings) -> dict[str, dict[str, list[str]]]:
+    show(*readings)
+    return _parsed(capsys.readouterr().out)
+
+
+def test_a_defect_with_and_without_the_first_sample(capsys):
+    """One value per run, one decimal for GB/s and two for %, and no reference where the run has none."""
+    rows = _rows("defect load case variant release run unit reference samples",
+                 ("event", "stream", "before", "v0.2", "r1", 1, "GB/s", 100.04, "10 20 30"),
+                 ("event", "stream", "before", "v2", "r1", 1, "GB/s", 99.96, "40 60 80"),
+                 ("event", "stream", "after", "v2", "r2", 1, "GB/s", "--", "100 100"),
+                 ("time", "cpu", "before", "v3.2", "r1", 1, "%", 37.5, "0 29 28.8"),
+                 ("time", "cpu", "before", "v3.2", "r1", 2, "%", 37.5, "7 14"))
+    t = _table(_shown(capsys, analysis.conference_defects, rows), "Defects of the conference releases")
+    assert t["event / stream / before"] == ["v0.2, v2", "r1", "GB/s", "20.0, 60.0", "25.0, 70.0", "100.0, 100.0"]
+    assert t["event / stream / after"] == ["v2", "r2", "GB/s", "100.0", "100.0", "--"]
+    assert t["time / cpu / before"] == ["v3.2", "r1", "%", "19.27, 10.50", "28.90, 14.00", "37.50, 37.50"]
+
+
+def test_rdt_in_incus_without_the_first_sample(capsys):
+    rows = _rows("release variant mbw_samples llcocc_samples", ("r1", "v2.1", "0 0 0", "0 0 0"), ("r2", "v3.3", "0 43 45 44", "9 1 4 2"))
+    t = _table(_shown(capsys, analysis.incus_rdt, rows), "RDT for a load in an Incus container")
+    assert (t["r1 / v2.1"], t["r2 / v3.3"]) == (["0.0", "0.0"], ["44.0", "2.0"])
+
+
+def test_sampled_events_against_a_count_of_all(capsys):
+    """The count comes from the run of v3.3 alone; that of v2.1 has none."""
+    rows = _rows("load variant cache_reads cache_read_misses llcmr_samples",
+                 ("app", "v2.1", "--", "--", "50 12 14 13"), ("app", "v3.3", 1000, 200, "99 30 32 31"))
+    t = _table(_shown(capsys, analysis.sampled_events, rows), "Cache events that v3.3 samples")
+    assert t["app"] == ["20.0", "31.0", "30 to 32", "13.0"]
+
+
+def test_the_victims_against_themselves_alone(capsys):
+    rows = _rows("sockets variant workload next_to operations_per_s busy_cpus clock_ghz killed_workers",
+                 ("one", "v2.1", "app07", "none", 90, 8, 2.4, 14), ("one", "v2.1", "app07", "none", 100, 8, 2.5, 12),
+                 ("one", "v2.1", "app07", "none", 120, 9, 2.6, 13), ("one", "v2.1", "app07", "app05", 40, 20, 2.4, 6),
+                 ("one", "v2.1", "app07", "app05", 50, 21, 2.3, 9), ("one", "v2.1", "app07", "app05", 70, 20, 2.45, 7),
+                 ("two", "v3.3", "app10", "none", 200, 16, 2.6, "--"), ("two", "v3.3", "app10", "app05", 198, 28, 2.6, "--"),
+                 ("two", "v3.3", "app07", "none", 100, 8, 2.6, 13), ("two", "v3.3", "app07", "app05", 99, 20, 2.6, 15))
+    shown = _shown(capsys, analysis.victims, rows)
+    t = _table(shown, "Victims on the second host")
+    assert t["the same processor / app07 / v2.1"] == ["0.50", "2.40 / 2.50", "-4 %", "20.0 / 8.0"]
+    assert t["the other processor / app10 / v3.3"] == ["0.99", "2.60 / 2.60", "0 %", "28.0 / 16.0"]
+    assert _lines(shown, "Workers of app07 that the kernel ended") == {
+        "none": ["4", "13", "12 to 14"], "on the same processor": ["3", "7", "6 to 9"], "on the other processor": ["1", "15", "15 to 15"]}
+
+
+def test_the_states_of_the_host_against_the_restart(capsys):
+    """Only the load alone, on 16 CPUs, on bare metal and with the reference counts, and each round once."""
+    columns = "environment reference profiler rep cache_misses_per_s"
+    misses = {"cache-misses": _rows(columns, ("bare", "with", "none", 1, 300e6), ("bare", "with", "v2.1", 1, 900e6), ("container", "with", "none", 1, 900e6),
+                                    ("bare", "without", "none", 1, "--")),
+              "cache-misses-32-cpus": _rows(columns, ("bare", "with", "none", 1, 1e6)),
+              "cache-misses-after-memory-use": _rows(columns + " memory_used_by", ("bare", "with", "none", 1, 200e6, "file"), ("bare", "with", "none", 2, 400e6, "pipes"))}
+    used = _rows("round memory_used_by cache_misses_per_s", (1, "file", 900e6), (2, "pipes", "--"), (3, "pipes", 410e6), (4, "pipes", "--"))
+    assert _shown(capsys, analysis.states, misses, used) == {}                      # without the restart, nothing to compare with
+    misses["cache-misses-after-restart"] = _rows(columns, *(("bare", "with", "none", i, x) for i, x in enumerate((90e6, 100e6, 120e6))))
+    assert _lines(_shown(capsys, analysis.states, misses, used), "Network load alone on bare metal") == {
+        "before the restart": ["1", "300", "300 to 300", "3.0"], "after memory use, file": ["1", "200", "200 to 200", "2.0"],
+        "after memory use, pipes": ["2", "405", "400 to 410", "4.0"], "after restart": ["3", "100", "90 to 120", "1.0"]}
+
+
+def test_a_directory_has_only_its_own_tables(tmp_path):
+    """The runs of the victims belong to the archived readings, whichever way these are named."""
+    (tmp_path / "incus-rdt.tsv").write_text("release\tvariant\tmbw_samples\tllcocc_samples\nr1\tv2.1\t0 1\t0 2\n")
+    assert [title.split(",")[0] for title in _printed(tmp_path)] == ["RDT for a load in an Incus container"]
+    assert any(title.startswith("Victims on the second host") for title in _printed(f"{BENCH}/../bench/cause-tests/readings"))
 
 
 # ----------------------------------------------------------------- the helper

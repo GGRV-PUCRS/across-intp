@@ -13,7 +13,12 @@ memory-use), those behind D43, D44 and Section 5.7 of the dissertation
 (portable-counters), those behind D55 and Chapter 5 of the dissertation
 (link-speed and stall-monitor), those behind D56 (busy-cores and
 cache-misses-performance-governor), those behind D57 (connection-table), and those
-behind D58 (connection-table-kernels).
+behind D58 (connection-table-kernels). Three tables have checks of corrections that the
+JSA article quotes: conference-defects (Table S2, Section S2, items iii-b and xi, and
+docs/ARTICLE-CORRECTIONS.md; D25, D26, D34 and D36), incus-rdt (Section S3; C38) and
+sampled-cache-events (Section S2, item xvi; D35). Without DIR, the script also reads the
+runs of the victims on the same host (Sections 6.3.2 and S4; D56 and D63), which are in
+bench/plot/dissertation/second-host-runs.tsv.
 
 The cache misses have several rounds, on bare metal and in Docker, and each round
 has one run of every case. Two cases are compared within the round, because the
@@ -31,6 +36,8 @@ import statistics
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+READINGS = os.path.join(HERE, "cause-tests", "readings")
+VICTIMS = os.path.join(HERE, "plot", "dissertation")          # where second-host-runs.tsv is, next to its figure
 # 97.5 % quantile of the t distribution, by the number of rounds, from 2 to 13
 T = (12.706, 4.303, 3.182, 2.776, 2.571, 2.447, 2.365, 2.306, 2.262, 2.228, 2.201, 2.179)
 CASES = ("none", "v2", "v2.1", "v3.3", "v3.3-v0.2.8", "v3.3-no-sampling", "v3.3-no-network", "v2.1-no-counters",
@@ -72,6 +79,7 @@ PORTABLE = {
 RDT = {"occupancy": lambda r: r["occupancy_pct"], "bandwidth": lambda r: r["bandwidth_gb_per_s"]}
 NETWORKS = (("netns", "host"), ("netns-conntrack", "host"), ("netns-rules", "host"),
             ("host-cookie", "host"), ("netns-cookie", "netns"), ("netns-cookie", "host-cookie"))
+PLACES = {"one": "the same processor", "two": "the other processor"}      # the sockets that victim and app05 use
 
 
 def table(directory, name):
@@ -96,6 +104,11 @@ def values(rows, key):
 
 def each(rows, key, digits=0):
     return ", ".join(f"{x:,.{digits}f}" for x in values(rows, key)) or "--"
+
+
+def series(cell):
+    """The samples of one run. A cell holds them with a space between them."""
+    return [float(x) for x in cell.split()]
 
 
 def percent(x):
@@ -250,6 +263,54 @@ def busy_cores(rows):
         print(f"| {int(limit) / 1e6:.2f} | {idle} | {load} | {' | '.join(clock.get(n, '--') for n in counts)} |")
 
 
+def conference_defects(rows):
+    header("Defects of the conference releases, one value per run (JSA article: Table S2, Section S2, items iii-b and xi; docs/ARTICLE-CORRECTIONS.md)",
+           "defect", "load", "case", "variant", "release", "unit", "mean of the samples", "the same without the first one", "reference")
+    names = lambda rs, key: ", ".join(dict.fromkeys(r[key] for r in rs))
+    for (defect, load, case, unit), rs in groups(rows, "defect", "load", "case", "unit").items():
+        digits = 1 if unit == "GB/s" else 2
+        means = (", ".join(f"{statistics.fmean(series(r['samples'])[n:]):.{digits}f}" for r in rs) for n in (0, 1))
+        print(f"| {defect} | {load} | {case} | {names(rs, 'variant')} | {names(rs, 'release')} | {unit} | {' | '.join(means)} "
+              f"| {each(rs, 'reference', digits)} |")
+
+
+def incus_rdt(rows):
+    header("RDT for a load in an Incus container, median of the samples after the first (JSA article: Section S3)",
+           "release", "variant", "mbw, %", "llcocc, %")
+    for r in rows:
+        print(f"| {r['release']} | {r['variant']} | {' | '.join(f'{statistics.median(series(r[k])[1:]):.1f}' for k in ('mbw_samples', 'llcocc_samples'))} |")
+
+
+def sampled_events(rows):
+    header("Cache events that v3.3 samples, up to v0.2.8: llcmr against a count of all of them in the same run (JSA article: Section S2, item xvi)",
+           "load", "perf stat, %", "v3.3, median of the samples after the first, %", "lowest and highest of them, %",
+           "v2.1, which counts all events, in the run before, %")
+    for (load,), rs in groups(rows, "load").items():
+        read = {r["variant"]: series(r["llcmr_samples"])[1:] for r in rs}
+        counted = 100 * sum(values(rs, "cache_read_misses")) / sum(values(rs, "cache_reads"))        # of the one run that has it
+        print(f"| {load} | {counted:.1f} | {statistics.median(read['v3.3']):.1f} | {min(read['v3.3']):.0f} to {max(read['v3.3']):.0f} "
+              f"| {statistics.median(read['v2.1']):.1f} |")
+
+
+def victims(rows):
+    header("Victims on the second host, bare metal, next to app05 / alone, medians of the runs (JSA article: Sections 6.3.2 and S4)",
+           "app05 on", "victim", "variant", "operations/s", "clock of the busy CPUs, GHz", "change of the clock", "busy CPUs")
+    for (sockets, load, variant), rs in groups(rows, "sockets", "workload", "variant").items():
+        beside, alone = ([statistics.median(values(x, k)) for k in ("operations_per_s", "clock_ghz", "busy_cpus")] for x in
+                         ([r for r in rs if r["next_to"] != "none"], [r for r in rs if r["next_to"] == "none"]))
+        print(f"| {PLACES[sockets]} | {load} | {variant} | {beside[0] / alone[0]:.2f} | {beside[1]:.2f} / {alone[1]:.2f} "
+              f"| {percent(beside[1] / alone[1] - 1)} | {beside[2]:.1f} / {alone[2]:.1f} |")
+
+    header("Workers of app07 that the kernel ended for lack of memory in these runs, per run, both variants (JSA article: Section S4)",
+           "app05", "runs", "median", "lowest and highest")
+    killed = {}
+    for r in rows:
+        if r["killed_workers"] != "--":
+            killed.setdefault("none" if r["next_to"] == "none" else f"on {PLACES[r['sockets']]}", []).append(int(r["killed_workers"]))
+    for place, n in killed.items():
+        print(f"| {place} | {len(n)} | {statistics.median(n):g} | {min(n)} to {max(n)} |")
+
+
 def memory(rows):
     header("Memory of the host used by another program before the network load, one line per round", "round", "used by",
            "free blocks of the kernel, GB", "cache misses, M/s", "blocks allocated, k/s", "misses to clear a block",
@@ -261,6 +322,27 @@ def memory(rows):
                                                                  "copying_to_receiver_pct"))
             cells = [f"{misses / 1e6:.0f}", f"{blocks / 1e3:,.0f}", f"{misses * clear / 100 / blocks:.0f}", f"{clear + copy:.0f}"]
         print(f"| {r['round']} | {r['memory_used_by']} | {float(r['free_mb']) / 1024:.1f} | {' | '.join(cells)} |")
+
+
+def states(misses, used):
+    """The network load alone in each state of the host. used is memory-use.tsv, for the rounds
+    that ran no profiler; in the others, its run of the load comes after those of the profilers."""
+    after, found = "cache-misses-after-memory-use", {}
+    alone = [(name, r) for name, rows in misses.items() if name != "cache-misses-32-cpus" for r in rows
+             if (r["environment"], r["reference"], r["profiler"]) == ("bare", "with", "none")]
+    rounds = {r["rep"] for name, r in alone if name == after}
+    for name, r in alone + [(after, r) for r in used if r["round"] not in rounds]:
+        if r["cache_misses_per_s"] != "--":
+            state = "before the restart" if name == "cache-misses" else name.removeprefix("cache-misses-").replace("-", " ")
+            by = f", {r['memory_used_by']}" if "memory_used_by" in r else ""
+            found.setdefault(state + by, []).append(float(r["cache_misses_per_s"]) / 1e6)
+    if "after restart" not in found:
+        return
+    header("Network load alone on bare metal, with the reference: its cache misses in each state of the host (JSA article: Section S2, item xvii)",
+           "state", "runs", "median, M/s", "lowest and highest, M/s", "median / after the restart")
+    for state, xs in found.items():
+        print(f"| {state} | {len(xs)} | {statistics.median(xs):.0f} | {min(xs):.0f} to {max(xs):.0f} "
+              f"| {statistics.median(xs) / statistics.median(found['after restart']):.1f} |")
 
 
 def compare(rounds, key, one, other):
@@ -331,20 +413,23 @@ def cache_misses(rows, name):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    ap.add_argument("dir", nargs="?", default=os.path.join(HERE, "cause-tests", "readings"))
+    ap.add_argument("dir", nargs="?", default=READINGS)
     args = ap.parse_args()
     shows = {"incus-preemptions": incus, "network-preemptions": network, "reference-preemptions": reference,
              "disk-busy-time": disk, "socket-load": sockets, "memory-use": memory, "disk-reads": disk_reads,
              "portable-counters": portable, "link-speed": link_speed, "stall-monitor": stall_monitor,
              "stall-monitor-turns": stall_monitor_turns, "busy-cores": busy_cores, "connection-table": connection_table,
-             "connection-table-kernels": connection_table_kernels}
-    tables = {name: rows for name in shows if (rows := table(args.dir, name))}
+             "connection-table-kernels": connection_table_kernels, "conference-defects": conference_defects,
+             "incus-rdt": incus_rdt, "sampled-cache-events": sampled_events, "second-host-runs": victims}
+    elsewhere = {"second-host-runs": VICTIMS} if os.path.realpath(args.dir) == os.path.realpath(READINGS) else {}
+    tables = {name: rows for name in shows if (rows := table(elsewhere.get(name, args.dir), name))}
     misses = {name: rows for name in sorted(x[:-4] for x in os.listdir(args.dir) if x.startswith("cache-misses") and x.endswith(".tsv"))
               if (rows := table(args.dir, name))}
     if not tables and not misses:
         sys.exit(f"no table of the tests in {args.dir}")
     for name, rows in tables.items():
         shows[name](rows)
+    states(misses, tables.get("memory-use", []))
     for name, rows in misses.items():
         cache_misses(rows, name)
 

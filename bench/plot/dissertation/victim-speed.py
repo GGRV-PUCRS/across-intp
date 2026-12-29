@@ -6,6 +6,8 @@
 JSA is IntP-JSA-consolidated-data/, from IntP-JSA-complete-data-20260918.tar.xz
 (release v0.2.1), for the first host. The runs on the second host are in
 second-host-runs.tsv, in this directory. README.md says what the table holds.
+bench/analyze-cause-tests.py prints the rest of what is known of these runs: the
+clock, and the workers of the memory victim that the kernel ended.
 """
 import csv
 import os
