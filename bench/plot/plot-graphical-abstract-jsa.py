@@ -2,29 +2,31 @@
 """plot-graphical-abstract-jsa.py -- the JSA graphical abstract
 (graphical-abstract-JSA.pdf / .png, 3984 x 1592 px, ratio 2.5).
 
-A title, one subtitle and a compact availability panel: three deployment
-columns (bare metal, containers, KVM guest) by three metric families
-(hardware-backed canonical, software canonical, portable). It reads the same
-input as Fig. 1 (fig:availability) through plot-fig2-3-4-6-8-jsa.py's own
-loaders (scan_cells / scan_backend_status, imported via importlib: that
-filename is not a valid module name), so the two cannot disagree. No metric
-identifiers, variant names or internal environment ids are printed.
+Three deployments of the same server, from left to right: bare metal,
+containers, and virtual machines. Each column shows where an application and
+its noisy neighbor run, what they share, and where the profiler sits, over one
+square per metric: filled when the metric still measures there what it measures
+on bare metal, an empty outline when it does not (DECISIONS.md D61).
 
-Each family cell holds one unlabeled square per metric. A column pools both
-profiler variants and every environment it stands for (DECISIONS.md D21):
+The squares come from the data. The script reads the same input as the
+availability figure through the loaders of plot-fig2-3-4-6-8-jsa.py (scan_cells
+and scan_backend_status, imported via importlib, since that filename is not a
+module name), so the two cannot disagree. A column pools its environments and
+both profiler variants, and is compared with bare metal:
 
-  unavailable           no variant reads the metric in any of the column's
-                        environments;
-  available             every variant reads it from its own backend in every
-                        environment;
-  through a proxy       otherwise, provided every reading that is not native
-                        is a substitute-backend (PROXY) reading, e.g. the v2.1
-                        llcocc miss-ratio fallback in the KVM guest. Any other
-                        mix stops the script rather than picking a state.
+  kept   the metric comes from the same kind of source as on bare metal, in
+         every environment of the column;
+  lost   it is unavailable there, or only an estimate takes its place, as the
+         llcocc of the C variant does in the KVM guest.
 
-A metric that provenance/unmeasured-metrics.tsv lists for a variant and an
-environment does not count there: the campaign did not measure it, which says
-nothing about the environment (mbw and llcocc of v2.1 in Incus, C38).
+A variant counts for the metrics that it reads on bare metal (idle_preempt is
+from the eBPF variant alone). A metric that provenance/unmeasured-metrics.tsv
+lists for a variant and an environment does not count there: the campaign did
+not measure it, which says nothing about the environment (mbw and llcocc of
+v2.1 in Incus, C38).
+
+The page is drawn at the 13 cm at which the journal displays it, so a font size
+here is a printed one.
 
     python3 bench/plot/plot-graphical-abstract-jsa.py \\
         results/p2-15metric-xdeploy-1of3 --out figs
@@ -34,12 +36,13 @@ from __future__ import annotations
 import argparse
 import importlib.util
 import sys
-import textwrap
 from pathlib import Path
 
 import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
+from matplotlib import font_manager
+from matplotlib.patches import Circle, FancyArrowPatch, FancyBboxPatch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import jsa_style as style  # noqa: E402
@@ -50,36 +53,37 @@ _spec = importlib.util.spec_from_file_location(
 avail = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(avail)
 
-TITLE = "Interference profiling across deployment environments"
-# One subtitle, wrapped into two balanced lines: on a single line it would
-# print below 4 pt at the 13 cm width the journal displays the abstract at.
-SUBTITLE = ("Containers preserve the profiler's measurements. Inside a KVM "
-            "guest, cache and bandwidth monitoring is unavailable, and "
-            "portable software metrics still detect a noisy neighbor.")
+TITLE = "Measuring interference between applications outside bare metal"
 
+# name, subtitle, environments, the finding of the column, x and width (pt)
 COLUMNS = [
-    ("bare metal", "", ["bare"]),
-    ("containers", "Docker, Podman, Incus, k3s",
-     ["container", "container-podman", "container-lxc", "container-k8s"]),
-    ("KVM guest", "", ["vm-guest"]),
+    ("Bare metal", "", ["bare"], "the reference:\nall metrics measured", 53, 88),
+    ("Containers", "Docker, Podman, Incus, k3s",
+     ["container", "container-podman", "container-lxc", "container-k8s"],
+     "the original measurements\nare preserved", 152, 94),
+    ("Virtual machines", "", ["vm-guest"],
+     "cache occupancy and memory\nbandwidth are lost; the new\n"
+     "metrics register the neighbor", 257, 105),
 ]
+# The article calls the new metrics "complementary".
 FAMILIES = [
-    ("hardware-backed\ncanonical metrics", ["mbw", "llcocc", "llcmr"]),
-    ("software\ncanonical metrics", ["netp", "nets", "blk", "cpu"]),
-    ("portable metrics", ["schedlat", "psi_mem", "membw_est", "psi_io",
-                          "schedthr", "steal"]),
+    ("original\nmetrics", style.BLUE,
+     ["cpu", "llcmr", "netp", "nets", "blk", "llcocc", "mbw"]),
+    ("new\nmetrics", style.BLUISH_GREEN,
+     ["membw_est", "schedlat", "psi_io", "psi_mem", "psp", "idle_preempt",
+      "schedthr", "steal"]),
 ]
 
 AVAILABLE, PROXY, UNAVAILABLE = "available", "proxy", "unavailable"
-STATE_STYLE = {
-    AVAILABLE: dict(facecolor=style.BLUISH_GREEN, hatch=None),
-    PROXY: dict(facecolor=style.BLUISH_GREEN, hatch="...."),
-    UNAVAILABLE: dict(facecolor=style.GREY, hatch="////"),
-}
-STATE_LABEL = {AVAILABLE: "available", PROXY: "available through a proxy",
-               UNAVAILABLE: "unavailable"}
 
-WIDTH_PX, HEIGHT_PX, DPI = 3984, 1592, 300
+WIDTH_PX, HEIGHT_PX = 3984, 1592
+WIDTH_PT = 13 / 2.54 * 72                       # 13 cm
+DPI = WIDTH_PX / (WIDTH_PT / 72)
+HEIGHT_PT = HEIGHT_PX / DPI * 72                # 147 pt
+
+INK, SOFT = "#222222", "#555555"
+LAYER, PANEL = "#dfe3e8", "#f5f6f8"
+APP, NEIGHBOR = "#444444", style.VERMILLION
 
 
 def metric_state(cells, status, envs, variants, metric, unmeasured=()) -> str:
@@ -106,83 +110,142 @@ def metric_state(cells, status, envs, variants, metric, unmeasured=()) -> str:
                      f"{sorted(set(reads))}; no aggregation rule covers it")
 
 
-def draw(fig, states) -> None:
+def kept_metrics(cells, status, envs, variants, metrics, unmeasured=()) -> dict:
+    """Which metrics a column still measures as bare metal does."""
+    kept = {}
+    for m in metrics:
+        own = [v for v in variants
+               if any(m in r for r in cells["bare"].get(v, []))]
+        if not own:
+            raise SystemExit(f"no variant reads {m} on bare metal")
+        there = metric_state(cells, status, envs, own, m, unmeasured)
+        here = metric_state(cells, status, ["bare"], own, m, unmeasured)
+        kept[m] = there == here
+    return kept
+
+
+def box(ax, x, y, w, h, text="", fc="white", ec="none", color=INK, fs=7.0,
+        lw=0.7, r=1.8, ls="-", weight="normal"):
+    """A rounded box; x, y is its lower left corner."""
+    ax.add_patch(FancyBboxPatch(
+        (x + r, y + r), w - 2 * r, h - 2 * r, facecolor=fc, edgecolor=ec,
+        linewidth=lw, linestyle=ls, boxstyle=f"round,pad={r},rounding_size={r}"))
+    if text:
+        ax.text(x + w / 2, y + h / 2 - 0.3, text, ha="center", va="center",
+                fontsize=fs, color=color, fontweight=weight)
+
+
+def lens(ax, x, y, r=4.6):
+    """The profiler, as a magnifying glass."""
+    ax.plot([x + 0.72 * r, x + 1.75 * r], [y - 0.72 * r, y - 1.75 * r],
+            color=INK, linewidth=2.2, solid_capstyle="round", zorder=6)
+    ax.add_patch(Circle((x, y), r, facecolor="white", edgecolor=INK,
+                        linewidth=1.3, zorder=7))
+    for k, h in enumerate((0.35, 0.75, 0.55)):  # three bars: a measurement
+        ax.add_patch(plt.Rectangle((x + (k - 1.42) * 0.36 * r, y - 0.42 * r),
+                                   0.27 * r, h * 1.15 * r, facecolor=INK,
+                                   edgecolor="none", zorder=8))
+
+
+def interference(ax, x0, x1, y):
+    ax.add_patch(FancyArrowPatch(
+        (x0, y), (x1, y), arrowstyle="-|>", mutation_scale=7.5, shrinkA=0,
+        shrinkB=0, color=NEIGHBOR, linewidth=1.7, zorder=5))
+
+
+def server(ax, x, w, y, kind):
+    """One server: two applications, the layers under them, and the profiler."""
+    hw, kern, gap, mid = 18.0, 10.0, 1.6, 6.0
+    aw = (w - mid) / 2
+    y_kern = y + hw + gap
+    y_app = y_kern + kern + 2.4
+    box(ax, x, y, w, hw, fc=LAYER)
+    ax.text(x + w / 2, y + 12.6, "shared hardware", ha="center", va="center",
+            fontsize=7, color=INK)
+    box(ax, x, y_kern, w, kern,
+        "KVM hypervisor" if kind == "vm" else "Linux kernel", fc=LAYER)
+    for k, (name, color) in enumerate((("application", APP),
+                                       ("neighbor", NEIGHBOR))):
+        x0 = x + k * (aw + mid)
+        if kind == "vm":
+            box(ax, x0, y_app, aw, 24, fc="white", ec=SOFT, lw=0.9)
+            box(ax, x0 + 2.2, y_app + 2.2, aw - 4.4, 9, "kernel", fc=LAYER)
+            y_name, pad = y_app + 12.4, 2.2
+        elif kind == "container":
+            box(ax, x0, y_app, aw, 14, fc="white", ec=SOFT, lw=0.9,
+                ls=(0, (2.4, 1.4)))
+            y_name, pad = y_app + 2.2, 2.2
+        else:
+            y_name, pad = y_app, 0
+        box(ax, x0 + pad, y_name, aw - 2 * pad, 9.6, name, fc=color,
+            color="white", weight="bold", fs=6.9)
+    # the neighbor reaches the application through what the two share
+    interference(ax, x + aw + mid + aw / 2, x + aw / 2, y + 5)
+    # the profiler sits in the kernel under the application
+    lens(ax, x + 2.4, (y_app + 6.9) if kind == "vm" else (y_kern + 5.2))
+
+
+def use_font() -> str:
+    """The journal asks for Arial; Liberation Sans has the same widths."""
+    have = {f.name for f in font_manager.fontManager.ttflist}
+    font = next((f for f in ("Arial", "Liberation Sans") if f in have), "")
+    if not font:
+        print("neither Arial nor Liberation Sans is installed: the labels are "
+              "wider in DejaVu Sans and may touch", file=sys.stderr)
+    plt.rcParams["font.family"] = font or "DejaVu Sans"
+    return font
+
+
+def draw(fig, kept) -> None:
     ax = fig.add_axes([0, 0, 1, 1])
-    ax.set_xlim(0, WIDTH_PX)
-    ax.set_ylim(0, HEIGHT_PX)
+    ax.set_xlim(0, WIDTH_PT)
+    ax.set_ylim(0, HEIGHT_PT)
     ax.axis("off")
 
-    ax.text(WIDTH_PX / 2, 1500, TITLE, ha="center", va="center",
-            fontsize=25, fontweight="bold")
-    lines = textwrap.wrap(SUBTITLE, width=len(SUBTITLE) // 2 + 2)
-    ax.text(WIDTH_PX / 2, 1300, "\n".join(lines), ha="center", va="center",
-            fontsize=16, color="#333333", linespacing=1.35)
+    ax.text(WIDTH_PT / 2, HEIGHT_PT - 8.6, TITLE, ha="center", va="center",
+            fontsize=10.8, fontweight="bold", color=INK)
 
-    label_x = 330
-    col_x0, col_w, col_gap = 1000, 860, 80
-    row_y0, row_h, row_gap = 980, 230, 40
-    sq, sq_gap = 96, 22
-
-    for ci, (name, sub, _envs) in enumerate(COLUMNS):
-        cx = col_x0 + ci * (col_w + col_gap) + col_w / 2
-        ax.text(cx, row_y0 + 75, name, ha="center", va="bottom",
-                fontsize=18, fontweight="bold")
+    sq, gap = 8.0, 2.2
+    y_head, y_server, rows, y_text, y_top = 121.5, 58.5, (46.0, 30.4), 26.3, 130.0
+    for ci, (name, sub, _envs, finding, x, w) in enumerate(COLUMNS):
+        box(ax, x - 3.5, 3, w + 7, y_top - 3, fc=PANEL, r=3)
+        cx = x + w / 2
+        ax.text(cx, y_head, name, ha="center", va="center", fontsize=9.4,
+                fontweight="bold", color=INK)
         if sub:
-            ax.text(cx, row_y0 + 22, sub, ha="center", va="bottom",
-                    fontsize=14, color="#555555")
-
-    for ri, (fam, metrics) in enumerate(FAMILIES):
-        top = row_y0 - ri * (row_h + row_gap)
-        cy = top - row_h / 2
-        ax.text(label_x, cy, fam, ha="center", va="center", fontsize=16,
-                linespacing=1.15)
-        for ci in range(len(COLUMNS)):
-            x0 = col_x0 + ci * (col_w + col_gap)
-            ax.add_patch(plt.Rectangle((x0, top - row_h), col_w, row_h,
-                                       facecolor="#f4f4f4", edgecolor="none"))
-            n = len(metrics)
-            span = n * sq + (n - 1) * sq_gap
-            sx = x0 + (col_w - span) / 2
+            ax.text(cx, y_head - 9.4, sub, ha="center", va="center",
+                    fontsize=7, color=SOFT)
+        server(ax, x, w, y_server, ("bare", "container", "vm")[ci])
+        for (_fam, color, metrics), y in zip(FAMILIES, rows):
+            x0 = cx - (8 * sq + 7 * gap) / 2
             for k, m in enumerate(metrics):
-                ax.add_patch(plt.Rectangle(
-                    (sx + k * (sq + sq_gap), cy - sq / 2), sq, sq,
-                    edgecolor="white", linewidth=1.5,
-                    **STATE_STYLE[states[(ci, m)]]))
+                there = kept[ci][m]
+                box(ax, x0 + k * (sq + gap), y, sq, sq,
+                    fc=color if there else "white", ec=color if there else SOFT,
+                    lw=0.8, r=1.0, ls="-" if there else (0, (1.7, 1.1)))
+        ax.text(cx, y_text, finding, ha="center", va="top", fontsize=7,
+                fontweight="bold", color=INK, linespacing=1.13)
 
-    # legend: one row under the panel, laid out from measured text widths
-    # and centered on the page
-    renderer = fig.canvas.get_renderer()
-    leg_y, key, pad, sep, fs = 95, 60, 25, 70, 15
-    items = [(None, "one square per metric:")] + [
-        (st, STATE_LABEL[st]) for st in (AVAILABLE, PROXY, UNAVAILABLE)]
-    placed, x = [], 0.0
-    for state, label in items:
-        t = ax.text(0, leg_y, label, ha="left", va="center", fontsize=fs,
-                    color="black" if state else "#555555")
-        tw = t.get_window_extent(renderer).width  # 1 px = 1 data unit
-        kx = None
-        if state:
-            kx, x = x, x + key + pad
-        placed.append((t, state, kx, x))
-        x += tw + sep
-    shift = (WIDTH_PX - (x - sep)) / 2
-    for t, state, kx, tx in placed:
-        t.set_x(tx + shift)
-        if state:
-            ax.add_patch(plt.Rectangle(
-                (kx + shift, leg_y - key / 2), key, key, edgecolor="white",
-                linewidth=1.5, **STATE_STYLE[state]))
+    # the labels of the rows, in the color of what they name
+    labels = [("IntP\nprofiler", INK, y_server + 25), ("interference", NEIGHBOR, y_server + 5)]
+    labels += [(fam, color, y + sq / 2) for (fam, color, _m), y in zip(FAMILIES, rows)]
+    for text, color, y in labels:
+        ax.text(46, y, text, ha="right", va="center", fontsize=7,
+                color=color, fontweight="bold", linespacing=0.98)
+
 
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("campaign_dir", type=Path,
-                    help="01-tier-a-cross-deployment (the Fig. 1 input)")
+                    help="01-tier-a-cross-deployment (the input of the "
+                         "availability figure)")
     ap.add_argument("--out", type=Path, required=True,
                     help="directory for graphical-abstract-JSA.{pdf,png}")
     args = ap.parse_args()
 
     style.apply()
-    plt.rcParams["hatch.linewidth"] = 1.6
+    use_font()
+
     flat = avail.scan_cells(args.campaign_dir)
     status = avail.scan_backend_status(args.campaign_dir)
     cells: dict[str, dict[str, list]] = {}
@@ -191,32 +254,28 @@ def main() -> int:
     variants = sorted({var for (_e, var, _w) in flat})
     unmeasured = {(r["env"], r["variant"], m)
                   for r in avail.M.load_unmeasured_metrics() for m in r["metrics"]}
+    metrics = [m for _f, _c, ms in FAMILIES for m in ms]
 
-    states = {}
-    for ci, (_name, _sub, envs) in enumerate(COLUMNS):
-        missing = [e for e in envs if e not in cells]
+    kept = []
+    for _name, _sub, envs, _finding, _x, _w in COLUMNS:
+        missing = [e for e in ["bare", *envs] if e not in cells]
         if missing:
             sys.exit(f"no captures for {missing} under {args.campaign_dir}")
-        for _fam, metrics in FAMILIES:
-            for m in metrics:
-                states[(ci, m)] = metric_state(cells, status, envs, variants,
-                                               m, unmeasured)
+        kept.append(kept_metrics(cells, status, envs, variants, metrics,
+                                 unmeasured))
 
-    fig = plt.figure(figsize=(WIDTH_PX / DPI, HEIGHT_PX / DPI), dpi=DPI)
-    draw(fig, states)
+    fig = plt.figure(figsize=(WIDTH_PT / 72, HEIGHT_PT / 72), dpi=DPI)
+    draw(fig, kept)
     args.out.mkdir(parents=True, exist_ok=True)
     for ext in ("pdf", "png"):
         path = args.out / f"graphical-abstract-JSA.{ext}"
         fig.savefig(path, dpi=DPI)
         print(f"wrote {path}")
     plt.close(fig)
-    for ci, (name, _sub, _envs) in enumerate(COLUMNS):
-        row = "; ".join(
-            f"{fam.replace(chr(10), ' ')}: " + " ".join(
-                {AVAILABLE: "A", PROXY: "P", UNAVAILABLE: "U"}[states[(ci, m)]]
-                for m in metrics)
-            for fam, metrics in FAMILIES)
-        print(f"  {name}: {row}")
+    for (name, *_rest), k in zip(COLUMNS, kept):
+        lost = [m for m in metrics if not k[m]]
+        print(f"  {name}: {sum(k.values())} of {len(k)} metrics kept"
+              + (f", lost: {', '.join(lost)}" if lost else ""))
     return 0
 
 
