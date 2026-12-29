@@ -3668,3 +3668,34 @@ The test failed there in one of three runs, and once in the CI. The two processe
 now share a CPU, and the profiler stays stopped until the buffer must be full. The test
 passes 20 times out of 20 there, on 64, 4, 2 and 1 CPU, and still fails when the warning is
 missing. The profiler was right, and did not change.
+
+## D61 - The graphical abstract says what the article says (2026-12-28)
+
+The journal takes a picture that sums up the article, next to it and not in it. The one of D21
+had three problems by now:
+
+- **Its words are not those of the article.** It spoke of canonical, hardware-backed and
+  portable metrics, which D22 replaced.
+- **It showed a table, and not the subject.** A reader who does not know the profiler could
+  not see that two applications share a server, nor what changes in a container or a virtual
+  machine.
+- **It was hard to read at the size of the journal**, 500 x 200 pixels. Its smaller text was
+  below 6 pt at 13 cm.
+
+`bench/plot/plot-graphical-abstract-jsa.py` now draws three servers from left to right: bare
+metal, containers, and virtual machines. Each has an application, its neighbor, what they
+share, and the place of the profiler. Under it there is one square per metric, and a line with
+the finding. No text is smaller than 6.9 pt at 13 cm, and the font is Arial, or Liberation Sans
+with the same widths.
+
+**The squares still come from the data.** They no longer tell apart what is read directly, from
+an estimate, or not at all. A square is full when the metric comes from the same kind of source
+as on bare metal, and empty otherwise. So `nets` of v3.3, an estimate everywhere, is no loss,
+and `llcocc` in the KVM guest is one, since only the estimate of v2.1 is left. All eight
+complementary metrics are there now: `psp` and `idle_preempt` were missing. A variant counts
+for the metrics that it reads on bare metal, because `idle_preempt` is from v3.3 alone. On this
+data the containers keep 15 of 15 metrics and the KVM guest 13; `mbw` and `llcocc` are lost.
+
+The name, the arguments and the size of the output are the same.
+
+*Effect on the archives:* none. The article and the dissertation do not have this picture.
