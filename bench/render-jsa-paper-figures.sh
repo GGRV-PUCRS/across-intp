@@ -70,7 +70,8 @@ FARM2="$STAGE/jsa-camp-02"               # 02-w5-colocation
 
 cd "$REPO"
 echo "== excluded runs and unmeasured metrics (provenance/*.tsv)"
-python3 bench/check-excluded-runs.py "$DATA/final/01-tier-a-cross-deployment" "$DATA/final/02-w5-colocation"
+python3 bench/check-excluded-runs.py "$DATA/final/01-tier-a-cross-deployment" "$DATA/final/02-w5-colocation" \
+    "$DATA/dev-runs/container-solo-5cls-r2" "$DATA/superseded/intp-bench-20260605_130235"
 if [[ $ALL_RUNS -eq 1 ]]; then
     echo "--all-runs: the listed runs are KEPT (manuscript version before the correction)"
 fi
@@ -135,16 +136,19 @@ echo "== [4/9] fig_cadence (merged: pooled + sensitivity)"
 # proxy readings, and with --raw-llcocc the regenerated table must equal it.
 python3 bench/analyze-cadence.py "$DATA/final/03-cadence-sweep" \
     --tsv "$WORK/cadence-fidelity.tsv" --out "$WORK/cadence-report.md" >/dev/null
-if [[ $RAW_LLCOCC -eq 1 ]]; then
-    diff_check "$WORK/cadence-fidelity.tsv" \
-        "$DATA/final/03-cadence-sweep/cadence-fidelity.tsv" \
-        "cadence-fidelity.tsv"
+if [[ $RAW_LLCOCC -eq 1 ]]; then      # without column 4, the reliability class, which D62 changed
+    cut -f1-3,5- "$WORK/cadence-fidelity.tsv" > "$WORK/cadence-readings.tsv"
+    cut -f1-3,5- "$DATA/final/03-cadence-sweep/cadence-fidelity.tsv" > "$WORK/cadence-readings-archive.tsv"
+    diff_check "$WORK/cadence-readings.tsv" "$WORK/cadence-readings-archive.tsv" "cadence-fidelity.tsv without its class"
 fi
 # --out must be passed explicitly: its default mkdir trips over the repo's
 # dangling 'results' symlink. No --by-env-tsv: the manuscript's figure has no
 # per-environment row.
 python3 bench/plot/plot-cadence-curves.py "$WORK/cadence-fidelity.tsv" \
     --out "$WORK/cadence-scratch" --jsa-merged "$WORK/fig_cadence.pdf"
+
+python3 bench/analyze-cadence.py "$DATA/final/03-cadence-sweep" --by-env \
+    --tsv "$WORK/cadence-by-env.tsv" --out "$WORK/cadence-by-env.md" >/dev/null
 
 echo "== [5/9] fig_overhead (F9 JSA style; all side outputs redirected)"
 python3 bench/analyze-cadence-overhead.py "$DATA/final/06-cadence-overhead-F9" \
@@ -223,6 +227,13 @@ python3 bench/plot/plot-fig11-fig12-jsa.py \
 cp "$WORK/fig11/Figure_11.pdf" "$WORK/fig_victim.pdf"
 cp "$WORK/fig11/Figure_12.pdf" "$WORK/fig_vmproxy.pdf"
 
+echo "== [9b/9] fig_agreement, fig_victims, fig_intervals and fig_levels (DECISIONS.md D62)"
+# They take the place of fig_faithfulness, fig_victim, fig_vmproxy, fig_cadence and
+# fig_claimclass in the article and, since December 29, 2026, in the dissertation.
+python3 bench/plot/plot-validity-figures.py "$DATA" --cross "$FARM1/cross-deployment.tsv" \
+    --tagged "$FARM1/cross-deployment-tagged.tsv" --w5 "$FARM2/w5-victim-delta-tagged.tsv" \
+    --cadence "$WORK/cadence-by-env.tsv" --out "$WORK"
+
 # Fig 14 (paper) per-variant fingerprints: regenerate both real-app
 # fingerprint TSVs, concatenate in the p2-realapps-combined order (tier-b rows
 # then tier-c rows), render the combined F12 PDF, then one self-contained
@@ -253,6 +264,7 @@ FIGS=(
     fig_availability fig_claimclass fig_psi fig_membwproxy fig_preempt
     fig_arch fig_cadence fig_overhead fig_pipeline fig_faithfulness
     fig_anomaly figA_anomaly_v33 fig_victim fig_vmproxy
+    fig_agreement fig_victims fig_intervals fig_levels
     fig_fingerprint fig_fingerprint_v33 fig_fingerprint_v21_prefix
     fig_truthscore fig_idi_decomp
     fig_oracle fig_oracle_matrix
@@ -318,8 +330,11 @@ except ImportError:
                               check=True, capture_output=True, text=True).stdout
 out = sys.argv[1]
 t = text(f"{out}/fig_membwproxy.pdf")
-ok = all(s in t for s in ("0.81", "413", "412"))
-print(f"  fig_membwproxy rho=0.81 n=413/412: {'OK' if ok else 'MISSING -- CHECK'}")
+ok = "64 bytes per miss" in t and "ρ" not in t      # single runs of one load are no sample of loads (D62)
+print(f"  fig_membwproxy line at 64 bytes per miss, no rho: {'OK' if ok else 'MISSING -- CHECK'}")
+t = text(f"{out}/fig_agreement.pdf")
+ok = t.count("ρ = 0.82") == 2 and t.count("ρ = 1.00") == t.count("ρ = 0.94") == 1
+print(f"  fig_agreement rho of llcmr over the loads, 0.82 and 0.82 on the host, 1.00 and 0.94 in the guest: {'OK' if ok else 'MISSING -- CHECK'}")
 t = text(f"{out}/fig_truthscore.pdf")
 ok = all(s in t for s in ("6966", "7365", "6495", "6947", "EVEN 8482", "EVEN 8085"))
 print(f"  fig_truthscore Y5/Y6 IASA means + EVEN lines: {'OK' if ok else 'MISSING -- CHECK'}")

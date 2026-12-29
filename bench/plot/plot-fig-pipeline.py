@@ -55,7 +55,7 @@ def main() -> int:
         ("experiment-set driver", style.SKY_BLUE,
          "run-big-batch.sh\nenv × variant ×\nworkload × rep"),
         ("bench engine", style.BLUISH_GREEN,
-         "run-intp-bench.sh\ndetect → build →\nsolo → pairwise →\noverhead →\ntimeseries → report"),
+         "run-intp-bench.sh\ndetect → build →\nsolo → pairwise →\nneighbors →\noverhead →\ntimeseries → report"),
         ("per-run artifacts", style.REDDISH_PURPLE,
          "profiler.tsv\ngroundtruth.tsv\nrun.json"),
         ("analysis scripts", style.VERMILLION,
