@@ -27,10 +27,10 @@ directional estimate only. UNAVAILABLE = metric emits `--` / NaN.
 
 | Generation | Microarch | RDT CMT | RDT MBM | CAT L3 | MBA | resctrl kernel |
 |------------|-----------|:-------:|:-------:|:------:|:---:|:--------------:|
-| Haswell-EP (v1) | Haswell | ✓ | — | — | — | 4.10+ |
-| Broadwell-EP (v2) | Broadwell | ✓ | ✓ | ✓ | — | 4.10+ |
-| Skylake-SP | Skylake | ✓ | ✓ | ✓ | ✓ | 4.12+ |
-| Cascade Lake-SP | Skylake | ✓ | ✓ | ✓ | ✓ | 4.12+ |
+| Haswell-EP (v1) | Haswell | ✓ | — | — | — | 4.14+ |
+| Broadwell-EP (v2) | Broadwell | ✓ | ✓ | ✓ | — | 4.10+, monitoring 4.14+ |
+| Skylake-SP | Skylake | ✓ | ✓ | ✓ | ✓ | 4.12+, monitoring 4.14+ |
+| Cascade Lake-SP | Skylake | ✓ | ✓ | ✓ | ✓ | 4.12+, monitoring 4.14+ |
 | Ice Lake-SP | Sunny Cove | ✓ | ✓ | ✓ | ✓ | 5.0+ |
 | **Sapphire Rapids** | Golden Cove | ✓ | ✓ | ✓ | ✓ | 5.18+ |
 | Emerald Rapids | Golden Cove | ✓ | ✓ | ✓ | ✓ | 6.2+ |
@@ -42,7 +42,7 @@ directional estimate only. UNAVAILABLE = metric emits `--` / NaN.
 # CPU flags (all should appear on Broadwell-EP+)
 grep -oP 'cqm|cqm_occup_llc|cqm_mbm_total|cqm_mbm_local|cat_l3|mba' /proc/cpuinfo | sort -u
 
-# resctrl monitoring features (kernel must be 4.10+)
+# resctrl monitoring features (kernel must be 4.14+)
 cat /sys/fs/resctrl/info/L3_MON/mon_features
 # Expected: llc_occupancy  mbm_total_bytes  mbm_local_bytes
 
@@ -269,7 +269,7 @@ sudo ./intp-ebpf-ring --pids $(pgrep -f my_workload)
 | Aspect | Intel Xeon (Broadwell+) | AMD EPYC (Rome+) | ARM Neoverse (N2+) |
 |--------|:-----------------------:|:-----------------:|:------------------:|
 | Metrics at full quality | 7/7 | 6/7 (no last-level `llcmr`) | 5-7/7 (MPAM needed) |
-| Min kernel for them | 4.10 | 5.1 | 6.19 |
+| Min kernel for them | 4.14 | 5.1 | 6.19 |
 | resctrl auto-mount | No | No | No |
 | detect auto-discovery | cpuinfo flags | resctrl files | resctrl files |
 | Uncore perf (whole host) | `uncore_imc` | `amd_df`, to Zen 3 | `arm_cmn` |

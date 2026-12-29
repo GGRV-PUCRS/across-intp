@@ -121,7 +121,7 @@ busy for no longer than its requests take (D45).
 | 1     | perf_uncore_imc | `uncore_imc_*` CAS_COUNT.RD+WR             | Intel  | any        | paranoid<=-1 / root   |
 | 2     | perf_amd_df     | `amd_df` events 0x07 + 0x40 x channel (0 to 7), umask 0x38 | AMD Zen to Zen 3 | 5.0 | paranoid<=-1 / root |
 | 3     | perf_arm_cmn    | `arm_cmn_*` event `hnf_mc_reqs`            | ARM    | 5.13       | paranoid<=-1 / root   |
-| 4     | resctrl_mbm     | `mbm_total_bytes` summed across L3 domains and, for the whole host, control groups | any    | 4.10/5.1/6.19 | resctrl mounted, root |
+| 4     | resctrl_mbm     | `mbm_total_bytes` summed across L3 domains and, for the whole host, control groups | any    | 4.14/5.1/6.19 | resctrl mounted, root |
 
 The first three count the traffic of the whole host, so `mbw` of a process or
 a cgroup comes from resctrl only (D12). Instead of `perf_event_paranoid <= -1`,
