@@ -33,7 +33,11 @@ keeping the canonical 7 intact.
 - `analyze-faithfulness.py` -- adjudicates the canonical 7 metrics vs `groundtruth.tsv` (W4).
 - `analyze-portable.py` -- adjudicates the VM-portable metrics (the `--portable-metrics` benchmark) vs ground truth.
 - `analyze-article-text.py` -- numbers of the JSA article's text that come straight from the archive, not from a figure or table.
-- `analyze-first-study.py` -- what the data of the SBAC-PAD paper say beyond its text: what ran next to v0.2, missing samples, correlations, and the speeds of the disk (DECISIONS.md D55).
+- `analyze-validity.py` -- what the archive says about the claims of the JSA article that a reader may doubt: equivalence of the containers to bare metal, rank correlations with the load as the unit, each victim inside the VM, order and stability of the runs.
+- `analyze-neighbors.py` -- what the metrics tell about neighbors of several kinds, next to what each victim loses, and what the profilers cost (DECISIONS.md D63 and D65); `plot/plot-neighbors.py` and `plot/plot-cost.py` draw it.
+- `second-host/run-rounds.sh` -- the unattended queue that ran the neighbors and the cost of the profilers on the second host (DECISIONS.md D63): the order of the rounds, the place of victim, neighbor and profiler, which runs count and which are repeated; `watch-host.py` next to it checks that the host is idle.
+- `analyze-first-study.py` -- what the data of the SBAC-PAD paper say beyond its text: what ran next to v0.2, missing samples, correlations, and the speeds of the disk (DECISIONS.md D55); and `mbw` and `cpu` of its releases against stress-ng (`docs/ARTICLE-CORRECTIONS.md`, part 2).
+- `analyze-conference-agreement.py` -- how far the releases of that paper agree with each other: the correlations and readings of `docs/ARTICLE-CORRECTIONS.md`, part 2.
 - `cause-tests/README.md` -- tests for the causes of differences in the campaign, with their readings; `analyze-cause-tests.py` prints the numbers.
 - `hibench/README.md` -- Track B (HiBench Spark subset) for fidelity checks.
 - `findings/README.md` -- canonical index of benchmark findings and diagnoses.
@@ -63,6 +67,9 @@ sudo ./run-intp-bench.sh --variants v1,v2,v3.1,v3
 
 # focus on the c-abi-cgroup container/cross-deployment variants
 sudo ./run-intp-bench.sh --variants v2.1,v3.3
+
+# every victim alone and next to neighbors of several kinds, in random rounds (DECISIONS.md D63)
+sudo ./run-intp-bench.sh --stage neighbors --env vm-guest --vm-image IMAGE --variants v2.1,v3.3 --portable-metrics --seed 63 --reps 10
 
 # enable a container env (docker / podman / lxc / k8s share the same launcher)
 sudo ./run-intp-bench.sh --env bare,container
