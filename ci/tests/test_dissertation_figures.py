@@ -89,13 +89,31 @@ def test_the_speeds_compute(tmp_path):
     assert again == [table[0]] + [line[:2] + ["0.50", "0.50"] + line[4:] for line in table[1:]]
 
 
+def test_the_job_durations_compute(tmp_path):
+    """The archive of release v0.1.0 is not in the repository. Here every job takes 20 s alone and 25 s with
+    any additional workload; the rows and the columns are those of the table."""
+    table = [line.split("\t") for line in (HERE / "hibench-jobs.tsv").read_text().splitlines()]
+    profiles = ("standard", "nets-extreme", "cache-extreme", "cpu-extreme", "mem-extreme", "netp-extreme", "disk-extreme")
+    for profile in profiles:
+        for variant in ("v0.2", "v2", "v3.2"):
+            for job in table[0][2:]:
+                rep = (tmp_path / "sbac_results-publish/hibench" / f"{profile}-large-20260523_000000" / "bare" / variant
+                       / "hibench" / job / "rep1")
+                rep.mkdir(parents=True)
+                (rep / "run.json").write_text(f'{{"elapsed_s": {20 if profile == "standard" else 25}}}')
+    out = run("hibench-jobs.py", tmp_path)
+    assert out.returncode == 0, out.stderr
+    again = [line.split("\t") for line in out.stdout.splitlines()]
+    assert again == [table[0]] + [line[:2] + ["25"] * 6 for line in table[1:]]
+
+
 def test_the_command_names_files_that_the_scripts_draw():
     """render-dissertation-figures.sh copies the figures by name."""
     bench = PLOT.parent
     text = (bench / "render-dissertation-figures.sh").read_text()
     first = [line.split()[0] for line in text.split("<<'FILES'\n")[1].split("\nFILES\n")[0].splitlines()]
     second = text.split("for name in ")[1].split("; do")[0].replace("\\\n", " ").split()
-    assert (len(first), len(second)) == (9, 17)
+    assert (len(first), len(second)) == (9, 16)
     sys.path.insert(0, str(PLOT))
     try:
         import fig_names
@@ -117,7 +135,7 @@ def test_the_labels_fit(tmp_path):
     assert out.returncode == 0, out.stderr
     changed = {p.name for p in tree.iterdir() if p.read_bytes() != (PLOT / p.name).read_bytes()}
     assert changed == {line.split(":")[0] for line in out.stdout.splitlines()}
-    assert len(changed) == 6
+    assert len(changed) == 7
     for name in changed:
         compile((tree / name).read_text(encoding="utf-8"), name, "exec")
     # The second run finds none of its texts, and must leave the files alone.

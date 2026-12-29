@@ -10,7 +10,7 @@
 #             and extra/
 #   JSA_DIR   IntP-JSA-consolidated-data/, from
 #             IntP-JSA-complete-data-20260918.tar.xz (release v0.2.1)
-#   OUT_DIR   receives the 36 files, in first-study/, second-study/ and
+#   OUT_DIR   receives the 35 files, in first-study/, second-study/ and
 #             dissertation/
 #
 # bench/plot/dissertation/README.md says what each file shows. The plotting
@@ -67,9 +67,9 @@ FILES
 
 echo "== figures of the second study"
 JSASTAGE="$WORK/stage" bash bench/render-jsa-paper-figures.sh "$JSA" "$WORK/second"
-for name in fig_pipeline fig_arch fig_faithfulness fig_membwproxy fig_psi \
-            fig_preempt fig_victim fig_vmproxy fig_overhead fig_cadence \
-            fig_claimclass fig_availability fig_fingerprint_v33 \
+for name in fig_pipeline fig_arch fig_agreement fig_membwproxy fig_psi \
+            fig_preempt fig_victims fig_overhead fig_intervals fig_levels \
+            fig_availability fig_fingerprint_v33 \
             fig_fingerprint_v21_prefix fig_anomaly figA_anomaly_v33 \
             fig_truthscore; do
     cp "$WORK/second/$name.pdf" "$OUT/second-study/"
@@ -80,5 +80,5 @@ python3 bench/plot/plot-iada-sim.py "$R/gate-T1-A-n10.tsv" \
 cp "$WORK/scheduling/pdf/"*.pdf "$OUT/second-study/fig_tiers.pdf"
 
 echo
-echo "ALL 36 FILES RENDERED in $OUT"
+echo "ALL 35 FILES RENDERED in $OUT"
 echo "The working files are in $WORK. You can delete them."

@@ -10,7 +10,7 @@ script and the data of every figure.
 
 ## All figures in one command
 
-`bench/render-dissertation-figures.sh` draws the 36 files from the two public data
+`bench/render-dissertation-figures.sh` draws the 35 files from the two public data
 archives. It needs Python 3 with `pip install -r bench/plot/requirements.txt`, and
 takes about a minute. From an empty directory:
 
@@ -43,7 +43,7 @@ architecture of the first study and the decision procedure.
 | | `traces-nonmeasured.pdf` | the 600-second trace with a changing load, in four variants |
 | | `hibench-nonmeasured.pdf` | HiBench under each antagonist profile, in the variants that the article leaves out |
 | `plot-causes.py` | `tool-vs-system.pdf` | agreement of two sets of profiles when only the tool changes, and when only the kernel changes |
-| | `victim-speed.pdf` | speed of each victim next to the memory-bandwidth aggressor |
+| | `victim-speed.pdf` | throughput of each victim under colocation with the memory-bandwidth aggressor |
 
 The command above draws them too. To draw them alone, `plot-causes.py` reads two
 tables of this directory and nothing else:
@@ -95,9 +95,13 @@ their readings are known to be wrong:
 - v1.1 loses 15 % of its samples on average, and all of them in the worst run.
   On HiBench its `llcocc` reads almost zero, because it looks for the processes
   of the target by name.
+- Three of the six HiBench jobs, terasort, wordcount and kmeans, failed in every run
+  of the four variants, so their means are of a host without a job (`DECISIONS.md`,
+  D67, item 4). The figures `hibench-nonmeasured.pdf` and `hibench-llcocc.pdf` read
+  them.
 - `app15_query_inerge` is `app15_query_merge`, which the harness misspelled.
 
-### The two tables
+### The three tables
 
 **`tool-vs-system.tsv`** holds Pearson correlations between two sets of
 profiles. A profile is the mean of 12 repetitions of one synthetic workload,
@@ -124,7 +128,14 @@ in the figure; those that end in `_ebpf` are v3.3.
 - `first_host`: 12 repetitions of the archived campaign.
 - `one_socket` and `two_sockets`: three repetitions on a 2x Xeon Silver 4514Y
   host, with victim and aggressor on one socket or on separate sockets.
-  `second-host-runs.tsv` has the value of each of these 120 runs.
+  `second-host-runs.tsv` has the value of each of these 120 runs. It also has the CPUs of
+  the host that were busy (`busy_cpus`) and their clock (`clock_ghz`), both computed from
+  `groundtruth.tsv` as `bench/analyze-article-text.py` does for the first host, and how many
+  workers of `app07_ordering` the kernel ended for lack of memory from the start to the end
+  of the run (`killed_workers`, from the kernel log of the host).
+  `bench/analyze-cause-tests.py` prints them. `app13_query_scan` alone keeps only half a CPU
+  busy, and its clock means nothing: it reads up to 3.6 GHz, more than the 3.4 GHz that the
+  processors allow.
 
 This command computes the table again. `ARCHIVE` is `IntP-JSA-consolidated-data/`,
 from `IntP-JSA-complete-data-20260918.tar.xz` (release v0.2.1):
@@ -133,11 +144,26 @@ from `IntP-JSA-complete-data-20260918.tar.xz` (release v0.2.1):
 python3 bench/plot/dissertation/victim-speed.py ARCHIVE
 ```
 
+**`hibench-jobs.tsv`** holds how much longer each HiBench job takes with an
+additional workload, in % of its duration alone (medians of 12 repetitions). In
+these runs the variants had no target, so a reading that changes with the
+additional workload shows what this workload uses, and only the duration shows its
+effect on HiBench. The durations are in whole seconds, for jobs of 10 to 50 s, and
+the profiles ran one after the other, always in the same order. `dfsioe` is
+limited by the disk, which writes at one of two rates on this host, so its
+values say nothing about the additional workload. The dissertation gives the range
+over the other five jobs. This command computes the table again, with `PUBLISHED`
+as above:
+
+```bash
+python3 bench/plot/dissertation/hibench-jobs.py PUBLISHED
+```
+
 ## Figures taken from the two studies
 
 `labels.py` changes the printed names in a copy of the plotting scripts, for
-example `C` into `C-cgroup (v2.1)`. The data, the axes and the colors stay as they
-are. `bench/render-dissertation-figures.sh` makes the copy, runs `labels.py` and
+example `C` into `C-cgroup (v2.1)`, and the axis label `interference (%)` into
+`reading (%)`. The data, the scales and the colors stay as they are. `bench/render-dissertation-figures.sh` makes the copy, runs `labels.py` and
 then the scripts of the two articles in it:
 
 - `bench/plot/render-paper-figures.py`, for the first study;

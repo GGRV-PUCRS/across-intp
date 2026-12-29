@@ -47,6 +47,13 @@ CHANGES = {
         ('VARIANT_LABEL = {"v2.1": "C", "v3.3": "eBPF"}',
          'VARIANT_LABEL = {"v2.1": "C-cgroup (v2.1)", "v3.3": "eBPF-cgroup (v3.3)"}'),
     ],
+    # The columns are too narrow: no version number in the figure of the victims, and C and eBPF alone in that of the intervals.
+    "plot-validity-figures.py": [
+        ('ax.set_title(style.VARIANT_LABEL[var], fontsize=style.BODY, color=MUTED, pad=1)',
+         'ax.set_title(style.VARIANT_LABEL[var].split(" (")[0], fontsize=style.BODY, color=MUTED, pad=1)'),
+        ('ax.set_xticklabels([style.VARIANT_LABEL[v] for v in VARIANTS] * 3, color=MUTED)',
+         'ax.set_xticklabels([style.VARIANT_LABEL[v].split("-")[0] for v in VARIANTS] * 3, color=MUTED)'),
+    ],
     # Scheduling analysis (Chapter 9)
     "plot-iada-sim.py": [
         ('"Canonical 7-metric\\n(RDT — IADA baseline)"', '"original 7 metrics"'),
@@ -66,6 +73,15 @@ CHANGES = {
 }
 
 
+# In every place of these scripts: the profiler gives readings, and the dissertation keeps "interference" for the
+# degradation of an application.
+WORDS = {
+    "plot-intp-bench.py": [('"interference (%)"', '"reading (%)"'), ('"mean interference (%)"', '"mean reading (%)"'),
+                           ('"Δ interference (pairwise − solo, %)"', '"index (mean in pairs − mean alone, points)"')],
+    "plot-hibench.py": [('"interference (%)"', '"reading (%)"'), ('"mean interference (%)"', '"mean reading (%)"')],
+}
+
+
 def main():
     if len(sys.argv) != 2:
         sys.exit(__doc__)
@@ -76,6 +92,10 @@ def main():
         for old, new in pairs:
             if text.count(old) != 1:
                 wrong.append(f"{name}: found {text.count(old)} times: {old[:60]!r}")
+            text = text.replace(old, new)
+        for old, new in WORDS.get(name, []):
+            if old not in text:
+                wrong.append(f"{name}: not found: {old!r}")
             text = text.replace(old, new)
         done[name] = text
     if wrong:
