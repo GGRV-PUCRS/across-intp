@@ -26,7 +26,13 @@ What changes from row to row (DECISIONS.md D36):
   cpu    v3.2 left out where it lost CPU time of the target (app06, app10 and
          app12b; D27, item 5).
 
-This is the table of Section S7 of the JSA article's supplement.
+This is Table S5 of the JSA article's supplement. The tables after it are behind the
+text of its Section S7: each metric alone, the readings that the defects reach, `blk`
+without the mixed IO load, and the two largest metrics of each load.
+
+All values are means, over the samples of a run and then over the runs, as in the
+paper. Medians would differ for the `cpu` of v3.2, which counts the time of a task when
+it leaves the CPU: most of its samples are low, and some are close to 100 %.
 """
 
 import argparse
@@ -40,10 +46,17 @@ from itertools import combinations
 METRICS = ("netp", "nets", "blk", "mbw", "llcmr", "llcocc", "cpu")
 RELEASES = ("v0.2", "v1.1", "v2", "v3.2")
 MBW_FACTOR = {"v0.2": 2, "v1.1": 2, "v2": 3, "v3.2": 1}
-DISK = ("app13_query_scan", "app14_query_join", "app15_query_merge")
+MIXED_IO = "app15_query_merge"
+DISK = ("app13_query_scan", "app14_query_join", MIXED_IO)
 ROWS = (("published", ()), ("mbw corrected", ("mbw",)), ("blk of the disk loads left out", ("blk",)),
         ("both", ("mbw", "blk")), ("both, llcmr left out", ("mbw", "blk", "llcmr")),
         ("both, llcmr and cpu left out", ("mbw", "blk", "llcmr", "cpu")))
+
+# the metric, the release with the defect, and the loads to look at: those that the defect
+# reaches, and for `cpu` also HiBench, which it does not reach
+REACHED = (("blk", "v3.2", DISK),
+           ("llcmr", "v2", ("app11b_tcp_veth", "pairwise/tcp_v_tcp_veth", "hibench-.*")),
+           ("cpu", "v3.2", ("app06_ordering", "app10_search", "app12b_udp_veth", "hibench-.*")))
 
 
 def affected(release, app, metric):
@@ -70,19 +83,29 @@ def mean(xs):
     return statistics.fmean(xs) if xs else None
 
 
-def cells_of(rows, stage):
-    """{(release, cell): [mean per metric]} over the runs of the stages that match."""
+def runs_of(rows, stage):
+    """{(release, cell): [the metrics of each run]} of the stages that match."""
     runs = {}
     for r in rows:
         if r["env"] == "bare" and r["variant"] in RELEASES and re.fullmatch(stage, r["stage"]):
             cell = r["workload"] if r["stage"] == "solo" else f"{r['stage']}/{r['workload']}"
             runs.setdefault((r["variant"], cell), []).append([number(r[m]) for m in METRICS])
-    return {k: [mean(x[i] for x in xs) for i in range(len(METRICS))] for k, xs in runs.items()}
+    return runs
+
+
+def cells_of(rows, stage):
+    """{(release, cell): [mean per metric]} over the runs of the stages that match."""
+    return {k: [mean(x[i] for x in xs) for i in range(len(METRICS))] for k, xs in runs_of(rows, stage).items()}
+
+
+def common(cells):
+    """The loads that every release has."""
+    return sorted(set.intersection(*({a for r, a in cells if r == rel} for rel in {r for r, _ in cells})))
 
 
 def vectors(cells, fixes, standardize=False):
     """{release: vector}, with None where a reading is missing or left out."""
-    apps = sorted(set.intersection(*({a for r, a in cells if r == rel} for rel in {r for r, _ in cells})))
+    apps = common(cells)
     out = {}
     for rel in {r for r, _ in cells}:
         for app in apps:
@@ -109,6 +132,46 @@ def pearson(a, b):
     if len(set(a)) < 2 or len(set(b)) < 2:
         return float("nan")
     return statistics.correlation(a, b)
+
+
+def table(title, *header):
+    print(f"\n{title}:\n\n| | {' | '.join(header)} |\n| --- |{' ---: |' * len(header)}")
+
+
+def reached(rows):
+    """The four releases on the loads of REACHED, and the lowest and the highest run of
+    the one that has the defect."""
+    runs = runs_of(rows, ".*")
+    table("Readings that each defect reaches, means in %, and `cpu` of HiBench, which it does not reach (docs/ARTICLE-CORRECTIONS.md, part 2)",
+          *RELEASES, "runs of the release with the defect")
+    for metric, release, loads in REACHED:
+        i = METRICS.index(metric)
+        for load in loads:
+            found = {rel: [x[i] for (r, cell), xs in runs.items() if r == rel and re.fullmatch(load, cell) for x in xs if x[i] is not None]
+                     for rel in RELEASES}
+            if all(found.values()):
+                own = found[release]
+                name = "HiBench" if load.startswith("hibench") else load.split("/")[-1]
+                print(f"| {metric}, {name} | " + " | ".join(f"{mean(found[rel]):.2f}" for rel in RELEASES)
+                      + f" | {release}: {len(own)} runs, {min(own):.2f} to {max(own):.2f} |")
+
+
+def without_mixed_io(cells):
+    """v3.2 reads 0 on this load, which lowers its correlation with every other release."""
+    table("`blk` alone, v3.2 with each other release (docs/ARTICLE-CORRECTIONS.md, part 2)", *RELEASES[:3])
+    for name, left_out in (("every load", ()), (f"without {MIXED_IO}", (MIXED_IO,))):
+        blk = {rel: [cells[rel, a][METRICS.index("blk")] for a in common(cells) if a not in left_out] for rel in RELEASES}
+        print(f"| {name} | " + " | ".join(f"{pearson(blk[rel], blk['v3.2']):.3f}" for rel in RELEASES[:3]) + " |")
+
+
+def largest(cells):
+    table("The two largest metrics of each load alone, as published, means in % (docs/ARTICLE-CORRECTIONS.md, part 2)", *RELEASES)
+    for app in common(cells):
+        first = []
+        for rel in RELEASES:
+            level = {m: x for m, x in zip(METRICS, cells[rel, app]) if x is not None}
+            first.append(", ".join(f"{m} {level[m]:.1f}" for m in sorted(level, key=level.get, reverse=True)[:2]))
+        print(f"| {app} | " + " | ".join(first) + " |")
 
 
 def main():
@@ -139,6 +202,9 @@ def main():
             a, b = v["v2"][i::len(METRICS)], v["v3.2"][i::len(METRICS)]
             rs.append(f"{pearson(a, b):.3f}")
         print(f"| {name} | " + " | ".join(rs) + " |")
+    reached(rows)
+    without_mixed_io(cells)
+    largest(cells)
 
 
 if __name__ == "__main__":

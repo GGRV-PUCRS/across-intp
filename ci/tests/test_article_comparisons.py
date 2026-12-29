@@ -175,7 +175,7 @@ def test_article_text(tmp_path):
     psp, idle = rows["app05_streaming"]
     assert psp == ["v3.3", "psp", "30.0", "--", "--", "+1,000 (34.33x)", "--", "--"]
     assert idle[5] == "+990"
-    network, rounds, disk, quota, slow, fast, dsb = rows["bare metal"]
+    network, rounds, disk, _busy, quota, slow, fast, dsb = rows["bare metal"]       # the rest is in test_article_text.py
     assert network == ["1.60", "1.50"]
     assert rounds == ["30,000 / 110", "33,000 / 100", "17,000 / 150"]
     assert disk == ["0.020", "0.015", "-25 %"]
