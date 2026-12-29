@@ -1,5 +1,5 @@
-"""bench/analyze-first-study.py (DECISIONS.md D55 and D57), on a small made-up campaign
-whose answers are known."""
+"""bench/analyze-first-study.py (DECISIONS.md D55 and D57, and docs/ARTICLE-CORRECTIONS.md),
+on a small made-up campaign whose answers are known."""
 from __future__ import annotations
 
 import os
@@ -39,6 +39,11 @@ def _run(at: Path, own: list[dict[str, float]], host: list[dict[str, float]], sk
     _write(at / "groundtruth.tsv", "\t".join(HOST) + "\n" + "\t".join(["990", *["9e9"] * 5]) + "\n" + "".join(
         f"{995 + i}.000\t" + "\t".join(f"{r.get(c, 0):g}" for c in HOST[1:]) + "\n" for i, r in enumerate(host)))
     _write(at / "profiler.stap.log", f"WARNING: Number of errors: 0, skipped probes: {skipped}\n" if skipped else "")
+
+
+def _means(payload: Path, rows: list[tuple]) -> None:
+    _write(payload / "aggregate-means.tsv", "\t".join(["env", "variant", "stage", "workload", "rep", *METRICS]) + "\n" + "".join(
+        "\t".join(map(str, r)) + "\n" for r in rows))
 
 
 def _overhead(at: Path, ops: float, busy: int, switches: int) -> None:
@@ -83,7 +88,8 @@ def _campaign(tmp: Path) -> tuple[Path, Path]:
             _run(payload / f"bare/{var}/solo/app13_query_scan/rep{rep}",
                  [{"blk": 99, "cpu": 3 + rep}] * 90, [{"disk_write_mb": rate}] * 100)
     # the network pair is idle next to v0.2, because the kernel drops new connections since 18.5 s after its start.
-    # The first look at the log still has a message of the run before
+    # The first look at the log still has a message of the run before. One of its loads alone fills the network
+    _run(payload / "bare/v0.2/solo/app11_sort_net/rep1", [{"netp": 99}] * 90, [{"cpu_busy_pct": 50}] * 100)
     _run(payload / "bare/v0.2/pairwise/net_v_net/rep1",
          [{"netp": 5}] * 88, [{"cpu_busy_pct": 88}] * 4 + [{"cpu_busy_pct": 1}] * 96)
     log = "epoch=1 iso=2026-05-22T01:00:20+00:00\n--- dmesg new ---\n" + "".join(f"2026-05-22T{t}+00:00 {text}\n" for t, text in (
@@ -98,9 +104,8 @@ def _campaign(tmp: Path) -> tuple[Path, Path]:
     for rep, (mbw, ceiling) in enumerate(((0.1, 281600), (0.8, 42656), (0.3, 281600)), 1):
         _run(payload / f"bare/v0.2/solo/app04_ml_llc/rep{rep}", [{"mbw": mbw}] * 90, [{"cpu_busy_pct": 9}] * 100)
         _write(payload / f"bare/v0.2/solo/app04_ml_llc/rep{rep}/profiler.helper.log", f"[00:55:12] info: dram_bw={ceiling} MB/s l3=1 KB\n")
-    rows = [("solo", "app03", 40, 20), ("pairwise", "net_v_net", 0, 0), ("pairwise", "cpu_v_cache", 50, 30)]
-    _write(payload / "aggregate-means.tsv", "\t".join(["env", "variant", "stage", "workload", "rep", *METRICS]) + "\n" + "".join(
-        f"bare\tv0.2\t{stage}\t{load}\t1\t0\t0\t0\t0\t{cache}\t{cache}\t{cpu}\n" for stage, load, cache, cpu in rows))
+    rows = [("solo", "app03", 40, 20, 9), ("pairwise", "net_v_net", 0, 0, 0), ("pairwise", "cpu_v_cache", 50, 30, 4)]
+    _means(payload, [("bare", "v0.2", stage, load, 1, 0, 0, blk, 0, cache, cache, cpu) for stage, load, cache, cpu, blk in rows])
     return payload, raw
 
 
@@ -123,9 +128,9 @@ def test_samples_that_are_missing_and_alarms(tmp_path):
 def test_the_network_pair(tmp_path):
     tables = _tables(*_campaign(tmp_path))
     pair = tables["The pair net_v_net: how busy the host is, netp, and the samples that are missing (item 3)"]
-    assert pair["v0.2",] == ["1", "88", "1", "5", "2"]
+    assert pair["v0.2",] == ["1", "88", "1", "5", "99", "2", "2.2"]
     index = tables["Discrimination index: mean change of the metrics from the loads alone to the pairs, in points (item 3)"]
-    assert index["v0.2",] == ["-15.0", "-5.0", "+10.0", "+10.0"]
+    assert index["v0.2",] == ["-15.0", "-5.0", "+10.0", "+10.0", "-7.0"]
 
 
 def test_the_kernel_drops_the_connections_of_the_pair(tmp_path):
@@ -161,6 +166,117 @@ def test_the_speeds_of_the_disk(tmp_path):
     speeds = _tables(*_campaign(tmp_path))["Speed of the disk in each run (item 5)"]
     assert speeds["app13_query_scan", "v2"] == ["2", "2", "2,800", "4.0 to 5.0"]
     assert speeds["app13_query_scan", "v3.2"] == ["2", "0", "1,200", "4.0 to 5.0"]
+
+
+def test_mbw_against_the_bandwidth_of_the_workers(tmp_path):
+    """Two workers move 140.8 GB/s, half of what the host can. v2 reads a third of that; v3.2 all of
+    it, and on the pair only its own load. The older stress-ng prints one number per worker, and the
+    MB of both has 2^20 bytes: 70.4 GB/s are 67138.67 of them."""
+    payload, _ = _campaign(tmp_path)
+    old = "stress-ng: info:  [1] stress-ng-stream: memory rate: 67138.67 MB/sec, 4831.39 Mflop/sec (instance 0)\n" * 2
+    new = "stress-ng: info:  [1] stream: memory rate: 40283.20 MB read/sec, 26855.47 MB write/sec, 748.37 double precision Mflop/sec (instance 0)\n" * 2
+    for var, log, mbw in (("v0.2", old, 25), ("v2", new, 17), ("v3.2", new, 50)):
+        at = payload / f"bare/{var}/solo/app04_streaming/rep1"
+        _run(at, [{"mbw": mbw}] * 90, [{}] * 100)
+        _write(at / "workload.log", log)
+    at = payload / "bare/v3.2/pairwise/stream_v_stream/rep1"
+    _run(at, [{"mbw": 25}] * 90, [{}] * 100)
+    _write(at / "workload.log", new)
+    _write(at / "antagonist.log", new)
+    table = next(t for title, t in _tables(payload).items() if "for its own workers, 1.00 being correct" in title)
+    assert table["app04_streaming",] == ["0.50", "--", "0.34", "1.00", "70.4, --, 47.9, 140.8"]
+    assert table["stream_v_stream",] == ["--", "--", "--", "0.25", "--, --, --, 70.4"]
+
+
+def test_cpu_against_the_time_of_the_workers(tmp_path):
+    """24 busy workers have a half of the 48 CPUs. v2 reads it, and v3.2, which counts late and at most
+    100 %, does not. Workers of two kinds add up: 12 and 4 CPUs. iperf3 does not report its time."""
+    payload, _ = _campaign(tmp_path)
+    line = "stress-ng: metrc: [1] {}   1000   {:.2f}   {:.2f}   {:.2f}   10.00   1.00\n"
+    one, two = line.format("cpu", 100, 2390, 10), line.format("cpu", 100, 1200, 0) + line.format("vm", 120, 300, 180)
+    iperf = "[SUM]   0.00-100.00 sec  9.99 TBytes   800 Gbits/sec  0.020 ms  0/1000 (0%)  receiver\n"
+    for load, log, v2, v32 in (("app10_search", one, [50], [10, 10, 10, 100]), ("app09_classification", two, [34], [32]),
+                               ("app12b_udp_veth", iperf, [34], [0])):
+        for var, levels in (("v2", v2), ("v3.2", v32)):
+            at = payload / f"bare/{var}/solo/{load}/rep1"
+            _run(at, [{"cpu": x} for x in levels] * 20, [{}] * 100)
+            _write(at / "workload.log", log)
+    table = next(t for title, t in _tables(payload).items() if title.startswith("`cpu` of the loads alone against"))
+    assert table["app10_search",] == ["50.0", "50.0", "+0.0", "32.5", "50.0", "-17.5"]
+    assert table["app09_classification",] == ["34.0", "33.3", "+0.7", "32.0", "33.3", "-1.3"]
+    assert table["app12b_udp_veth",] == ["34.0", "--", "--", "0.0", "--", "--"]
+    assert table["app03_ml_llc",] == ["25.0", "--", "--", "25.0", "--", "--"]        # its runs have no log here
+    assert table["all but app06 and app10",] == ["--", "--", "+0.7", "--", "--", "-1.3"]
+
+
+def test_the_means_against_the_raw_runs(tmp_path):
+    """Twelve runs of one load, a trace and a run of HiBench. Then the table gets a value that is off by
+    more than its rounding, one that is missing, and a row without a run."""
+    (tmp_path / "overhead").mkdir()
+    places = {("bare", "v2", "solo", "app10_search", rep): f"bare/v2/solo/app10_search/rep{rep}" for rep in range(1, 13)}
+    places["bare", "v2", "timeseries", "mixed_long", 1] = "bare/v2/timeseries/mixed_long/rep1"
+    places["bare", "v2", "hibench-cpu-extreme", "terasort", 1] = "hibench/cpu-extreme-large-20260519_131512/bare/v2/hibench/terasort/rep1"
+    for at in places.values():
+        _run(tmp_path / at, [{"cpu": 10}, {"cpu": 20}, {"cpu": 20}], [{}] * 5)
+    rows = {key: [*key, *["0.000"] * 6, "16.667"] for key in places}
+    title = "aggregate-means.tsv against the raw runs (docs/ARTICLE-CORRECTIONS.md, part 2)"
+    cells = ["3", "1", "bare/v2/hibench-cpu-extreme/terasort (1), bare/v2/timeseries/mixed_long (1)"]
+    _means(tmp_path, [*rows.values()])
+    assert _tables(tmp_path)[title][()] == ["14", "14", "0", "98", "0", *cells]
+    rows["bare", "v2", "solo", "app10_search", 3][-1] = "16.669"
+    rows["bare", "v2", "solo", "app10_search", 4][-1] = "--"
+    rows["bare", "v2", "solo", "app10_search", 13] = ["bare", "v2", "solo", "app10_search", 13, *["0.000"] * 7]
+    _means(tmp_path, [*rows.values()])
+    assert _tables(tmp_path)[title][()] == ["15", "14", "1", "98", "2", *cells]
+
+
+def test_how_the_variants_agree(tmp_path):
+    """Three loads that use four metrics: the other nine means are zero in both variants. v3.2 reads
+    `cpu` the other way around."""
+    payload, _ = _campaign(tmp_path)
+    loads = {"app01": (10, 20, 30, 40), "app02": (20, 30, 50, 10), "app03": (30, 60, 40, 25)}
+    _means(payload, [("bare", var, "solo", load, 1, 0, 0, 0, *used[:3], 50 - used[3] if var == "v3.2" else used[3])
+                     for var in ("v2", "v3.2") for load, used in loads.items()])
+    table = next(t for title, t in _tables(payload).items() if title.startswith("How the variants agree on the loads alone"))
+    assert table["v0.2", "v2"] == ["0", "--", "0", "--", "--"]
+    means, r, used, among_these, alone = table["v2", "v3.2"]
+    assert (means, used, alone) == ("21", "12", "-1.00 to 1.00")
+    assert float(among_these) < float(r) < 1
+
+
+def test_cpu_of_the_loopback_loads_and_context_switches(tmp_path):
+    """An eBPF program on the tracepoint hides the switches from perf stat, but not from its other event."""
+    payload, _ = _campaign(tmp_path)
+    at = payload / "bare/v0.2/solo/app11_sort_net/rep1"
+    _run(at, [{"cpu": 13}] * 90, [{"cpu_busy_pct": 60}] * 5 + [{"cpu_busy_pct": 45}] * 95)
+    _write(at / "workload.log", "stress-ng: info:  [1] sock   1000   100.00   1000.00   1256.00   10.00   1.00\n")
+    at = payload / "overhead/bare/v3.2/ref_cpu/rep1"
+    _overhead(at, 1000, 100_000, 12_600)
+    _write(at / "perf_stat.csv", "12600,,context-switches,1,100.00,,\n0,,sched:sched_switch,1,100.00,,\n")
+    tables = _tables(payload)
+    cpu = next(t for title, t in tables.items() if title.startswith("`cpu` of the two loads over loopback"))
+    assert cpu["app11_sort_net", "v0.2"] == ["13.0", "47.0", "45.2"]       # one sample of the host is from before the profiler
+    switches = next(t for title, t in tables.items() if title.startswith("Context switches of the overhead runs"))
+    assert switches["v3.2", "ref_cpu"] == ["1", "+26", "-100"]
+    assert switches["v2", "ref_cpu"] == ["2", "+20", "+20"]
+
+
+def test_hibench_jobs_that_failed_and_the_seconds_before_a_job(tmp_path):
+    """Two jobs in two conditions, of which one job fails. Its samples count, as in the means that were
+    published. The runs of the package of May 2026 are beside the directory that the script gets."""
+    payload, _ = _campaign(tmp_path)
+    for var, top in (("v2", payload / "hibench"), ("v3.2", payload / "hibench"), ("v3", payload / "../hibench/_ub24-raw")):
+        for condition, more in (("standard", 0), ("cpu-extreme", 20)):
+            for job, code, cpu in (("bayes", 0, 40), ("kmeans", 1, 20)):
+                at = top / f"{condition}-large-20260519_1/bare/{var}/hibench/{job}/rep1"
+                _run(at, [{"cpu": more}] * 15 + [{"cpu": cpu + more}] * 30, [])
+                _write(at / "workload.log", f"job\n===== rep 1 end rc={code} 2026-05-19T01:00:00+02:00 =====\n")
+    tables = _tables(payload)
+    jobs = next(t for title, t in tables.items() if title.startswith("HiBench: jobs that failed"))
+    assert jobs["v2",] == ["4", "2", "kmeans (2)", "33", "20.0", "0.0", "30.0"]
+    assert set(jobs) == {("v2",), ("v3",), ("v3.2",)}
+    agree = next(t for title, t in tables.items() if title.startswith("How the variants agree on HiBench"))
+    assert agree["v2", "v3.2"] == ["1.00", "1.00"]
 
 
 def test_it_asks_for_the_two_directories(tmp_path):
