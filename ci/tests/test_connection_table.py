@@ -47,6 +47,7 @@ log() {{ :; }}; warn() {{ echo "$*" >&2; }}; record_index() {{ echo "$*"; }}
 variant_kernel_ok() {{ :; }}; variant_env_ok() {{ :; }}; launch_workload() {{ echo $$; }}; _workload_running() {{ :; }}
 _cgroup_limits() {{ echo "- - -"; }}; _workdir_of_run() {{ printf 'a\\tb\\tc\\n'; }}
 start_groundtruth() {{ :; }}; stop_groundtruth() {{ :; }}; stop_workload() {{ :; }}
+start_host_rdt() {{ :; }}; stop_host_rdt() {{ :; }}; _vmg_collect_log() {{ :; }}
 run_profiler() {{ {change}; echo 5 | tee "$2" >"$2.samples"; }}
 {_function("_connection_table_message")}{_function("run_one")}
 run_one pairwise bare v0.2 net_v_net "--sock 8" 1 1
