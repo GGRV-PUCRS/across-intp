@@ -4071,3 +4071,39 @@ support that the real applications contradicted on the host.
 
 *Effect on the archives:* none. The class column of `cross-deployment.tsv` and the figure of
 the reliability levels change: every complementary metric is descriptive.
+
+## D69 - Does `cpu` of a cgroup count a second active cgroup? (2026-12-30)
+
+*This entry was written before any run of D63 was read.*
+
+Every reference of the article counts the whole host. In the 88 comparisons of `cpu` with the busy
+share of the host, the load runs alone, and there a profiler that measured the whole system would
+agree as well. A second review of the article asked whether the attribution to a cgroup was ever
+tested with two active cgroups.
+
+**What the archive has.** The colocation set runs five victims, each in its cgroup, alone and next to
+the aggressor in another cgroup, on bare metal and in Docker, under both variants: 20 combinations.
+The busy share of the host and `cpu` of the victim are shares of the same 48 CPUs. Next to the
+aggressor the host is busier by what the aggressor uses. A reading of the whole system rises as much,
+and a reading of the cgroup of the victim does not.
+
+**The rule.** `cpu` counts its own cgroup when, from the victim alone to the victim next to the other
+workload, the median reading rises by less than half of what the median busy share of the host does.
+Where the host rises by less than 5 points the case is not tested, because the other workload uses too
+little CPU time to tell the two readings apart.
+
+**On the archive** (`bench/analyze-validity.py --only attribution`): 20 of 20. The busy share of the
+host rises by 18.2 to 26.4 points, and `cpu` of the victim changes by -7.5 to +2.0. These numbers were
+seen before the rule was written; the rule goes to the new runs as it is.
+
+**What the runs of D63 will be asked.** On bare metal, each victim runs alone and next to four
+workloads in another cgroup. The same rule is applied to them (`bench/analyze-neighbors.py --only
+attribution`), and the article reports the count whatever it is. The workloads with one and three
+workers keep few of the 64 CPUs busy and may come out as not tested. In the VM the question is not
+asked: a guest does not see the CPU time of the host.
+
+**What this does not show.** `cpu` is the only metric with a reference of the same quantity. For the
+other metrics the host counts no event per cgroup, so their attribution with a second active cgroup
+is not tested here.
+
+*Effect on the archives:* none. Both scripts have a new part, `attribution`, with tests.

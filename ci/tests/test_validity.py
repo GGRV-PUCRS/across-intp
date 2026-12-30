@@ -75,9 +75,10 @@ def test_the_interval_is_that_of_the_value_next_to_it():
 
 
 def _run(base: Path, env: str, variant: str, stage: str, load: str, rep: int, start: str, log: str = "",
-         host: tuple[float, float] = (200, 100), every: float = 1, **metrics: float | tuple[float, ...]) -> None:
+         host: tuple[float, float] = (200, 100), every: float = 1, busy: float = 50, **metrics: float | tuple[float, ...]) -> None:
     """One run of five samples, of which the analysis drops the first. A metric is one number or five.
-    host: the LLC references and misses that the host counted in each of its samples, and every: the seconds between two of them."""
+    host: the LLC references and misses that the host counted in each of its samples, every: the seconds between two of them,
+    and busy: the share of its CPU time in which the host was busy."""
     d = base / env / variant / stage / load / f"rep{rep}"
     d.mkdir(parents=True)
     (d / "run.json").write_text(json.dumps(dict(env=env, variant=variant, stage=stage, workload=load, rep=rep, start_iso=start)))
@@ -87,7 +88,7 @@ def _run(base: Path, env: str, variant: str, stage: str, load: str, rep: int, st
     (d / "portable.tsv").write_text("\n".join(["\t".join(COLUMNS)] + ["\t".join([str(i), *(f"{v:g}" for v in r)]) for i, r in enumerate(samples)]) + "\n")
     counts = "\t".join(f"{v:.0f}" for v in host)
     (d / "perf-stat.txt").write_text("# started on ...\n\n" + "".join(f"{i * every:.9f};1;;{event};1;100.00;;\n" for i in range(1, 6) for event in ("cycles", "cache-misses")))
-    (d / "groundtruth.tsv").write_text("ts\tcpu_busy_pct\n" + "".join(f"{i}\t50\t0\t0\t0\t0\t1\t1\t{counts}\t--\t--\n" for i in range(5)))
+    (d / "groundtruth.tsv").write_text("ts\tcpu_busy_pct\n" + "".join(f"{i}\t{busy:g}\t0\t0\t0\t0\t1\t1\t{counts}\t--\t--\n" for i in range(5)))
 
 
 def _runs(base: Path, env: str, variant: str, load: str, start: str = "2026-06-14T10", stage: str = "solo", n: int = 4, **reading) -> None:
@@ -359,3 +360,30 @@ def test_the_loads_that_ran_twice(tmp_path):
     assert "Of 3 significant changes next to the aggressor with both dates, 2 are larger" in text
     assert "The others: app13 Docker psi_io (5 against 20)." in text
     assert "The closest of the larger ones: app13 Docker blk (45 against 40)." in text
+
+
+@pytest.mark.parametrize("host, reading, counts", [
+    (25, 0, "own cgroup"), (25, -7, "own cgroup"), (25, 12, "own cgroup"),
+    (25, 12.5, "whole system"), (25, 25, "whole system"),
+    (4.9, 4.9, None),                                          # a neighbor that uses almost no CPU time shows nothing
+    (None, 1, None),
+])
+def test_what_a_reading_counts(host, reading, counts):
+    assert V.counts_of(host, reading) == counts
+
+
+def test_cpu_next_to_a_second_cgroup(tmp_path):
+    """The host is 25 points busier next to the aggressor. One victim reads what it read alone, one reads
+    the whole system, and one has a neighbor that hardly runs."""
+    base = tmp_path / "final/02-w5-colocation"
+    for load, alone, pair, busy in (("app10_search", 33, 33, 58), ("app01_ml_llc", 33, 58, 58), ("app13_query_scan", 3, 3, 35)):
+        _runs(base, "bare", "v2.1", load, cpu=alone, busy=33)
+        _runs(base, "bare", "v2.1", f"{load}__vs__app05_membw", stage="pairwise", cpu=pair, busy=busy)
+    _runs(base, "vm-guest", "v2.1", "app10_search", cpu=99, busy=33)                    # a guest does not see the host
+    _runs(base, "vm-guest", "v2.1", "app10_search__vs__app05_membw", stage="pairwise", cpu=99, busy=58)
+    tables, text = _part(tmp_path, "attribution")
+    rows = {r["victim"]: r for r in _table(tables, "Does `cpu` count")}
+    assert {w: r["`cpu` counts"] for w, r in rows.items()} == {"app10_search": "own cgroup", "app01_ml_llc": "whole system", "app13_query_scan": "not tested"}
+    assert (rows["app10_search"]["change of the host"], rows["app10_search"]["change of `cpu`"]) == ("+25.0", "+0.0")
+    assert "1 of 2 combinations" in text and "Not tested, because the host rises by less than 5 points: 1." in text
+

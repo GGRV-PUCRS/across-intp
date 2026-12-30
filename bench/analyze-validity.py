@@ -23,6 +23,9 @@ that a reader may doubt (DECISIONS.md D62). It measures nothing again.
   drift        the loads that v2.1 ran twice, a day and a half apart.
   tests        how many tests the article makes, and how many are significant.
   reference    did the counters of the host reference have to take turns?
+  attribution  does `cpu` of a cgroup count a second active cgroup? Next to the aggressor the
+               busy share of the host rises by what the aggressor uses; a reading of the
+               whole system would rise as much (DECISIONS.md D69).
 
 Usage:
   bench/analyze-validity.py <data_root> [--only equivalence,rank,...] [--tsv DIR]
@@ -660,8 +663,44 @@ def reference(root):
     OUT["reference"] = [("readings", "not_all_the_time"), (n, low)]
 
 
+def counts_of(host, reading):
+    """What a reading counts, from its change and that of the busy share of the host between a load alone
+    and next to a neighbor in another cgroup. The host rises by what the neighbor uses; a reading of the
+    whole system rises as much, and one of its own cgroup does not. 'own cgroup' when the reading rises by
+    less than half of the rise of the host, 'whole system' otherwise, and None when the host rises by less
+    than 5 points, because such a neighbor uses too little CPU time to tell the two apart."""
+    if host is None or reading is None or host < FLOOR:
+        return None
+    return "own cgroup" if reading < host / 2 else "whole system"
+
+
+def attribution(root, path="final/02-w5-colocation", envs=("bare", "container")):
+    base = f"{root}/{path}"
+    alone, paired = cells(base, "solo", envs), cells(base, "pairwise", envs)
+    table("Does `cpu` count a second active cgroup? Each victim alone and next to the aggressor (Section 6.1.1)", "victim", "environment", "variant",
+          "host, alone", "host, pair", "`cpu`, alone", "`cpu`, pair", "change of the host", "change of `cpu`", "`cpu` counts")
+    OUT["attribution"] = [("victim", "env", "variant", "host_alone", "host_pair", "cpu_alone", "cpu_pair", "host_change", "cpu_change", "counts")]
+    seen = collections.defaultdict(list)
+    for (env, var, load), runs in sorted(paired.items(), key=lambda kv: (kv[0][2], envs.index(kv[0][0]), kv[0][1])):
+        w = load.split("__vs__")[0]
+        x = [med(alone.get((env, var, w), []), "gt_cpu"), med(runs, "gt_cpu"), med(alone.get((env, var, w), []), "cpu"), med(runs, "cpu")]
+        if None in x:
+            continue
+        host, reading = x[1] - x[0], x[3] - x[2]
+        kind = counts_of(host, reading)
+        seen[kind].append((host, reading))
+        row(w, NAME[env], VARIANTS[var], *(f"{v:.1f}" for v in x), f"{host:+.1f}", f"{reading:+.1f}", kind or "not tested")
+        OUT["attribution"].append((w, env, var, *x, host, reading, kind))
+    tested = seen["own cgroup"] + seen["whole system"]
+    if tested:
+        print(f"\n{len(seen['own cgroup'])} of {len(tested)} combinations: the reading rises by less than half of what the host does. "
+              f"The busy share of the host changes by {min(h for h, _ in tested):+.1f} to {max(h for h, _ in tested):+.1f} points, "
+              f"and `cpu` of the victim by {min(r for _, r in tested):+.1f} to {max(r for _, r in tested):+.1f}."
+              + (f" Not tested, because the host rises by less than {FLOOR:g} points: {len(seen[None])}." if seen[None] else ""))
+
+
 PARTS = dict(sets=sets, equivalence=equivalence, rank=rank, bandwidth=bandwidth, overview=overview, guest=guest, kills=kills, order=order, drift=drift, tests=tests,
-             reference=reference)
+             reference=reference, attribution=attribution)
 
 
 def main():

@@ -15,6 +15,8 @@ criteria were fixed before the runs (DECISIONS.md D63).
             host, and the traffic of each colocated workload
   host      the clock frequency of the busy CPUs in each configuration, and the readings that are
             at the limit of their scale in the baseline
+  attribution  whether `cpu` of the victim counts the colocated workload, outside a VM: its change
+            against the change of the busy share of the host (DECISIONS.md D69)
   cost      throughput with a profiler against the same round without one
   release   the cost of another release of the profilers, measured in the same rounds
             (--overhead-release), against the cost of this one (D65)
@@ -592,14 +594,43 @@ def part_release(base, min_samples=MIN_SAMPLES):
         OUT["release"].append((env, load, variant, release, len(x), float(mid), float(lo), float(hi), release_verdict(lo, hi)))
 
 
-PARTS = dict(loss=part_loss, response=part_response, positives=part_positives, beyond=part_beyond, strict=part_strict, follow=part_follow, rdt=part_rdt, host=part_host)
+def part_attribution(runs):
+    """A guest does not see the host, so the question is asked outside a VM only. The rule is that of
+    analyze-validity.py: `cpu` counts its own cgroup when it rises by less than half of what the host does."""
+    keys = sorted((k for k in runs if k[0] != "vm-guest" and k[3] in LOADED), key=lambda k: (k[0], k[1], list(VICTIMS).index(k[2]), LOADED.index(k[3])))
+    if not keys:
+        return
+    table("Does `cpu` count the colocated workload? Change against the victim alone, outside a VM (D69)", "environment", "variant", "victim",
+          "colocated workload", "change of the host", "change of `cpu`", "`cpu` counts")
+    OUT["attribution"] = [("environment", "variant", "victim", "neighbor", "host_alone", "host_there", "cpu_alone", "cpu_there", "counts")]
+    seen = collections.defaultdict(list)
+    for env, var, victim, nb in keys:
+        base = (env, var, victim, base_of(env))
+        x = [float(np.median(v)) if v else None for v in (values(runs, base, "gt_cpu"), values(runs, (env, var, victim, nb), "gt_cpu"),
+                                                           values(runs, base, "cpu"), values(runs, (env, var, victim, nb), "cpu"))]
+        if None in x:
+            continue
+        host, reading = x[1] - x[0], x[3] - x[2]
+        kind = V.counts_of(host, reading)
+        seen[kind].append((host, reading))
+        row(V.NAME[env], VARIANTS[var], VICTIMS[victim], NEIGHBORS[nb], f"{host:+.1f}", f"{reading:+.1f}", kind or "not tested")
+        OUT["attribution"].append((env, var, victim, nb, *x, kind))
+    tested = seen["own cgroup"] + seen["whole system"]
+    print(f"\n{len(seen['own cgroup'])} of {len(tested)} cases: the reading rises by less than half of what the host does."
+          + (f" The busy share of the host changes by {min(h for h, _ in tested):+.1f} to {max(h for h, _ in tested):+.1f} points, "
+             f"and `cpu` of the victim by {min(r for _, r in tested):+.1f} to {max(r for _, r in tested):+.1f}." if tested else "")
+          + f" Not tested, because the host rises by less than {V.FLOOR:g} points: {len(seen[None])}.")
+
+
+PARTS = dict(loss=part_loss, response=part_response, positives=part_positives, beyond=part_beyond, strict=part_strict, follow=part_follow, rdt=part_rdt, host=part_host,
+             attribution=part_attribution)
 
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0], formatter_class=argparse.RawDescriptionHelpFormatter)
     for name in ("vm", "bare", "cost"):
         ap.add_argument(f"--{name}")
-    ap.add_argument("--only", default="runs,loss,response,positives,beyond,strict,follow,rdt,host,cost,release")
+    ap.add_argument("--only", default="runs,loss,response,positives,beyond,strict,follow,rdt,host,attribution,cost,release")
     ap.add_argument("--min-samples", type=int, default=MIN_SAMPLES)
     ap.add_argument("--tsv", help="directory for one file per part")
     args = ap.parse_args()

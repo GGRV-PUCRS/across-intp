@@ -276,3 +276,24 @@ def test_a_neighbor_that_never_worked_is_no_neighbor(campaign):
     (d / "antagonist-guest.log").unlink()
     runs, out = N.read(str(campaign))
     assert ("vm-guest", "v3.3", "app10_search", "membw3") not in runs and [x[2] for x in out] == ["app10_search__vs__membw3"]
+
+
+def test_cpu_of_the_victim_next_to_a_colocated_workload(tmp_path, capsys):
+    """Outside a VM, the host is 25 points busier next to the full memory workload and 2 next to one worker.
+    The C variant reads its own cgroup; the eBPF variant here reads the whole system."""
+    def host(d, busy):
+        (d / "groundtruth.tsv").write_text("ts\tcpu_busy_pct\n" + "".join(f"{i}\t{busy}\t0\t0\t0\t0\t1\t1\t1\t1\t--\t--\n" for i in range(5)))
+    for var, there in (("v2.1", 25), ("v3.3", 50)):
+        for nb, busy, cpu in (("none", 25, 25), ("app05_membw", 50, there), ("membw1", 27, 25)):
+            for rep in range(1, 7):
+                host(_run(tmp_path, "app10_search", nb, rep, 100, env="bare", variant=var, cpu=cpu), busy)
+    for nb in ("idle", "app05_membw"):                    # in a VM the question is not asked
+        for rep in range(1, 7):
+            host(_run(tmp_path, "app10_search", nb, rep, 100, cpu=99), 50)
+    runs, _ = N.read(str(tmp_path))
+    N.part_attribution(runs)
+    assert {(r[1], r[3]): r[-1] for r in N.OUT.pop("attribution")[1:]} == {
+        ("v2.1", "app05_membw"): "own cgroup", ("v2.1", "membw1"): None, ("v3.3", "app05_membw"): "whole system", ("v3.3", "membw1"): None}
+    out = capsys.readouterr().out
+    assert "1 of 2 cases" in out and "Not tested, because the host rises by less than 5 points: 2." in out
+
