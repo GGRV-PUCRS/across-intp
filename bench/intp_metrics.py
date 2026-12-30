@@ -42,13 +42,15 @@ CANON_RDT = ["mbw", "llcocc", "llcmr"]
 # resctrl metrics with no independent ground truth (CMT one-RMID-per-task).
 UNVERIFIABLE = ["mbw", "llcocc"]
 
-# Per-metric Paper-2 claim tier: one rule for all metrics (DECISIONS.md D62).
+# Per-metric Paper-2 claim tier: one rule for all metrics (DECISIONS.md D62 and D68).
 # The tier gates what a claim may assert:
 #   absolute    -- a reference of the same quantity exists, and the ratio to it
 #                  lies within RATIO_LO to RATIO_HI (ratio claims allowed)
 #   directional -- a reference exists, and the metric orders the loads as it does,
-#                  with rho >= RHO_OK over the loads in every set that has it
-#   descriptive -- no reference: report value and change, no faithfulness claim
+#                  with rho >= RHO_OK over the loads in every set that has it,
+#                  the real applications included
+#   descriptive -- no reference, or one that the metric does not agree with in a
+#                  set: report value and change, no faithfulness claim
 CLAIM_CLASS = {
     # canonical 7
     "cpu": "absolute",
@@ -61,7 +63,7 @@ CLAIM_CLASS = {
     # portable 6
     "schedlat": "descriptive",
     "psi_mem": "descriptive",
-    "membw_est": "directional",
+    "membw_est": "descriptive",
     "psi_io": "descriptive",
     "schedthr": "descriptive(guard)",
     "steal": "descriptive(vm-only)",

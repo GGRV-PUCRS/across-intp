@@ -4034,3 +4034,40 @@ package of May 2026 (10.5281/zenodo.25722566). No published value changes.
 [docs/ARTICLE-CORRECTIONS.md](docs/ARTICLE-CORRECTIONS.md), the README of the exploratory runs, the notes of
 v0.2, and what each variant needs in `README.md`, `VERSIONS.md`, `docs/HARDWARE-COMPATIBILITY.md`,
 `docs/PORTABILITY-ROADMAP.md`, `docs/VARIANT-COMPARISON.md` and the notes of v2 and v2.1.
+
+## D68 - The rule of the reliability levels counts the real applications (2026-12-30)
+
+*This entry was written before any run of D63 was read.*
+
+D62 gave the levels one rule and left the real applications out of it: a metric was rank-based
+when rho was at least 0.6 over the loads, under both variants, in every set that has the
+reference and runs synthetic loads alone. Only `membw_est` gained from this exception. Over the
+five real applications it has rho 0.40 against the misses of the host (exact p 0.52) and 0.26
+against `mbw`, where v3.3 measured it, and over the seven synthetic loads of the
+cross-environment set the interval of v2.1 reaches below zero (0.75, -0.06 to 1.00, exact p
+0.066). A second review of the article pointed at the exception.
+
+**The rule without the exception.** A metric is rank-based when rho is at least 0.6 over the
+loads, under both variants, in every set that has the reference and in which the loads run
+alone. `llcmr` stays rank-based: over the real applications it has rho 0.70 under both variants
+on the host and 0.97 in the VM (`bench/analyze-validity.py --only rank`). `membw_est` is
+descriptive again, as before D62.
+
+The threshold stays where it is. With five to seven loads few correlations are significant:
+`llcmr` itself is not over the five real applications on the host (exact p 0.23). The article
+says that the intervals are wide. A test of significance would be a second change of the rule
+after the data.
+
+**The two references of `membw_est` give the same rho.** The misses of the host and `mbw` of the
+cgroup put the seven loads of the cross-environment set in the same order under each variant,
+so 0.75 and 0.86 come out against both. The two are computed apart.
+
+**What the runs of D63 will be asked.** They have the first reference for `membw_est` in a VM
+that does not come from the same events: the traffic that RDT counts on the host for each VM.
+The comparison is the one of the rule, rho over the five victims under each variant, with 0.6
+as the limit. The article reports it whatever it says. Whether `membw_est` is rank-based inside
+the VM alone is looked at again with this result; five synthetic loads are the same kind of
+support that the real applications contradicted on the host.
+
+*Effect on the archives:* none. The class column of `cross-deployment.tsv` and the figure of
+the reliability levels change: every complementary metric is descriptive.
