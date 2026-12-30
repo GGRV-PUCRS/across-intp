@@ -3825,9 +3825,9 @@ the criteria above stay as they were:
 - *Going on with a campaign started the neighbor of every pair that was done*, which cost its boot
   and replaced the log of the first one.
 
-**What a review changed before the runs (29 December).** Independent readers went through the
-harness, the comparisons and the analysis, and simulated the campaign. What they found is
-corrected, again without a change of the criteria:
+**What a review changed before the runs (29 December).** The harness, the comparisons and the
+analysis were reviewed, and the campaign was simulated. What this showed is corrected, again
+without a change of the criteria:
 
 - *The loads of bare metal could use the memory of both sockets.* stress-ng multiplies the size of
   the cache by the memory nodes that a process may use, so app01 had a buffer of 60 MB for a cache
@@ -3861,8 +3861,8 @@ overlaps with the others, so the ten rounds matter. With a spread of 5 % between
 cache victim has on this host, a victim without a loss stays undecided in half of the cases even
 with ten.
 
-**What readers of the draft added to the analysis (29 December).** The text of the article was
-written while the runs were going on, and five readers went through it before any run was read. The
+**What a review of the draft added to the analysis (29 December).** The text of the article was
+written while the runs were going on, and it was reviewed before any run was read. The
 criteria above stay as they are. The script now also prints:
 
 - the count of hits and false alarms with a Bonferroni correction, and with harm from 3 % and from
@@ -3891,9 +3891,9 @@ loss is the *throughput loss*, a loaded neighbor a *colocated workload*, and the
 ## D64 - A script for every number of the article (2026-12-29)
 
 Section 5.5 of the JSA article said that scripted analyses produce all results except one count.
-Readers went through the article and its supplement and looked for the command that prints each
-measured number, about 940 in all. 50 had none, 11 differed from what the script prints, and the
-readers found three errors behind them:
+A check of the article and its supplement looked for the command that prints each
+measured number, about 940 in all. 50 had none, 11 differed from what the script prints, and
+three errors were behind them:
 
 - *The MB of stress-ng has 2^20 bytes.* A round of STREAM reads 12 bytes per floating-point
   operation, and the log lines give 1.048576 between the two. `mbw` counts 10^9. Table S4 divided
@@ -3910,7 +3910,7 @@ The numbers without a script now have one, in the script that prints their neigh
 readings of the second host that the article quotes are in `bench/cause-tests/readings/`. What is
 still made by hand is the class count inside the VM.
 
-A second reader checked each of these scripts against the article. The numbers stand, and some
+A second check compared each of these scripts with the article. The numbers stand, and some
 sentences needed more care: which loads a range covers, and whether a value is a mean or a median.
 One unit was not exact. `perf stat` reads the counters of the host every 1.003 to 1.006 s, and its
 counts were taken as counts per second. The misses of the streaming load are 84.3 to 86.4 GB/s, not
@@ -3995,10 +3995,10 @@ no variant a target. The paper says that they attach to the driver process.
 [docs/ARTICLE-CORRECTIONS.md](docs/ARTICLE-CORRECTIONS.md), part 2, now says what these runs measured and
 what the idle host and the duration of the jobs add to them.
 
-## D67 - What the readers of the dissertation found in the first study (2026-12-29)
+## D67 - What a review of the dissertation found in the first study (2026-12-29)
 
-Five readers checked the dissertation against the public data, the code and the cited sources. Most of what
-they found is about its text. The points below are about the SBAC-PAD paper or this repository.
+The dissertation was checked against the public data, the code and the cited sources. Most of what the
+check found is about its text. The points below are about the SBAC-PAD paper or this repository.
 `bench/analyze-first-study.py` prints the numbers, from the archive of v0.1.0 and, for item 4, from the
 package of May 2026 (10.5281/zenodo.25722566). No published value changes.
 

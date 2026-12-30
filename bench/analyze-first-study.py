@@ -475,7 +475,7 @@ def disk(payload):
             row(os.path.basename(os.path.dirname(path)), len(ops), f"{med(ops):,.0f}", span(ops))
 
 
-# ----------------------------------------- what the readers of the dissertation found (D67)
+# ----------------------------------------- what a review of the dissertation found (D67)
 
 EVERY = ("v0.2", "v1.1", "v2", "v3", "v3.1", "v3.2")
 LOOPBACK = ("app11_sort_net", "app12_sort_net")
