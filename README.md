@@ -218,7 +218,7 @@ numbers that they had before.
 | Figure 7, sampling interval | `fig_intervals.pdf` | `plot/plot-validity-figures.py` | `cadence-by-env.tsv` from `analyze-cadence.py 03-cadence-sweep/ --by-env` | | llcocc-proxy |
 | Figure 8, reliability levels | `fig_levels.pdf` | `plot/plot-validity-figures.py` | `cross-deployment-tagged.tsv` (regenerated, see below) and `CLAIM_CLASS` in `intp_metrics.py` | | unmeasured-metrics |
 | Figure 9, decision procedure | | none: TikZ in the manuscript | none | | none |
-| Figure S1, pipeline | `fig_pipeline.pdf` | `plot/plot-fig-pipeline.py` | none (schematic) | | none |
+| Figure S1, automation | `fig_pipeline.pdf` | `plot/plot-fig-pipeline.py` | the scripts of the automation in this repository, from which it takes the stages and the file names | | none |
 | Figure S2, preemption | `fig_preempt.pdf` | `plot/plot-fig2-3-4-6-8-jsa.py --tag-status` | `01-tier-a-cross-deployment/` | `Figure_14.pdf` | excluded-runs, mbw-ceiling |
 | Figure S3, real applications | `fig_fingerprint_v33.pdf` | `plot/plot-tierb-fingerprint.py --variants v3.3` | `04-tier-b-realapps/` and `05-tier-c-dsb/` via `analyze-tierb.py --tag-status` | | none |
 | Figure S4, availability | `fig_availability.pdf` | `plot/plot-fig2-3-4-6-8-jsa.py --tag-status` | `01-tier-a-cross-deployment/` | `Figure_2.pdf` | excluded-runs, unmeasured-metrics |
@@ -276,8 +276,9 @@ where it read 0.429.
 Figure 3 has a line at 64 bytes per miss instead of one at equal numbers, and
 Figure S4 all fifteen metrics instead of eleven (D54). Since D62, Figure 3 gives no
 rho: its points are single runs, and the correlation over the loads is in the text.
-Figure S1 has the stage names that the article uses, and Figure S3 larger numbers;
-their content is the same.
+Figure S3 has larger numbers; its content is the same. The names in Figure S1
+were typed in its script until v0.3.2. Now they come from the code of the automation, and the script
+stops when a stage or a file has another name.
 
 `fig_faithfulness.pdf`, `fig_victim.pdf`, `fig_vmproxy.pdf`, `fig_cadence.pdf` and
 `fig_claimclass.pdf` were Figures 2, 5, 6, 8 and 9 until v0.3.2. The one-command
@@ -386,7 +387,7 @@ runs the same steps against the extracted archive without writing into it
 (symlink farms and a staging directory under `/tmp`, or under `JSASTAGE`); it
 regenerates `cross-deployment.tsv` in the farm. It also draws the earlier figures
 (see above). With both options it renders the figures without C42 and
-D31, except the `netp` panels of Figure S2 (D32). Its simulation figures
+D31, except the `netp` panels of `fig_anomaly.pdf` (D32). Its simulation figures
 (`fig_truthscore`, `fig_idi_decomp`, the oracle figures) read the IADA results
 under `bench/iada/results/`. It ends by checking values printed in the
 figures, through `pymupdf` or, without it, `pdftotext`.

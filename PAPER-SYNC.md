@@ -249,23 +249,29 @@ No figure, no table of results and no archived value changes.
 
 ## Revision of December 2026 (D62): new figures and tables of the article
 
-The archive is the same. The article answers a critical review of its text: it shows each
-reading where it showed a summary, tests that the containers are equivalent to bare metal,
-and correlates over the loads.
+The archive is the same. The article shows each reading where it showed a summary, tests that
+the containers are equivalent to bare metal, and correlates over the loads.
 
 | Until v0.3.2 | Now | What changed |
 |---|---|---|
 | Figure 2 (`fig_faithfulness`) | Figure 2 (`fig_agreement`) | the ratios of `cpu` stay; below them, the readings of `cpu` and `llcmr` against the counters of the host |
 | Figure 3 | Figure 3 | no rho: the points are single runs |
-| Figure 5 (`fig_victim`), Figure 6 (`fig_vmproxy`) | Figure 5 (`fig_victims`) | every victim, metric and environment instead of the median of the victims |
-| Figure 7 | Figure 6 | the number |
+| Figure 5 (`fig_victim`), Figure 6 (`fig_vmproxy`) | Figure 4 (`fig_victims`) | every victim, metric and environment instead of the median of the victims |
+| -- | Figure 5 (`fig_neighbors`), Figure 6 (`fig_cost`) | the experiments of the second host (D63) |
+| Figure 7 (`fig_overhead`) | Figure S5 | the overhead on the first host, moved to the supplement |
 | Figure 8 (`fig_cadence`) | Figure 7 (`fig_intervals`) | each environment instead of their median |
 | Figure 9 (`fig_claimclass`) | Figure 8 (`fig_levels`) | the level alone, by the rule of Section 5.4 |
 | Figure 10 | Figure 9 | the number |
+| Figure S1 (`fig_pipeline`) | Figure S1 | the names come from the code of the automation, and are no longer typed in the script |
+| Figure 4 (`fig_preempt`) | Figure S2 | moved to the supplement |
+| Figure S2 (`fig_anomaly`) | -- | left out |
+| -- | Table 6 | one workload in four situations |
 | -- | Table 9 | the change of each victim inside the VM, and the speed that it keeps on bare metal |
-| Table S2 | Table S3 | rho over the loads, with its interval; Table S2 is now the equivalence of the containers |
-| Tables S3, S4 | Tables S4, S5 | the number; in S4, the MB of stress-ng has 2^20 bytes, so every ratio is 5 % lower (`bench/analyze-first-study.py`, D64) |
-| -- | Tables S6 to S8 | when the runs were made, the loads that ran on two dates, and the releases of the code |
+| -- | Tables S2 to S4 | the defects of the conference releases, the unit and source of each metric, and the equivalence of the containers |
+| Table S2 | Table S5 | rho over the loads, with its interval |
+| Tables S3, S4 | -- | in [docs/ARTICLE-CORRECTIONS.md](docs/ARTICLE-CORRECTIONS.md), part 2; the MB of stress-ng has 2^20 bytes, so every ratio is 5 % lower (`bench/analyze-first-study.py`, D64) |
+| -- | Table S6 | the loads that ran on two dates |
+| -- | Table 10, Tables S7 to S11 | the experiments of the second host (D63) |
 
 ### The dissertation (December 29, 2026)
 
