@@ -21,7 +21,7 @@
 #     (INTP_UNMEASURED_RAW=1).
 #
 # With the three flags the figures are those of the manuscript before the
-# corrections, except the netp panels of Figure S2, which lacked the KVM
+# corrections, except the netp panels of fig_anomaly, which lacked the KVM
 # guest (DECISIONS.md D32).
 #
 # Defaults:
@@ -155,7 +155,7 @@ python3 bench/analyze-cadence-overhead.py "$DATA/final/06-cadence-overhead-F9" \
     --tsv "$WORK/overhead-vs-cadence.tsv" --out "$WORK/overhead-report.md" \
     --fig "$WORK/overhead-scratch" --jsa-style "$WORK/fig_overhead.pdf"
 
-echo "== [6/9] fig_pipeline (no data)"
+echo "== [6/9] fig_pipeline (from the code of the automation)"
 python3 bench/plot/plot-fig-pipeline.py --out "$WORK/fig_pipeline.pdf"
 
 echo "== [7/9] fig_faithfulness (Figure_6_v2)"
