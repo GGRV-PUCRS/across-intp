@@ -217,7 +217,7 @@ numbers that they had before.
 | Figure 6, overhead on the second host | `fig_cost.pdf` | `plot/plot-cost.py` | `cost.tsv` from `analyze-neighbors.py --cost --tsv` on the runs of the second host (D63) | | none |
 | Figure 7, sampling interval | `fig_intervals.pdf` | `plot/plot-validity-figures.py` | `cadence-by-env.tsv` from `analyze-cadence.py 03-cadence-sweep/ --by-env` | | llcocc-proxy |
 | Figure 8, reliability levels | `fig_levels.pdf` | `plot/plot-validity-figures.py` | `cross-deployment-tagged.tsv` (regenerated, see below) and `CLAIM_CLASS` in `intp_metrics.py` | | unmeasured-metrics |
-| Figure 9, decision procedure | | none: TikZ in the manuscript | none | | none |
+| Figure 9, decision procedure | | `plot/fig-procedure.tex` (TikZ, with `pdflatex`) | none | | none |
 | Figure S1, automation | `fig_pipeline.pdf` | `plot/plot-fig-pipeline.py` | the scripts of the automation in this repository, from which it takes the stages and the file names | | none |
 | Figure S2, preemption | `fig_preempt.pdf` | `plot/plot-fig2-3-4-6-8-jsa.py --tag-status` | `01-tier-a-cross-deployment/` | `Figure_14.pdf` | excluded-runs, mbw-ceiling |
 | Figure S3, real applications | `fig_fingerprint_v33.pdf` | `plot/plot-tierb-fingerprint.py --variants v3.3` | `04-tier-b-realapps/` and `05-tier-c-dsb/` via `analyze-tierb.py --tag-status` | | none |

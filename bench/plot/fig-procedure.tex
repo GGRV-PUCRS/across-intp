@@ -1,0 +1,38 @@
+% fig-procedure.tex -- the decision procedure of the JSA article (fig:procedure), drawn with TikZ.
+% `pdflatex fig-procedure.tex` draws it alone; the manuscript inputs the same picture.
+\documentclass[tikz,border=2pt]{standalone}
+\usetikzlibrary{positioning}
+\begin{document}
+\begin{tikzpicture}[
+  font=\sffamily\scriptsize, node distance=4.2mm,
+  q/.style={draw, rounded corners=2pt, fill=gray!10, align=center, text width=31mm, minimum height=7mm},
+  o/.style={draw, align=left, text width=27mm, minimum height=7mm},
+  od/.style={o, dashed},
+  obs/.style={draw, fill=gray!30, align=center, text width=62mm, minimum height=7mm},
+  lab/.style={font=\sffamily\tiny\itshape},
+  >=stealth]
+\node[q] (s) {Container in a KVM\\guest degrades};
+\node[q, below=of s] (q1) {\texttt{schedthr} elevated?};
+\node[q, below=of q1] (q2) {\texttt{steal} elevated?};
+\node[q, below=of q2] (q3) {\texttt{psi\_mem} elevated?};
+\node[q, below=of q3] (q4) {\texttt{schedlat}, \texttt{membw\_est},\\or \texttt{psi\_io} elevated?};
+\node[q, below=of q4] (q5) {Another cgroup in the guest\\generates the demand?};
+\node[obs, below=of q5, xshift=15.5mm] (ext) {Source outside the VM (bandwidth, cache, or host IO path):\\identify it on the host};
+\node[od, right=5mm of q1] (o1) {Own CPU limit:\\adjust the quota};
+\node[od, right=5mm of q2] (o2) {Host CPU contention:\\resolve on the host};
+\node[od, right=5mm of q3] (o3) {Memory shortage:\\resolve inside the guest};
+\node[od, right=5mm of q4] (o4) {No interference signal\\in the guest};
+\node[od, right=5mm of q5] (o5) {Source inside the VM:\\resolve inside the guest};
+\draw[->] (s) -- (q1);
+\draw[->] (q1) -- node[lab, right]{no} (q2);
+\draw[->] (q2) -- node[lab, right]{no} (q3);
+\draw[->] (q3) -- node[lab, right]{no} (q4);
+\draw[->] (q4) -- node[lab, right]{yes} (q5);
+\draw[->] (q5.south) -- node[lab, right]{no} (q5.south |- ext.north);
+\draw[->] (q1) -- node[lab, above]{yes} (o1);
+\draw[->] (q2) -- node[lab, above]{yes} (o2);
+\draw[->] (q3) -- node[lab, above]{yes} (o3);
+\draw[->] (q4) -- node[lab, above]{no} (o4);
+\draw[->] (q5) -- node[lab, above]{yes} (o5);
+\end{tikzpicture}
+\end{document}
