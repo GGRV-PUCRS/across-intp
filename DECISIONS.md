@@ -4240,10 +4240,11 @@ without degradation, and the article explains it.
 read.*
 
 **What ran.** On the 2x Xeon Silver 4514Y host, from 29 to 31 December 2026, with the profilers of
-v0.3.2 and the queue of `bench/second-host/run-rounds.sh`: 1000 runs of the neighbors (600 in the VM
-in ten rounds, 400 on bare metal in eight), 432 of the cost in twelve rounds, and 240 of the test of
-D65 in twelve rounds. Every run counted at its first attempt, so none was repeated and none is left
-out. `bench/analyze-neighbors.py` prints all that follows, with the names of the article (D63).
+v0.3.2 and the queues of `bench/second-host/` (`run-rounds.sh`, and `run-release-rounds.sh` for the
+test of D65): 1000 runs of the neighbors (600 in the VM in ten rounds, 400 on bare metal in eight),
+432 of the cost in twelve rounds, and 240 of the test of D65 in twelve rounds. Every run counted at
+its first attempt, so none was repeated and none is left out. `bench/analyze-neighbors.py` prints all
+that follows, with the names of the article (D63).
 
 **The loss of the victims.** In the VM, 17 of the 40 cases are degraded, 18 are not degraded, and 5
 are inconclusive. The cache, memory and network victims lose throughput next to the three memory
