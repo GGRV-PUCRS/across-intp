@@ -4107,3 +4107,57 @@ other metrics the host counts no event per cgroup, so their attribution with a s
 is not tested here.
 
 *Effect on the archives:* none. Both scripts have a new part, `attribution`, with tests.
+
+## D70 - The cost of the profilers next to a second active cgroup (2026-12-31)
+
+*This entry was written before the runs. Their results are in a later entry. The runs of D63 and D65
+had ended, and their results had been read.*
+
+D63 measures the cost of the profilers with the load alone on its CPUs. Both variants count the cache
+events of the target with counters in cgroup mode, a group on every CPU, and the kernel takes such
+counters off and puts them on again whenever a CPU goes from a task of one cgroup to a task of another.
+v3.3 also runs its programs at every switch. A load that has its CPUs to itself causes few switches
+between cgroups, so the runs of D63 hardly have this work. The article names it as a limit, and a review
+asked for the cost in a container and in a VM with a second active cgroup.
+
+**Design.** The four loads of D63 on the 2x Xeon Silver 4514Y host, 60 s each, one sample per second,
+with the CPUs, the memory and the binaries of D63. In every round each load runs three times, in a new
+random order: without a profiler, with v2.1 and with v3.3. In every run, those without a profiler
+included, a second cgroup runs the CPU-bound neighbor of D63 (`--cpu 16 --cpu-method matrixprod`). It
+starts 3 s before the measured load and works until that load is over (`--overhead-second`). Two places:
+
+1. *shared*: the second cgroup has the CPUs of the measured load. In Docker it is a second container on
+   the same CPU set. In the VM it is a second cgroup of the same guest, because the profiler of a guest
+   sees only the cgroups of its own kernel. The two loads compete for the CPUs, so the measured load
+   completes less in every arm; the cost is what the profiler takes away from that.
+2. *apart*: the second container has the other eight cores of the same processor. Docker only: a guest
+   has no CPUs apart from those of its load.
+
+Six rounds of each place first, then up to twelve of each, as the blocks of D63.
+
+**What will count as what.**
+
+1. The cost is the ratio of the throughput of the load with and without the profiler in the same round,
+   as in D63, with the second cgroup active in both. The article gives the median over the rounds and
+   its 95 % bootstrap interval, and the interval is what counts.
+2. The question is whether the cost next to a second active cgroup differs from the cost of the same
+   load alone, which D63 measured on the same host. It *differs* when the 95 % bootstrap interval of the
+   difference of the two medians leaves out zero. The two sets have no rounds in common, so each is
+   resampled by itself. The article reports both costs and the difference for each load, environment
+   and variant, whatever the result.
+3. A run counts by the rules of D63, and only if the load of the second cgroup worked from before the
+   start of the measured load until its end (`second.tsv` of the run).
+4. Nothing in D63 changes. Fewer than six complete rounds of a place are not used. If this set does not
+   run, the article keeps the limit that it states.
+
+There are 16 comparisons for the first place and 8 for the second, so an interval may leave out zero by
+chance (0.8 and 0.4 of them on average).
+
+**Limits.** The cost of the load alone was measured a day earlier and not in the same rounds, so a
+change of the host between the two days would look like a difference; the queue writes down the state
+of the host as that of D63 did. The second cgroup runs one kind of load, CPU-bound with 16 workers. A
+load whose tasks sleep and wake often makes a CPU switch between cgroups more often. In the shared
+place the measured load gets only a part of the CPU time, and the cost is relative to its throughput in
+that state. Bare metal is not in this set.
+
+*Effect on the archives:* none. The harness has a new option, `--overhead-second`, with tests.
