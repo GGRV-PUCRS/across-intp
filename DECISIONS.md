@@ -4395,3 +4395,158 @@ only, while a round of D63 and of D70 has the four loads. It says nothing about 
 comparison of the network load differs as well, nor about the disk load, where one differs.
 
 *Effect on the archives:* none.
+
+## D74 - What the runs of D70 and the control of D73 say (2026-12-31)
+
+*The criteria of D70 and the rule of D73 were fixed before their runs, and none was changed after the
+runs were read. One reading of this entry was defined after the runs of D70 were read, and it is
+marked as such.*
+
+**What ran.** On the 2x Xeon Silver 4514Y host, on 31 December 2026, with the profilers of v0.3.2 and
+the queue `bench/second-host/run-second-cgroup-rounds.sh`: 432 runs in twelve rounds, 288 with the
+second cgroup on the CPUs of the measured load (Docker and the VM) and 144 with it on the other eight
+cores of the same processor (Docker). Every run counted at its first attempt, so none was repeated
+and none is left out. In every run the load of the second cgroup worked from before the start of the
+measured load until its end. After the queue and the test of D71, on the same boot of the host, the
+control of D73: 18 runs in six rounds, and all of them count. `bench/analyze-neighbors.py --only
+second` prints what follows, and the control with `--second-control`.
+
+**The cost next to a second active cgroup.** Median over the twelve rounds and its 95 % interval, in
+% of the throughput without a profiler in the same round, and the difference from the cost of the
+same load alone (D72), in points:
+
+| second cgroup | environment | variant | | CPU | streaming | disk | network |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| on the CPUs of the load | Docker | v2.1 | cost | 0.1 [0.1, 0.1] | -1.3 [-2.8, 3.0] | -2.3 [-3.1, 2.5] | 0.4 [0.3, 0.8] |
+| on the CPUs of the load | Docker | v2.1 | difference | +0.3 [-0.5, +1.4] | -1.2 [-2.8, +3.1] | -5.1 [-8.9, +0.1] | +8.9 [+7.9, +9.8], differs |
+| on the CPUs of the load | Docker | v3.3 | cost | 0.2 [0.1, 0.2] | 0.3 [-0.6, 2.4] | -1.7 [-2.8, 2.2] | 3.7 [3.3, 4.3] |
+| on the CPUs of the load | Docker | v3.3 | difference | +0.3 [-0.7, +0.8] | +0.3 [-0.6, +2.5] | -5.7 [-7.7, -0.1], differs | +5.1 [+4.2, +6.0], differs |
+| on the CPUs of the load | VM | v2.1 | cost | 0.1 [-0.3, 0.8] | 0.4 [0.1, 0.6] | 0.0 [-0.5, 0.2] | 1.7 [-3.5, 3.3] |
+| on the CPUs of the load | VM | v2.1 | difference | -0.2 [-0.9, +0.7] | +0.1 [-0.1, +0.3] | +0.2 [-0.4, +0.6] | +2.4 [-3.1, +4.3] |
+| on the CPUs of the load | VM | v3.3 | cost | 0.5 [0.2, 1.1] | 0.2 [0.1, 0.3] | -0.1 [-0.5, 0.1] | 9.3 [3.5, 13.3] |
+| on the CPUs of the load | VM | v3.3 | difference | -0.4 [-3.7, +0.5] | +0.1 [-0.1, +0.2] | -0.1 [-0.7, +0.2] | -4.9 [-11.0, -0.8], differs |
+| on other cores | Docker | v2.1 | cost | 0.0 [-0.3, 0.2] | 0.0 [0.0, 0.1] | 0.7 [-0.8, 2.9] | 0.0 [-0.4, 0.5] |
+| on other cores | Docker | v2.1 | difference | +0.2 [-0.7, +1.4] | +0.1 [-0.1, +0.2] | -2.1 [-6.1, +1.6] | +8.5 [+7.5, +9.4], differs |
+| on other cores | Docker | v3.3 | cost | 0.2 [0.0, 0.3] | 0.1 [0.0, 0.1] | 1.7 [0.6, 2.7] | 3.6 [3.1, 4.1] |
+| on other cores | Docker | v3.3 | difference | +0.3 [-0.7, +0.8] | +0.1 [+0.0, +0.2] | -2.3 [-4.5, +2.5] | +5.0 [+4.0, +5.8], differs |
+
+Six of the 24 comparisons differ: 4 of the 16 with the second cgroup on the CPUs of the load, and 2
+of the 8 with it on other cores; by chance alone, 0.8 and 0.4 would. Five of the six are of the
+network load, and one is of the disk load in Docker under v3.3. On the CPU and the streaming load
+none differs: the differences are between -1.2 and +0.3 points, and the largest upper end of a cost
+is 3.0 %, below the 4.2 % of the load alone.
+
+**The network load.** In Docker, its cost next to the second cgroup is 0.4 and 0.0 % under v2.1, on
+the CPUs of the load and on other cores, and 3.7 and 3.6 % under v3.3. Alone it completed 8.5 % more
+with v2.1 than without a profiler, and 1.4 % more with v3.3 (D72). The differences are nearly the same
+in the two places, so they do not depend on whether the two cgroups have the same CPUs. In the VM the
+cost of v3.3 is 9.3 % next to the second cgroup and 14.2 % alone, and that of v2.1 does not differ.
+
+**The control (D73).** The network load alone in Docker, on the day of the runs of D70:
+
+| variant | cost alone on that day | minus the cost alone in D63 | cost on the CPUs of the load, minus the control | cost on other cores, minus the control |
+| --- | --- | --- | --- | --- |
+| v2.1 | -10.7 [-13.9, -7.1] | -2.2 [-5.6, +1.4], not shown to differ | +11.1 [+7.6, +14.4], differs | +10.6 [+7.1, +13.9], differs |
+| v3.3 | -1.1 [-3.4, 0.2] | +0.3 [-2.0, +1.7], not shown to differ | +4.8 [+3.5, +7.1], differs | +4.7 [+3.3, +6.9], differs |
+
+By the rule of D73, the second cgroup explains the four comparisons of the network load in Docker,
+and the day does not: alone, the load again completed more with v2.1 than without a profiler, and
+v3.3 again cost it nothing that the interval shows. Next to a second active cgroup, on its CPUs or on
+other cores of the same processor, it does not complete more with v2.1, and v3.3 costs it 3.6 to
+3.7 %. Why the load alone completes more with v2.1 was not examined in these runs.
+
+**What the measured load completes.** With the second cgroup on its CPUs and without a profiler, the
+load completes 49 to 100 % of what it completes alone: 49 and 50 % for the CPU load in Docker and in
+the VM, 85 and 90 % for the streaming load, 98 and 100 % for the disk load, and 70 and 56 % for the
+network load. With the second cgroup on other cores it completes 94 to 101 %. The cost is relative to
+this throughput.
+
+**What the load of the second cgroup loses** (the reading that D70 added while the runs were under
+way). Against the run of the same round without a profiler, the median over the rounds is between
+-2.6 and 2.5 % on the CPUs of the load and between -0.1 and 0.3 % on other cores, and 10 of the 24
+intervals leave out zero, 6 above it and 4 below. This reading does not isolate a cost. The second
+load starts before the measured load and ends after it, and the time in which it runs alone is not
+the same in every arm, as D70 took it to be. Its logs (`second/` of each run) have the time: in the
+VM it runs for 64.5 to 65.8 s without a profiler, 66.0 s with v2.1 and 67.0 s with v3.3 (medians),
+and for the seconds in which it runs alone it has all the CPUs. In Docker the times differ by up to
+1.0 s.
+
+*Defined after the runs were read:* what the second load completes per second of its own CPU time,
+from the summary of stress-ng in the same logs, against the run of the same round without a
+profiler. On the CPUs of the load the median is between -1.9 and 1.6 %, and 11 of the 16 intervals
+leave out zero, all above it: the second load completes a little less per second of CPU time with a
+profiler on the measured load, at most 1.6 % in the median. On other cores the median is between 0.0
+and 0.3 %, and 2 of the 8 intervals leave out zero. `bench/analyze-neighbors.py` prints both readings
+and the seconds.
+
+**Limits,** as D70 has them. Except for the network load in Docker, the cost of the load alone is of
+the day before. One kind of second load, which hardly sleeps: a load whose tasks sleep and wake often
+makes a CPU switch between cgroups more often, and this set says nothing about it. No bare metal. The
+control came after the runs of D70, not in their rounds, and has the network load only (D73).
+
+**In the article:** Section 6.4.1 and Section S8 of the supplement with Table S12.
+
+*Effect on the archives:* none. The runs are a data file of the release that follows.
+
+## D75 - Why the disk load stands still in a guest: what the test of D71 found (2026-12-31)
+
+*The rule of D71 was fixed before the runs, and it was not changed after they were read. One table
+was added to the analysis after the runs were read, and it says so in its title.*
+
+**What ran.** `bench/cause-tests/guest-disk-pauses.sh` on the 2x Xeon Silver 4514Y host, on 31
+December 2026, after the queue of D70: three runs of 60 s of the disk victim alone in a guest under
+v3.3, as in D63, with `barrier=0`, and with the io controller. Next to each run, one reading per
+second in the guest and on the host, 83 seconds per run. The readings are in
+`bench/cause-tests/readings/` (`guest-disk-pauses.tsv`, `guest-disk-pauses-seconds.tsv`), and
+`bench/analyze-cause-tests.py` prints the tables and the rule.
+
+**What v3.3 read.**
+
+| case | samples of `blk` | at 90 % or more | at 5 % or less |
+| --- | --- | --- | --- |
+| as in D63 | 60 | 25 | 33 |
+| `barrier=0` | 60 | 60 | 0 |
+| io controller | 60 | 24 | 35 |
+
+**The seconds in which the load stands still.** As in D63, the cgroup uses less than 5 % of one CPU
+in 41 of the 83 seconds, in 17 pauses of 1 to 4 s. In those seconds (medians) the disk of the guest
+ends no write and is busy 100 % of the time, the I/O pressure of the cgroup is 0, and the host writes
+1024 MB/s to its disk. Of the samples of the tasks of the load, 86 % have the journal in their stack
+(281 in `jbd2_log_wait_commit`, 36 in `wb_wait_for_completion`), and a thread of the process of the
+guest is in a sync call in 97 % of the seconds. The disk of the guest ends 76 flushes in the run,
+which take 62.8 s together. With the io controller the readings are the same: 43 of the 83 seconds,
+in 18 pauses. With `barrier=0` the journal asks for no flush, the load stands still in no second, and
+v3.3 reads 90 % or more in all 60 samples.
+
+**The rule of D71.**
+
+1. *Requests held below the guest:* no. No write ends in those seconds, but the rule also asks for
+   requests on their way, and that counter of the disk of the guest (`in_flight`) reads 0.
+2. *Held by the flush of the journal:* no, because the rule asks it only of requests that are held.
+   Its three readings are met: the journal in 86 % of the stacks, the sync call in 97 % of the
+   seconds, and the load standing still in 49 % of the seconds with flushes and in none without them.
+3. The third clause is not met either: no write ends in those seconds, and the pauses do not stay
+   without flushes.
+
+So the rule gives no reason, and it did not foresee this case. The counter of the requests on their
+way reads 0 in every one of the 249 seconds of the three runs, also in seconds in which the disk ends
+more than 2000 writes. It could not have said yes, and a rehearsal of the test would have shown that.
+Why the counter stays at 0 was not examined.
+
+**What the test shows outside the rule.** This reading was made after the runs, so it has less weight
+than the rule would have had. The pauses need the flushes of the journal: without them there is none,
+in the same guest and on the same day. In the pauses, the tasks of the load wait for the journal to
+commit, the process of the guest is in a sync call, and the host writes to its disk. In each of the 17
+pauses a flush ends in the last second of the pause or in the next one, and so it is in the 17 pauses
+with the io controller that end within the run. This is the course that D71 named as a guess before
+the test: the journal of the guest waits for a flush, which the process of the guest answers only when
+the host has put the file of the disk on its own disk, and the tasks that write wait for the journal
+in a sleep that the kernel does not count as waiting for I/O. While they wait, no request of the
+cgroup ends, so v3.3 reads 0, and the disk of the guest is busy with the flush, so v2.1 reads it as
+busy. The article says both: that the rule did not find the reason, and what the other readings show.
+
+The counts of D63 do not change: `blk` of v3.3 keeps its one response in a case without degradation.
+
+**In the article:** Section S8 of the supplement.
+
+*Effect on the archives:* none.

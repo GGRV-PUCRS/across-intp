@@ -294,7 +294,8 @@ render below still draws them, for the texts of that release, and also
 | Table 7, reliability level of the original metrics | [docs/reports/p2-cross-deployment-15metric.md](docs/reports/p2-cross-deployment-15metric.md), [docs/reports/W4-faithfulness-r2.md](docs/reports/W4-faithfulness-r2.md) and the claim classes in `bench/intp_metrics.py`; the notes on `cpu`, `bench/analyze-validity.py --only equivalence` |
 | Table 8, original and complementary metrics in the VM | [docs/reports/portable-faithfulness.md](docs/reports/portable-faithfulness.md), [docs/reports/w5-victim-delta.md](docs/reports/w5-victim-delta.md) |
 | Table 9, each victim in the VM | `bench/analyze-validity.py --only guest` on the whole archive (DECISIONS.md D62); the last column, the throughput loss on bare metal, from `bench/analyze-article-text.py` |
-| Table 10, and Tables S7 to S11: the experiments of the second host | `bench/analyze-neighbors.py` on their runs (D63) |
+| Table 10, and Tables S7 to S12: the experiments of the second host | `bench/analyze-neighbors.py` on their runs (D63, D65, D70 and D73; the results are in D72 and D74) |
+| Section S8, `blk` of the disk load inside the VM | `bench/analyze-cause-tests.py` on `bench/cause-tests/readings/guest-disk-pauses.tsv` and `guest-disk-pauses-seconds.tsv` (D71 and D75) |
 | Table S1, corrections and open findings | [docs/ARTICLE-CORRECTIONS.md](docs/ARTICLE-CORRECTIONS.md) describes each item; [docs/DECISIONS-container.md](docs/DECISIONS-container.md) (C-entries, including C39) and [DECISIONS.md](DECISIONS.md) D16 to D18 (the v0.2.1 fix) |
 | Table S2, defects of the conference releases | `bench/analyze-cause-tests.py` on `bench/cause-tests/readings/conference-defects.tsv` ([DECISIONS.md](DECISIONS.md) D25 to D27, D34 and D36) |
 | Table S3, unit and source of the metrics | the source of the two variants, `variants/v2.1-c-abi-cgroup` and `variants/v3.3-ebpf-core-cgroup` |
