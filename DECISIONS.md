@@ -4233,3 +4233,116 @@ Whatever the result, the counts of D63 do not change: `blk` of v3.3 keeps its on
 without degradation, and the article explains it.
 
 *Effect on the archives:* none.
+
+## D72 - What the runs of D63 and D65 say (2026-12-31)
+
+*The criteria of D63, D65 and D69 were fixed before the runs, and none was changed after the runs were
+read.*
+
+**What ran.** On the 2x Xeon Silver 4514Y host, from 29 to 31 December 2026, with the profilers of
+v0.3.2 and the queue of `bench/second-host/run-rounds.sh`: 1000 runs of the neighbors (600 in the VM
+in ten rounds, 400 on bare metal in eight), 432 of the cost in twelve rounds, and 240 of the test of
+D65 in twelve rounds. Every run counted at its first attempt, so none was repeated and none is left
+out. `bench/analyze-neighbors.py` prints all that follows, with the names of the article (D63).
+
+**The loss of the victims.** In the VM, 17 of the 40 cases are degraded, 18 are not degraded, and 5
+are inconclusive. The cache, memory and network victims lose throughput next to the three memory
+loads, and more next to the load that uses more bandwidth: up to 57, 46 and 34 % next to the
+aggressor of W5. The disk victim loses 5 to 9 % next to that aggressor only, the CPU victim loses less
+than 1 % in every case, and the CPU load degrades no victim. On bare metal, 17 cases are degraded, 17
+are not, and 6 are inconclusive; 34 of the 40 cases have there the result that they have in the VM.
+
+**The check of the method.** Each victim alone against the same victim next to the idle VM: of the 36
+readings that vary between runs, one responds, `membw_est` of the cache victim under v3.3. By chance
+alone, one such response comes in about one experiment in four.
+
+**What the metrics tell.** In the VM, over the two variants, of 17 degraded cases and of 18 cases
+that are not degraded:
+
+| metric | true positives | false positives |
+| --- | --- | --- |
+| `llcmr` | 13 | 8 |
+| `membw_est` | 17 | 10 |
+| `psp` | 14 | 3 |
+| `schedlat` | 5 | 0 |
+| `cpu` | 4 | 1 |
+| `psi_io` | 1 | 1 |
+| `steal` | 1 | 0 |
+| `blk` | 0 | 1 |
+| `idle_preempt` (v3.3 only, of 8 and of 9) | 5 | 3 |
+
+`netp`, `nets`, `psi_mem` and `schedthr` respond in no case. The response of `blk` is that of D71.
+
+The question of D63 was whether the complementary metrics tell more than `llcmr`. `llcmr` does not
+match the loss in 12 cases: 8 false positives, and 4 degraded cases without a response. A metric of
+waiting, of preemption or of control (`schedlat`, `psi_mem`, `psi_io`, `schedthr`, `steal`, `psp`,
+`idle_preempt`) responds in 1 of the 8 and in all 4, so these metrics are right in 11 of the 12. `psp`
+has one true positive more than `llcmr` and fewer than half of its false positives. `schedlat` has no
+false positive and misses most degraded cases. `membw_est` responds in every degraded case and in
+more than half of the others: like `llcmr`, it tells that a neighbor uses the memory, not that the
+victim loses. The size of the change follows the loss for `llcmr`, `membw_est` and `psp` under both
+variants, and for `schedlat` under v3.3 only (rho of 0.51 to 0.92, above what it is when no reading
+changes). With a Bonferroni correction, and with degradation from 10 % instead of 5 %, the comparison
+is the same. With 3 %, `psp` has no false positive, because the memory victim next to the CPU load,
+which loses 3 to 4 %, is then no longer a case that is not degraded.
+
+On bare metal, `mbw` responds in 14 of the 17 degraded cases and in none of the 17 that are not
+degraded, and `schedlat` in 8 and in none. `llcocc` responds in 16 and in 13, so it does not tell them
+apart, `llcmr` in 13 and 7, `membw_est` in 15 and 7, and `psp` in 12 and 9.
+
+**`membw_est` against RDT.** RDT counts on the host the traffic of each VM. Over the five victims,
+the rank correlation of the estimate with it is 1.00 under both variants, and within each victim,
+over its six configurations, 0.77 to 1.00. The estimate is 45 to 64 % of the traffic for the memory
+and the network victim and for the cache victim next to the memory loads, 20 to 24 % for the disk
+victim, and 1 to 111 % where a VM has almost no traffic. Its level stays descriptive (D68).
+
+**The changes of the first host.** Of the 31 significant changes of the victims in the VM in the
+archive (Table 9 of the article), 24 have the same sign here next to the same aggressor. Five of the
+other seven are of the memory victim, which keeps fewer allocations on this host (D63), and two are
+`llcmr` of the disk victim.
+
+**`cpu` with a second active cgroup (D69).** On bare metal, `cpu` counts its own cgroup in the 20
+cases that the rule tests, those next to the CPU load and next to the aggressor: the busy share of
+the host rises by 12.8 to 25.1 points, and `cpu` of the victim changes by -5.5 to 0.0. The 20 cases
+next to the loads with one and three workers are not tested, as D69 expected.
+
+**The cost.** Median over the twelve rounds and its 95 % interval, in % of the throughput without a
+profiler:
+
+| environment | variant | CPU | streaming | disk | network |
+| --- | --- | --- | --- | --- | --- |
+| bare metal | v2.1 | 0.0 [-0.6, 0.6] | 0.0 [-0.1, 0.2] | 0.4 [-4.0, 7.1] | -6.8 [-7.9, -4.5] |
+| bare metal | v3.3 | -0.1 [-0.7, 1.0] | 0.1 [-0.1, 0.2] | 3.3 [0.4, 5.0] | -0.9 [-1.6, 0.5] |
+| Docker | v2.1 | -0.2 [-1.3, 0.6] | -0.1 [-0.1, 0.1] | 2.8 [-0.4, 6.4] | -8.5 [-9.3, -7.5] |
+| Docker | v3.3 | -0.1 [-0.7, 0.9] | 0.0 [-0.1, 0.0] | 4.0 [-0.3, 5.5] | -1.4 [-2.1, -0.6] |
+| VM | v2.1 | 0.4 [0.0, 0.8] | 0.2 [0.1, 0.3] | -0.2 [-0.5, 0.2] | -0.7 [-1.6, 0.1] |
+| VM | v3.3 | 0.9 [0.2, 4.2] | 0.2 [0.0, 0.2] | 0.0 [-0.2, 0.4] | 14.2 [13.2, 15.4] |
+
+On the CPU and the streaming load, the median is below 1 % everywhere. On the network load the cost
+depends on the variant and on the environment: next to v2.1 the load completes 6.8 and 8.5 % more on
+bare metal and in Docker, and v3.3 costs 14.2 % in the VM, where the profiler has the CPUs of the
+load. Outside the VM the profiler runs on the other processor, with 1.0 to 1.8 % of one CPU.
+
+**The release of the profiler (D65).** The cost of v0.3.2 minus that of the program of June in the
+same round, in points, on bare metal:
+
+| variant | CPU | streaming | disk | network |
+| --- | --- | --- | --- | --- |
+| v2.1 | 0.0 [-0.6, 0.6], the same cost | 0.0 [-0.1, 0.1], the same cost | 0.4 [-1.1, 1.4], inconclusive | -2.1 [-3.4, 0.9], inconclusive |
+| v3.3 | -0.3 [-0.5, 0.6], the same cost | -0.3 [-0.4, -0.2], the same cost | 3.9 [0.5, 5.8], another cost | 4.7 [3.8, 5.5], another cost |
+
+The limit of samples per second of the kernel was 31,000 in each of the 254 readings of the queue, so
+the kernel did not lower it for the v3.3 of June. The runs do not separate the processor, the kernel
+and the way of measuring, which also differ from those of June (D65).
+
+**What the criteria did not foresee.** Four readings are at the end of their scale already in the
+baseline and cannot rise: `cpu` of the CPU and of the network victim, `nets` of the network victim,
+and `blk` of the disk victim under v2.1. The CPUs of the disk victim are busy for short times only,
+so the clock of its runs is not known as well as that of the others (2.55 to 2.70 GHz, against 2.60
+to 2.63). The cost of the profilers with a second active cgroup was not in these runs; D70 measures
+it.
+
+**In the article:** Section 6.3.3 with Figure 5 and Table 10, Section 6.4.1 with Figure 6, and
+Section S8 of the supplement with Tables S7 to S11.
+
+*Effect on the archives:* none. The runs are a data file of the release that follows.
