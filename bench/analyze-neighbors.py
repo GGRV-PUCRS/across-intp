@@ -22,11 +22,14 @@ criteria were fixed before the runs (DECISIONS.md D63).
             (--overhead-release), against the cost of this one (D65)
   second    the cost next to a second active cgroup (--overhead-second), against the cost of
             the same load alone, which --cost has, and what the load of the second cgroup
-            loses next to each profiler (D70)
+            loses next to each profiler (D70); how long that load ran in each arm and what it
+            completes per second of its own CPU time (D74); with --second-control, the cost
+            of the load alone on the day of those runs, and what it says of them (D73)
 
 Usage:
   bench/analyze-neighbors.py [--vm DIR] [--bare DIR] [--cost DIR] [--second-shared DIR]
-                             [--second-apart DIR] [--only loss,...] [--tsv DIR]
+                             [--second-apart DIR] [--second-control DIR] [--only loss,...]
+                             [--tsv DIR]
 
 DIR is an output directory of bench/run-intp-bench.sh (--stage neighbors, --stage overhead).
 """
@@ -37,6 +40,7 @@ import glob
 import importlib.util
 import json
 import os
+import re
 import sys
 
 import numpy as np
@@ -514,6 +518,29 @@ def second_load(base, ops):
     return out
 
 
+SECOND_SUMMARY = re.compile(r"metrc:\s+\[\d+\]\s+\S+\s+(\d+)\s+([\d.]+)\s+([\d.]+)\s+([\d.]+)\s")
+
+
+def second_time(base, ops):
+    """(environment, arm, load, round) -> (the seconds that the load of the second cgroup ran, what
+    it completed per second of its own CPU time), in the runs that count. Both are of the summary line
+    of stress-ng in the log of that load (`second/` of each run). D74: a reading that was defined after
+    the runs of D70 were read, because that load does not run for the same time in every arm."""
+    out = {}
+    for (env, arm, load, rep), v in ops.items():
+        if v is None:
+            continue
+        for name in sorted(glob.glob(f"{base}/overhead/{env}/{arm}/{load}/rep{rep}/second/*.log")):
+            with open(name, errors="replace") as fh:
+                found = [m for m in map(SECOND_SUMMARY.search, fh) if m]
+            if found:
+                done, real, user, system = map(float, found[-1].groups())
+                if real > 0 and user + system > 0:
+                    out[env, arm, load, rep] = (real, done / (user + system))
+                break
+    return out
+
+
 def cost_runs(base, min_samples=MIN_SAMPLES, second=False):
     """(environment, arm, load, round) -> throughput, None for a run that does not count, and the
     reasons. With `second`, a run counts only next to a second cgroup that worked (D70)."""
@@ -658,6 +685,8 @@ def part_second(alone, places, min_samples=MIN_SAMPLES):
     then, _ = costs(alone, min_samples)
     free, _ = cost_runs(alone, min_samples)
     rng, rng_second = np.random.default_rng(1), np.random.default_rng(2)       # one of its own, so the intervals above do not depend on it
+    rng_time = np.random.default_rng(3)                                        # and one for the reading of D74
+    OUT["second-time"] = [("place", "environment", "load", "variant", "rounds", "seconds_without", "seconds_with", "loss_per_cpu_second_pct", "low", "high")]
     OUT["second"] = [("place", "environment", "load", "variant", "rounds", "loss_pct", "low", "high", "alone_rounds", "alone_pct", "alone_low", "alone_high",
                       "difference_points", "d_low", "d_high", "verdict", "throughput_pct_of_alone", "second_rounds", "second_loss_pct", "second_low", "second_high")]
     for place, base in places.items():
@@ -691,6 +720,60 @@ def part_second(alone, places, min_samples=MIN_SAMPLES):
         if len(whole) < MIN_ROUNDS:
             print(f"\nFewer than {MIN_ROUNDS} complete rounds: this place is not used.")
         print(f"\nLeft out: {len(left_out)}." + "".join(f"\n- {' '.join(map(str, x))}" for x in left_out))
+        when = second_time(base, ops)
+        table(f"The load of the second cgroup on {PLACES[place]}: the seconds that it ran without a profiler and with one, median over the rounds, and what it loses per "
+              "second of its own CPU time against the run of the same round without a profiler, median and its 95 % interval (D74: defined after the runs were read)",
+              "environment", "load", "variant", "rounds", "seconds without a profiler", "seconds with it", "loss per second of CPU time", "95 % interval")
+        for (env, arm, load), r in sorted(ratios.items()):
+            pairs = [(when[env, arm, load, i], when[env, "_baseline", load, i]) for i in sorted(r) if (env, arm, load, i) in when and (env, "_baseline", load, i) in when]
+            if len(whole) < MIN_ROUNDS or len(pairs) < MIN_ROUNDS:
+                row(V.NAME[env], load, arm_name(arm), len(pairs), None, None, None, None)
+                continue
+            with_it, without = float(np.median([a[0] for a, _ in pairs])), float(np.median([b[0] for _, b in pairs]))
+            mid, lo, hi = map(float, interval(100 * (1 - np.array([a[1] / b[1] for a, b in pairs])), rng_time))
+            row(V.NAME[env], load, arm_name(arm), len(pairs), f"{without:.1f}", f"{with_it:.1f}", f"{mid:.1f} %", f"{lo:.1f} to {hi:.1f}")
+            OUT["second-time"].append((place, env, load, arm, len(pairs), without, with_it, mid, lo, hi))
+
+
+CONTROL = {(True, False): "the day", (False, True): "the second cgroup"}
+
+
+def part_control(alone, control, places, min_samples=MIN_SAMPLES):
+    """D73: the cost of the load alone on the day of the runs of D70, against its cost in D63 and
+    against the cost next to the second cgroup. The day explains a comparison of D70 when the control
+    differs from D63 and the cost next to the second cgroup does not differ from the control. The
+    second cgroup explains it when the control does not differ from D63 and the cost next to the
+    second cgroup differs from the control. Otherwise the two are not separated."""
+    then, _ = costs(alone, min_samples)
+    now, left_out = costs(control, min_samples)
+    whole, rng = complete_rounds(cost_runs(control, min_samples)[0]), np.random.default_rng(4)
+    OUT["second-control"] = [("environment", "load", "variant", "rounds", "control_pct", "low", "high", "alone_pct", "control_minus_alone_points", "a_low", "a_high",
+                              "against_alone", "place", "second_pct", "second_minus_control_points", "c_low", "c_high", "against_control", "explains")]
+    table("The control of D73: the cost of the load alone on the day of the runs of D70, median over the rounds and its 95 % interval, against its cost in D63 and "
+          f"against the cost next to the second cgroup; the differences in points. Complete rounds: {len(whole)}",
+          "environment", "load", "variant", "rounds", "cost alone on that day", "95 % interval", "cost alone in D63", "that day minus D63", "95 % interval", "verdict",
+          "second cgroup on", "cost next to it", "minus the cost alone on that day", "95 % interval", "verdict", "what explains the difference of D70")
+    for (env, arm, load), r in sorted(now.items()):
+        a = 100 * (1 - np.array([r[i] for i in sorted(r)]))
+        b = then.get((env, arm, load), {})
+        b = 100 * (1 - np.array([b[i] for i in sorted(b)]))
+        for place, base in places.items():
+            c = costs(base, min_samples, second=True)[0].get((env, arm, load), {})
+            c = 100 * (1 - np.array([c[i] for i in sorted(c)]))
+            if len(whole) < MIN_ROUNDS or min(len(a), len(b), len(c)) < MIN_ROUNDS:
+                row(V.NAME[env], load, arm_name(arm), len(a), *[None] * 6, PLACES[place], *[None] * 5)
+                continue
+            (mid, lo, hi), (d, dlo, dhi), (e, elo, ehi) = map(lambda x: tuple(map(float, x)), (interval(a, rng), difference(a, b, rng), difference(c, a, rng)))
+            day, second = dlo > 0 or dhi < 0, elo > 0 or ehi < 0
+            explains = CONTROL.get((day, second), "not separated")
+            verdicts = ["differs" if x else "not shown to differ" for x in (day, second)]
+            row(V.NAME[env], load, arm_name(arm), len(a), f"{mid:.1f} %", f"{lo:.1f} to {hi:.1f}", f"{np.median(b):.1f} %", f"{d:+.1f}", f"{dlo:+.1f} to {dhi:+.1f}", verdicts[0],
+                PLACES[place], f"{np.median(c):.1f} %", f"{e:+.1f}", f"{elo:+.1f} to {ehi:+.1f}", verdicts[1], explains)
+            OUT["second-control"].append((env, load, arm, len(a), mid, lo, hi, float(np.median(b)), d, dlo, dhi, verdicts[0], place, float(np.median(c)), e, elo, ehi,
+                                          verdicts[1], explains))
+    if len(whole) < MIN_ROUNDS:
+        print(f"\nFewer than {MIN_ROUNDS} complete rounds: the control is not used.")
+    print(f"\nLeft out: {len(left_out)}." + "".join(f"\n- {' '.join(map(str, x))}" for x in left_out))
 
 
 def part_attribution(runs):
@@ -727,13 +810,13 @@ PARTS = dict(loss=part_loss, response=part_response, positives=part_positives, b
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0], formatter_class=argparse.RawDescriptionHelpFormatter)
-    for name in ("vm", "bare", "cost", "second-shared", "second-apart"):
+    for name in ("vm", "bare", "cost", "second-shared", "second-apart", "second-control"):
         ap.add_argument(f"--{name}")
     ap.add_argument("--only", default="runs,loss,response,positives,beyond,strict,follow,rdt,host,attribution,cost,release,second")
     ap.add_argument("--min-samples", type=int, default=MIN_SAMPLES)
     ap.add_argument("--tsv", help="directory for one file per part")
     args = ap.parse_args()
-    for name in ("vm", "bare", "cost", "second_shared", "second_apart"):      # or else a wrong path would give empty tables
+    for name in ("vm", "bare", "cost", "second_shared", "second_apart", "second_control"):      # or else a wrong path would give empty tables
         if getattr(args, name) and not os.path.isdir(getattr(args, name)):
             ap.error(f"--{name.replace('_', '-')}: not a directory: {getattr(args, name)}")
     want, runs = args.only.split(","), collections.defaultdict(dict)
@@ -756,6 +839,8 @@ def main():
         if not args.cost:
             ap.error("--second-shared and --second-apart need --cost, the runs of the load alone")
         part_second(args.cost.rstrip("/"), places, args.min_samples)
+        if args.second_control:
+            part_control(args.cost.rstrip("/"), args.second_control.rstrip("/"), places, args.min_samples)
     if args.tsv:
         os.makedirs(args.tsv, exist_ok=True)
         for name, rows in OUT.items():

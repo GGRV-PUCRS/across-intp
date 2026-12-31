@@ -373,6 +373,104 @@ def test_what_the_load_of_the_second_cgroup_loses(tmp_path, capsys):
     assert line.endswith("| 8 | 3.0 % | 3.0 to 3.0 |")
 
 
+def _second_log(base: Path, arm: str, rep: int, done: int, real: float, cpu: float, env: str = "container") -> None:
+    """The log of the load of the second cgroup, as stress-ng ends it: what it completed, how long it ran and its CPU time."""
+    d = base / "overhead" / env / arm / "ref_net" / f"rep{rep}" / "second"
+    d.mkdir()
+    (d / "workload.log").write_text(
+        "stress-ng: info:  [7] dispatching hogs: 16 cpu\n"
+        "stress-ng: metrc: [7] stressor       bogo ops real time  usr time  sys time   bogo ops/s     bogo ops/s\n"
+        "stress-ng: metrc: [7]                           (secs)    (secs)    (secs)   (real time) (usr+sys time)\n"
+        f"stress-ng: metrc: [7] cpu              {done}     {real:.2f}    {cpu - 0.5:.2f}      0.50      {done / real:.2f}         {done / cpu:.2f}\n"
+        "stress-ng: info:  [7] successful run completed in 1 min\n")
+
+
+def test_how_long_the_second_load_ran_and_what_it_completes_per_second_of_cpu_time(tmp_path, capsys):
+    """D74. Next to eBPF the second load runs 2.5 s longer and has more CPU time, so it completes more in all, and yet 2 % less
+    per second of CPU time; next to C, the same as without a profiler. A run without the log is out of this reading only."""
+    alone, shared = _two_sets(tmp_path, {"v2.1": 0.99, "v3.3": 0.94})
+    for rep in range(1, 9):
+        for arm, real, cpu, per_cpu in (("_baseline", 64.5, 550.0, 800.0), ("v2.1", 66.0, 574.0, 800.0), ("v3.3", 67.0, 590.0, 784.0)):
+            _second_log(shared, arm, rep, round(cpu * per_cpu * (1 + rep / 100)), real, cpu)
+    (shared / "overhead/container/v2.1/ref_net/rep4/second/workload.log").write_text("stress-ng: info:  [7] dispatching hogs: 16 cpu\n")
+    N.part_second(str(alone), {"shared": str(shared)})
+    assert N.OUT.pop("second")[1][4] == 8                                # the cost keeps its eight rounds
+    head, *rows = N.OUT.pop("second-time")
+    assert head == ("place", "environment", "load", "variant", "rounds", "seconds_without", "seconds_with", "loss_per_cpu_second_pct", "low", "high")
+    c, e = (next(r for r in rows if r[3] == v) for v in ("v2.1", "v3.3"))
+    assert c[:3] == ("shared", "container", "ref_net") and c[4:7] == (7, 64.5, 66.0) and c[7] == pytest.approx(0, abs=0.01)
+    assert e[4:7] == (8, 64.5, 67.0) and e[7] == pytest.approx(2, abs=0.01) and e[8] <= e[7] <= e[9] and e[9] - e[8] < 0.01
+    out = capsys.readouterr().out
+    assert "D74: defined after the runs were read" in out
+    assert next(x for x in out.splitlines() if x.startswith("| Docker | ref_net | eBPF | 8 | 64.5")) == "| Docker | ref_net | eBPF | 8 | 64.5 | 67.0 | 2.0 % | 2.0 to 2.0 |"
+
+
+def test_runs_without_the_log_of_the_second_load_give_no_number_of_its_time(tmp_path, capsys):
+    alone, shared = _two_sets(tmp_path, {"v2.1": 0.99, "v3.3": 0.94})
+    N.part_second(str(alone), {"shared": str(shared)})
+    N.OUT.pop("second")
+    assert N.OUT.pop("second-time")[1:] == []
+    assert "| Docker | ref_net | C | 0 | -- | -- | -- | -- |" in capsys.readouterr().out
+
+
+def _control(tmp_path, costs: dict, rounds: int = 6):
+    """The load alone on the day of the second cgroup, with the cost of each variant."""
+    control = tmp_path / "control"
+    for rep in range(1, rounds + 1):
+        for arm, f in (("_baseline", 1.0), *costs.items()):
+            _cost(control, arm, rep, f"{900 * (f + NOISE[(rep + 5) % 8] / 2000) * (1 + rep / 40):.3f}")
+    return control
+
+
+def test_the_control_says_whether_the_day_or_the_second_cgroup_explains_a_difference(tmp_path, capsys):
+    """D73. In D63 the load alone costs 1 % (C) and 2 % (eBPF); next to the second cgroup, 6 % under both. On the day of
+    the second cgroup, the load alone costs 6 % under C, which is then the day, and 2 % under eBPF, which is the second cgroup."""
+    alone, shared = _two_sets(tmp_path, {"v2.1": 0.94, "v3.3": 0.94})
+    control = _control(tmp_path, {"v2.1": 0.94, "v3.3": 0.98})
+    N.part_control(str(alone), str(control), {"shared": str(shared)})
+    head, *rows = N.OUT.pop("second-control")
+    assert head[:4] == ("environment", "load", "variant", "rounds") and head[-1] == "explains" and len(rows) == 2
+    c, e = (next(r for r in rows if r[2] == v) for v in ("v2.1", "v3.3"))
+    assert c[:2] == ("container", "ref_net") and c[3] == 6 and c[4] == pytest.approx(6, abs=0.1) and c[7] == pytest.approx(1, abs=0.1)
+    assert c[8] == pytest.approx(5, abs=0.15) and c[9] > 4 and (c[11], c[12]) == ("differs", "shared")
+    assert c[13] == pytest.approx(6, abs=0.1) and c[15] < 0 < c[16] and c[17:] == ("not shown to differ", "the day")
+    assert e[4] == pytest.approx(2, abs=0.1) and e[9] < 0 < e[10] and e[11] == "not shown to differ"
+    assert e[14] == pytest.approx(4, abs=0.15) and e[15] > 3 and e[17:] == ("differs", "the second cgroup")
+    out = capsys.readouterr().out
+    assert "The control of D73" in out and "Complete rounds: 6" in out and "Left out: 0." in out
+    assert next(x for x in out.splitlines() if x.startswith("| Docker | ref_net | eBPF | 6 |")).endswith("| differs | the second cgroup |")
+
+
+@pytest.mark.parametrize("cost, explains", [({"v2.1": 0.965, "v3.3": 0.965}, "not separated"), ({"v2.1": 0.99, "v3.3": 0.99}, "the second cgroup")])
+def test_a_control_between_the_two_separates_nothing(tmp_path, cost, explains):
+    """D63: 1 % alone; next to the second cgroup: 6 %. A control at 3.5 % differs from both, so nothing is separated."""
+    alone, shared = _two_sets(tmp_path, {"v2.1": 0.94, "v3.3": 0.94})
+    for rep in range(1, 13):                                             # the same cost alone under both variants
+        (alone / "overhead/container/v3.3/ref_net" / f"rep{rep}" / "throughput.tsv").write_text(
+            (alone / "overhead/container/v2.1/ref_net" / f"rep{rep}" / "throughput.tsv").read_text())
+    N.part_control(str(alone), str(_control(tmp_path, cost)), {"shared": str(shared)})
+    assert [r[-1] for r in N.OUT.pop("second-control")[1:]] == [explains] * 2
+
+
+def test_a_control_with_too_few_rounds_is_not_used(tmp_path, capsys):
+    alone, shared = _two_sets(tmp_path, {"v2.1": 0.94, "v3.3": 0.94})
+    N.part_control(str(alone), str(_control(tmp_path, {"v2.1": 0.94, "v3.3": 0.98}, rounds=5)), {"shared": str(shared)})
+    assert N.OUT.pop("second-control")[1:] == [] and "Fewer than 6 complete rounds: the control is not used." in capsys.readouterr().out
+
+
+def test_the_control_is_an_option_of_the_second_cgroup(tmp_path, monkeypatch, capsys):
+    alone, shared = _two_sets(tmp_path, {"v2.1": 0.94, "v3.3": 0.94})
+    control = _control(tmp_path, {"v2.1": 0.94, "v3.3": 0.98})
+    monkeypatch.setattr("sys.argv", ["analyze-neighbors.py", "--cost", str(alone), "--second-shared", str(shared), "--second-control", str(control),
+                                     "--only", "second", "--tsv", str(tmp_path / "tsv")])
+    N.main()
+    assert "The control of D73" in capsys.readouterr().out
+    lines = (tmp_path / "tsv/second-control.tsv").read_text().splitlines()
+    assert len(lines) == 3 and lines[0].split("\t")[-1] == "explains" and lines[1].split("\t")[-1] == "the day"
+    for name in ("second", "second-time", "second-control"):
+        N.OUT.pop(name)
+
+
 def test_too_few_rounds_of_the_second_load_give_no_number(tmp_path):
     alone, shared = _two_sets(tmp_path, {"v2.1": 0.99, "v3.3": 0.94})
     for rep in range(1, 4):
