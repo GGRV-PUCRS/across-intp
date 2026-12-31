@@ -731,11 +731,16 @@ def part_second(alone, places, min_samples=MIN_SAMPLES):
                 continue
             with_it, without = float(np.median([a[0] for a, _ in pairs])), float(np.median([b[0] for _, b in pairs]))
             mid, lo, hi = map(float, interval(100 * (1 - np.array([a[1] / b[1] for a, b in pairs])), rng_time))
-            row(V.NAME[env], load, arm_name(arm), len(pairs), f"{without:.1f}", f"{with_it:.1f}", f"{mid:.1f} %", f"{lo:.1f} to {hi:.1f}")
+            row(V.NAME[env], load, arm_name(arm), len(pairs), f"{without:.1f}", f"{with_it:.1f}", f"{plain(mid)} %", f"{plain(lo)} to {plain(hi)}")
             OUT["second-time"].append((place, env, load, arm, len(pairs), without, with_it, mid, lo, hi))
 
 
 CONTROL = {(True, False): "the day", (False, True): "the second cgroup"}
+
+
+def plain(x):
+    """One decimal, and no negative zero."""
+    return f"{round(float(x), 1) + 0.0:.1f}"
 
 
 def part_control(alone, control, places, min_samples=MIN_SAMPLES):
@@ -767,8 +772,8 @@ def part_control(alone, control, places, min_samples=MIN_SAMPLES):
             day, second = dlo > 0 or dhi < 0, elo > 0 or ehi < 0
             explains = CONTROL.get((day, second), "not separated")
             verdicts = ["differs" if x else "not shown to differ" for x in (day, second)]
-            row(V.NAME[env], load, arm_name(arm), len(a), f"{mid:.1f} %", f"{lo:.1f} to {hi:.1f}", f"{np.median(b):.1f} %", f"{d:+.1f}", f"{dlo:+.1f} to {dhi:+.1f}", verdicts[0],
-                PLACES[place], f"{np.median(c):.1f} %", f"{e:+.1f}", f"{elo:+.1f} to {ehi:+.1f}", verdicts[1], explains)
+            row(V.NAME[env], load, arm_name(arm), len(a), f"{plain(mid)} %", f"{plain(lo)} to {plain(hi)}", f"{plain(np.median(b))} %", f"{d:+.1f}", f"{dlo:+.1f} to {dhi:+.1f}",
+                verdicts[0], PLACES[place], f"{plain(np.median(c))} %", f"{e:+.1f}", f"{elo:+.1f} to {ehi:+.1f}", verdicts[1], explains)
             OUT["second-control"].append((env, load, arm, len(a), mid, lo, hi, float(np.median(b)), d, dlo, dhi, verdicts[0], place, float(np.median(c)), e, elo, ehi,
                                           verdicts[1], explains))
     if len(whole) < MIN_ROUNDS:
