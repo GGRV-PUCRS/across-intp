@@ -1066,6 +1066,7 @@ write_metadata() {
         echo "overhead_warmup=$OVH_WARMUP overhead_volpert=$OVERHEAD_VOLPERT run_seed=$RUN_SEED"
         echo "overhead_releases=${OVERHEAD_RELEASES[*]:-none}"
         echo "overhead_second=${OVERHEAD_SECOND:-none} overhead_second_args=${OVERHEAD_SECOND:+$OVERHEAD_SECOND_ARGS}"
+        echo "guest_io=${INTP_BENCH_GUEST_IO:-0}"
         echo "container_image=$CONTAINER_IMAGE"
         echo "vm_image=${VM_IMAGE:-none} vm_mem=$VM_MEM vm_cpus=$VM_CPUS"
         echo "set_cpu_governor=$SET_CPU_GOVERNOR"
@@ -2845,8 +2846,15 @@ if [ -f ./load.sh ]; then
 fi
 EOF
     else
+        # The root of a guest does not hand the io controller down by itself, so the cgroup of the
+        # load has none: v3.3 then cannot count what the kernel writes back later for the cgroup
+        # (D25) and says so in a note. INTP_BENCH_GUEST_IO=1 hands it down. The campaigns ran
+        # without it (D71).
+        local io_line=":"
+        [ "${INTP_BENCH_GUEST_IO:-0}" != 1 ] || io_line="sudo sh -c 'echo +io > /sys/fs/cgroup/cgroup.subtree_control'"
         "${_ssh[@]}" "cat > /tmp/intp-wl-launch.sh" <<EOF || warn "vm-guest: staging workload launcher failed"
 #!/bin/sh
+$io_line
 sudo mkdir -p $guest_cg 2>/dev/null
 sudo sh -c 'echo \$\$ > $guest_cg/cgroup.procs 2>/dev/null; exec stress-ng $args --timeout ${duration}s --metrics-brief' > /tmp/wl.log 2>&1 &
 echo \$! > /tmp/intp-wl.pid

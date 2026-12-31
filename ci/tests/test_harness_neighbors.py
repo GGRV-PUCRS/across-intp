@@ -333,3 +333,15 @@ def test_the_throughput_of_a_guest(tmp_path):
     (tmp_path / "workload.log").write_text("8908c8c74c5a\n")             # a container
     (tmp_path / "workload-container.log").write_text(line.format("7.25"))
     assert m.ops_per_second(tmp_path) == 7.25
+
+
+@pytest.mark.parametrize("knob, line", [("", ":"), ("0", ":"), ("1", "sudo sh -c 'echo +io > /sys/fs/cgroup/cgroup.subtree_control'")])
+def test_the_io_controller_of_a_load_in_a_guest(tmp_path, knob, line):
+    """The cgroup of a load in a guest has no io controller unless the harness hands it down
+    first; the campaigns ran without it, so that stays the default (D71)."""
+    out = _bash(f"""{''.join(map(_function, ('log', 'warn', '_vmg_start_workload')))}
+VMG_SSH_OPTS=() INTP_BENCH_GUEST_IO={knob}
+ssh() {{ case "${{@: -1}}" in "cat > /tmp/intp-wl-launch.sh") cat > {tmp_path}/launch.sh ;; "cat /tmp/intp-wl.pid 2>/dev/null") echo 77 ;; esac; }}
+_vmg_start_workload {tmp_path} 22 /sys/fs/cgroup/intp-vmg-wl "--hdd 8" 60""")
+    launch = (tmp_path / "launch.sh").read_text().splitlines()
+    assert out.strip() == "77" and launch[:3] == ["#!/bin/sh", line, "sudo mkdir -p /sys/fs/cgroup/intp-vmg-wl 2>/dev/null"]
