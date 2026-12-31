@@ -354,6 +354,34 @@ def test_a_second_cgroup_that_did_not_work_takes_its_run_out(tmp_path, capsys):
     assert len(N.costs(str(shared))[0]["container", "v2.1", "ref_net"]) == 8            # the rule is of D70 only
 
 
+def test_what_the_load_of_the_second_cgroup_loses(tmp_path, capsys):
+    """Against the run of the same round without a profiler: nothing next to C and 3 % next to eBPF. A run whose
+    record has no throughput of the second load is left out of this reading only."""
+    alone, shared = _two_sets(tmp_path, {"v2.1": 0.99, "v3.3": 0.94})
+    for rep in range(1, 9):
+        for arm, f in (("_baseline", 1.0), ("v2.1", 1.0), ("v3.3", 0.97)):
+            record = shared / "overhead/container" / arm / "ref_net" / f"rep{rep}" / "second.tsv"
+            record.write_text(f"ran_before\tyes\nalive_at_end\tyes\nbogo_ops_per_s_real\t{7000 * f * (1 + rep / 100):.3f}\n")
+    (shared / "overhead/container/v2.1/ref_net/rep3/second.tsv").write_text("ran_before\tyes\nalive_at_end\tyes\nbogo_ops_per_s_real\tNA\n")
+    N.part_second(str(alone), {"shared": str(shared)})
+    head, *rows = N.OUT.pop("second")
+    assert head[17:] == ("second_rounds", "second_loss_pct", "second_low", "second_high")
+    c, e = (next(r for r in rows if r[3] == v) for v in ("v2.1", "v3.3"))
+    assert c[17:] == (7, 0.0, 0.0, 0.0) and c[4] == 8                  # the cost of the measured load keeps its eight rounds
+    assert e[17] == 8 and e[18] == pytest.approx(3, abs=0.01) and e[19] <= e[18] <= e[20] and e[20] - e[19] < 0.01
+    line = next(x for x in capsys.readouterr().out.splitlines() if x.startswith("| Docker | ref_net | eBPF"))
+    assert line.endswith("| 8 | 3.0 % | 3.0 to 3.0 |")
+
+
+def test_too_few_rounds_of_the_second_load_give_no_number(tmp_path):
+    alone, shared = _two_sets(tmp_path, {"v2.1": 0.99, "v3.3": 0.94})
+    for rep in range(1, 4):
+        (shared / "overhead/container/_baseline/ref_net" / f"rep{rep}" / "second.tsv").write_text("ran_before\tyes\nalive_at_end\tyes\nbogo_ops_per_s_real\tNA\n")
+    N.part_second(str(alone), {"shared": str(shared)})
+    rows = N.OUT.pop("second")[1:]
+    assert [r[17:] for r in rows] == [(5, None, None, None)] * 2 and all(r[15] in ("differs", "not shown to differ") for r in rows)
+
+
 def test_the_difference_of_two_medians_resamples_each_set_by_itself():
     rng = N.np.random.default_rng(1)
     a, b = N.np.array([1.0, 1.2, 0.8, 1.1, 0.9, 1.0]), N.np.array([1.0, 1.1, 0.9, 1.2, 0.8, 1.0, 1.05, 0.95, 1.0, 1.1, 0.9, 1.0])

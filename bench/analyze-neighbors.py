@@ -21,7 +21,8 @@ criteria were fixed before the runs (DECISIONS.md D63).
   release   the cost of another release of the profilers, measured in the same rounds
             (--overhead-release), against the cost of this one (D65)
   second    the cost next to a second active cgroup (--overhead-second), against the cost of
-            the same load alone, which --cost has (D70)
+            the same load alone, which --cost has, and what the load of the second cgroup
+            loses next to each profiler (D70)
 
 Usage:
   bench/analyze-neighbors.py [--vm DIR] [--bare DIR] [--cost DIR] [--second-shared DIR]
@@ -497,6 +498,22 @@ def second_worked(rundir):
     return None if x.get("alive_at_end") == "yes" else "the second cgroup ended before the load"
 
 
+def second_load(base, ops):
+    """(environment, arm, load, round) -> what the load of the second cgroup completed per second,
+    in the runs that count (D70). `second.tsv` of each run has it."""
+    out = {}
+    for (env, arm, load, rep), v in ops.items():
+        if v is None:
+            continue
+        with open(f"{base}/overhead/{env}/{arm}/{load}/rep{rep}/second.tsv") as fh:
+            x = dict(line.rstrip("\n").split("\t", 1) for line in fh if "\t" in line).get("bogo_ops_per_s_real", "")
+        try:
+            out[env, arm, load, rep] = float(x)
+        except ValueError:
+            pass                                      # the log of the second load has no throughput
+    return out
+
+
 def cost_runs(base, min_samples=MIN_SAMPLES, second=False):
     """(environment, arm, load, round) -> throughput, None for a run that does not count, and the
     reasons. With `second`, a run counts only next to a second cgroup that worked (D70)."""
@@ -635,35 +652,42 @@ def difference(a, b, rng, n=10000):
 
 def part_second(alone, places, min_samples=MIN_SAMPLES):
     """D70: the cost next to a second active cgroup against the cost of the same load alone. It
-    differs when the interval of the difference of the two medians leaves out zero."""
+    differs when the interval of the difference of the two medians leaves out zero. Next to it, with
+    no criterion: what the load of the second cgroup loses against the run of the same round without
+    a profiler. That load runs from 3 s before the measured one until it is over, in every arm alike."""
     then, _ = costs(alone, min_samples)
     free, _ = cost_runs(alone, min_samples)
-    rng = np.random.default_rng(1)
+    rng, rng_second = np.random.default_rng(1), np.random.default_rng(2)       # one of its own, so the intervals above do not depend on it
     OUT["second"] = [("place", "environment", "load", "variant", "rounds", "loss_pct", "low", "high", "alone_rounds", "alone_pct", "alone_low", "alone_high",
-                      "difference_points", "d_low", "d_high", "verdict", "throughput_pct_of_alone")]
+                      "difference_points", "d_low", "d_high", "verdict", "throughput_pct_of_alone", "second_rounds", "second_loss_pct", "second_low", "second_high")]
     for place, base in places.items():
         ops, _ = cost_runs(base, min_samples, second=True)
         ratios, left_out = costs(base, min_samples, second=True)
-        whole = complete_rounds(ops)
+        whole, other = complete_rounds(ops), second_load(base, ops)
         table(f"Cost next to a second active cgroup on {PLACES[place]}, against the cost of the load alone: loss of throughput, median over the rounds and its "
               f"95 % interval; the difference in points (D70). Complete rounds: {len(whole)}",
               "environment", "load", "variant", "rounds", "loss", "95 % interval", "rounds alone", "loss alone", "95 % interval", "difference", "95 % interval", "verdict",
-              "throughput without a profiler, of alone")
+              "throughput without a profiler, of alone", "rounds with the second load", "loss of the second load", "95 % interval")
         for (env, arm, load), r in sorted(ratios.items()):
             a = 100 * (1 - np.array([r[i] for i in sorted(r)]))
             b = then.get((env, arm, load), {})
             b = 100 * (1 - np.array([b[i] for i in sorted(b)]))
             if len(whole) < MIN_ROUNDS or min(len(a), len(b)) < MIN_ROUNDS:
-                row(V.NAME[env], load, arm_name(arm), len(a), None, None, len(b), None, None, None, None, None, None)
+                row(V.NAME[env], load, arm_name(arm), len(a), None, None, len(b), None, None, None, None, None, None, None, None, None)
                 continue
             (mid, lo, hi), (mid1, lo1, hi1), (d, dlo, dhi) = interval(a, rng), interval(b, rng), difference(a, b, rng)
             verdict = "differs" if dlo > 0 or dhi < 0 else "not shown to differ"
             with_second = [v for (e, m, x, _r), v in ops.items() if (e, m, x) == (env, "_baseline", load) and v]
             by_itself = [v for (e, m, x, _r), v in free.items() if (e, m, x) == (env, "_baseline", load) and v]
             share = 100 * float(np.median(with_second) / np.median(by_itself))
+            s = 100 * (1 - np.array([other[env, arm, load, i] / other[env, "_baseline", load, i] for i in sorted(r)
+                                     if other.get((env, arm, load, i)) and other.get((env, "_baseline", load, i))]))
+            there = tuple(map(float, interval(s, rng_second))) if len(s) >= MIN_ROUNDS else (None, None, None)
             row(V.NAME[env], load, arm_name(arm), len(a), f"{mid:.1f} %", f"{lo:.1f} to {hi:.1f}", len(b), f"{mid1:.1f} %", f"{lo1:.1f} to {hi1:.1f}",
-                f"{d:+.1f}", f"{dlo:+.1f} to {dhi:+.1f}", verdict, f"{share:.0f} %")
-            OUT["second"].append((place, env, load, arm, len(a), float(mid), float(lo), float(hi), len(b), float(mid1), float(lo1), float(hi1), d, dlo, dhi, verdict, share))
+                f"{d:+.1f}", f"{dlo:+.1f} to {dhi:+.1f}", verdict, f"{share:.0f} %", len(s),
+                *((f"{there[0]:.1f} %", f"{there[1]:.1f} to {there[2]:.1f}") if there[0] is not None else (None, None)))
+            OUT["second"].append((place, env, load, arm, len(a), float(mid), float(lo), float(hi), len(b), float(mid1), float(lo1), float(hi1), d, dlo, dhi, verdict, share,
+                                  len(s), *there))
         if len(whole) < MIN_ROUNDS:
             print(f"\nFewer than {MIN_ROUNDS} complete rounds: this place is not used.")
         print(f"\nLeft out: {len(left_out)}." + "".join(f"\n- {' '.join(map(str, x))}" for x in left_out))

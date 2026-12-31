@@ -4160,6 +4160,15 @@ load whose tasks sleep and wake often makes a CPU switch between cgroups more of
 place the measured load gets only a part of the CPU time, and the cost is relative to its throughput in
 that state. Bare metal is not in this set.
 
+**Added on 31 December, while the runs were under way and before any run of the set was read.** In the
+shared place, the work that the counters cause at a switch between the two cgroups may fall on the
+load of the second cgroup as well, and the cost above does not have it. Each run records what that
+load completes (`second.tsv`), so `bench/analyze-neighbors.py` now also gives what the second load
+loses next to each variant, against the run of the same round without a profiler: the median over the
+rounds and its 95 % bootstrap interval. It is a description without a criterion, and nothing above
+changes. The second load runs from 3 s before the measured one until that one is over, in every arm
+alike, so its throughput is of a slightly longer time than that of the measured load.
+
 *Effect on the archives:* none. The harness has a new option, `--overhead-second`, with tests.
 
 ## D71 - What `blk` of v3.3 reads for the disk load in a guest (2026-12-31)
