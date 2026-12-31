@@ -496,6 +496,40 @@ def test_the_rule_for_the_pauses_of_the_disk_load_in_a_guest(tmp_path):
     assert _table(tables, "Disk load in a guest: where the tasks")["as-run / wait_transaction_locked"] == ["80"]
 
 
+def test_the_pauses_of_the_disk_load_in_a_guest_on_the_second_host(tables):
+    """D75. Without the flushes of the journal the load never stands still, and v3.3 reads 90 % or more in every sample. With
+    them it stands still in half of the seconds, its tasks wait for the journal, and a thread of the guest's process is in a
+    sync call. The rule of D71 gives no reason: its counter of requests on their way reads 0 in every second of the three runs."""
+    runs = _table(tables, "Disk load in a guest under v3.3: what the profiler read")
+    assert (runs["as-run"], runs["no-flush"], runs["io-controller"]) == (["on", "no", "60", "25", "33"], ["off", "no", "60", "60", "0"], ["on", "yes", "60", "24", "35"])
+    seconds = _table(tables, "Disk load in a guest under v3.3, second by second")
+    assert seconds["as-run / stands still"] == ["41", "0", "100", "0", "0", "2", "86", "97", "0", "1024"]
+    assert seconds["as-run / works"][:4] == ["42", "26", "82", "860"]
+    assert seconds["no-flush / stands still"][0] == "0" and seconds["no-flush / works"] == ["83", "49", "91", "1698", "0", "0", "1", "0", "100", "0"]
+    assert seconds["io-controller / stands still"] == ["43", "0", "100", "0", "0", "2", "83", "100", "0", "1024"]
+    where = _table(tables, "Disk load in a guest: where the tasks")
+    assert (where["as-run / jbd2_log_wait_commit"], where["as-run / wb_wait_for_completion"], where["io-controller / jbd2_log_wait_commit"]) == (["281"], ["36"], ["285"])
+    rule = _table(tables, "Disk load in a guest: the rule of D71")
+    assert rule["requests held below the guest"][0] == "no" and "writes that ended 0, requests on their way 0 (medians)" in rule["requests held below the guest"][1]
+    assert rule["held by the flush of the journal"][0] == "no"                                    # the rule asks it of requests that are held
+    assert all(x in rule["held by the flush of the journal"][1] for x in ("stack 86 %", "sync call 97 %", "49 % with flushes and 0 % without"))
+    more = _table(tables, "Disk load in a guest: the counter of the requests on their way")
+    assert more["as-run"] == ["83", "0", "1502", "76", "62.8", "41", "17", "4", "17", "17"]             # every pause ends when a flush ends
+    assert more["no-flush"] == ["83", "0", "2321", "0", "0.0", "0", "0", "0", "0", "0"]
+    assert more["io-controller"] == ["83", "0", "1752", "72", "61.7", "43", "18", "4", "17", "17"]      # the last pause is cut by the end of the run
+
+
+def test_the_pauses_of_made_up_seconds(tmp_path):
+    """Ten seconds standing still at the start of twenty are one pause of 10 s, which ends when a flush ends; a counter that
+    moves is counted. A run that stands still to its last second has a pause that does not end within it."""
+    _seconds(tmp_path, 10, 1)
+    more = _table(_printed(tmp_path), "Disk load in a guest: the counter of the requests on their way")
+    assert more["as-run"] == ["20", "20", "500", "10", "0.4", "10", "1", "10", "1", "1"]
+    assert more["no-flush"] == ["20", "20", "500", "19", "0.8", "1", "1", "1", "1", "1"]
+    _seconds(tmp_path, 20, 0)
+    assert _table(_printed(tmp_path), "Disk load in a guest: the counter of the requests on their way")["as-run"][5:] == ["20", "1", "20", "0", "0"]
+
+
 # ----------------------------------------------------------------- the helper
 
 def _lscpu(sockets: int, cores: int, cpu) -> str:

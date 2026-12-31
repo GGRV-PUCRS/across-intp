@@ -25,14 +25,14 @@ is about a load of the experiments of the second host (D63).
 | `busy-cores.sh` | next to an aggressor, the clock of every victim falls by 17 to 21 % on bare metal | the number of busy cores in a socket, and a limit of the clock, on any host | it depends on the deep idle states. The host of the readings has them off, and the same 2.6 GHz with one busy core and with all of them. With them on, the clock falls from 3.4 to 2.6 GHz, and a limit at the base clock holds it |
 | `disk-reads.sh` | nothing. In use, `llcocc` of all programs together falls while one of them reads from a disk | whether the data come from the disk or from memory, with or without the page cache, and whether they are read, used or written | what a program reads from the disk and uses takes cache from the other programs, and the processor counts it for none. Through the page cache it takes most of it |
 | `portable-counters.sh` | nothing. Without RDT, a profiler has only events that most processors count, such as the miss ratio of the cache | the load, alone and next to app05, with both kinds of counters at the same time | no event stands for the occupancy: when a neighbor takes cache, the occupancy falls and the miss ratio rises. All misses of the cache rank the loads as the bandwidth does |
-| `guest-disk-pauses.sh` | in a guest, v3.3 reads `blk` of the disk load (app13) at 0 in about half of the samples and at 100 % in the others, and v2.1 at 99 % in all | whether the journal of the guest asks its disk for flushes, and whether the cgroup of the load has the io controller; next to each run, what the disk of the guest, the tasks of the load and the process of the guest do in each second | open: D71 has the rule that will give it |
+| `guest-disk-pauses.sh` | in a guest, v3.3 reads `blk` of the disk load (app13) at 0 in about half of the samples and at 100 % in the others, and v2.1 at 99 % in all | whether the journal of the guest asks its disk for flushes, and whether the cgroup of the load has the io controller; next to each run, what the disk of the guest, the tasks of the load and the process of the guest do in each second | not found by the rule of D71, because its counter of the requests on their way reads 0 in every second. The other readings point to the flushes of the journal: without them the load never stands still, and every pause ends when a flush ends (D75) |
 
 [DECISIONS.md](../../DECISIONS.md) has the numbers and what follows from them:
 D40 for the first tests, D46 for `memory-use.sh` and the second part of
 `cache-misses.sh`, D43 for `disk-busy-time.sh`, D44 for `socket-load.sh`, D55 for
 `stall-monitor.sh` and `link-speed.sh`, D57 and D58 for `connection-table.sh`, D56 for
-`busy-cores.sh`, D51 for `disk-reads.sh`, D53 for `portable-counters.sh`, and D71 for
-`guest-disk-pauses.sh`. The checks
+`busy-cores.sh`, D51 for `disk-reads.sh`, D53 for `portable-counters.sh`, and D71 and D75
+for `guest-disk-pauses.sh`. The checks
 of the profilers, at the end of the next section, are in D25, D26 and D34 to D36, and in
 C38 of [DECISIONS-container.md](../../docs/DECISIONS-container.md).
 
@@ -141,6 +141,19 @@ gave less than 1300 MB, and 6480 MB or more in the others. No profiler ran.
 next to app05. Its runs counted for 10 s after 6 s of warm-up, and the script now does
 so for 12 s after 8 s. The present names of the columns, and the column `seconds`, were
 put in after the runs. The events are counts of the whole run, for the cgroup of the load.
+
+`guest-disk-pauses.tsv` has one run of 60 s of each of the three cases, taken on 31 December
+2026 after the runs of D70: how many samples of `blk` v3.3 wrote, and how many of them are at
+90 % or more and at 5 % or less. `guest-disk-pauses-seconds.tsv` has one line for each of the
+83 seconds of each run. In the guest: the CPU time and the I/O pressure of the cgroup of the
+load, the counters of its disk (writes that ended, requests on their way, flushes that ended
+and their time), how many tasks of the load ran or had the journal in their kernel stack, the
+function in which most of the others slept, and the stack of the thread of the journal. On
+the host: how many threads of the process of the guest were in a sync call or in a write, and
+what the host wrote to its disk. The load stands still in a second in which its cgroup uses
+less than 5 % of one CPU (D71). The counter of the requests on their way reads 0 in every
+second, so the rule of D71 could not give a reason; the last table of the script, which D75
+added after the runs, has the flushes and the pauses.
 
 The readings of 23 to 26 December were taken with the default CPU frequency governor of
 that host, `schedutil`. The harness sets it to `performance`, and the tests that depend on

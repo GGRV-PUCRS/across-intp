@@ -14,7 +14,8 @@ memory-use), those behind D43, D44 and Section 5.7 of the dissertation
 (link-speed and stall-monitor), those behind D56 (busy-cores and
 cache-misses-performance-governor), those behind D57 (connection-table), those
 behind D58 (connection-table-kernels), and those behind D71 (guest-disk-pauses and
-guest-disk-pauses-seconds, with the rule that D71 fixed before the runs). Three tables have checks of corrections that the
+guest-disk-pauses-seconds, with the rule that D71 fixed before the runs, and a table that D75 added
+after them). Three tables have checks of corrections that the
 JSA article quotes: conference-defects (Table S2, Section S2, items iii-b and xi, and
 docs/ARTICLE-CORRECTIONS.md; D25, D26, D34 and D36), incus-rdt (Section S3; C38) and
 sampled-cache-events (Section S2, item xvi; D35). Without DIR, the script also reads the
@@ -307,6 +308,21 @@ def guest_disk_seconds(rows):
     print(f"| held by the flush of the journal | {'yes' if flush else 'no'} | tasks of the load with the journal in their stack {show(journal)} %, "
           f"seconds with a thread of the guest's process in a sync call {show(sync)} %, seconds in which the load stands still "
           f"{show(part('as-run'))} % with flushes and {show(without)} % without |")
+    # D75: what the rule did not foresee. This table was added after the runs were read, and the rule above is as D71 fixed it.
+    header("Disk load in a guest: the counter of the requests on their way, the flushes of the disk of the guest and the pauses (D75, added after the runs were read)",
+           "case", "seconds", "seconds with a request on its way", "most writes that ended in a second", "flushes that ended",
+           "time of the flushes, s", "seconds in which the load stands still", "pauses", "longest pause, s", "pauses that end within the run",
+           "of them, a flush ends in their last second or in the next one")
+    for (case,) in cases:
+        rs = [r for r in rows if r["case"] == case]
+        stands = [float(r["cgroup_cpu_pct"]) < STILL for r in rs]
+        flush = [r["flushes_ended"] != "--" and float(r["flushes_ended"]) > 0 for r in rs]
+        starts = [i for i, x in enumerate(stands) if x and not (i and stands[i - 1])]
+        pauses = [(i, next((j for j in range(i, len(rs)) if not stands[j]), len(rs))) for i in starts]          # first second, and the first one after it
+        within = [(i, j) for i, j in pauses if j < len(rs)]
+        print(f"| {case} | {len(rs)} | {sum(x > 0 for x in values(rs, 'on_the_way'))} | {max(values(rs, 'writes_ended'), default=0):.0f} "
+              f"| {sum(values(rs, 'flushes_ended')):.0f} | {sum(values(rs, 'flush_ms')) / 1000:.1f} | {sum(stands)} | {len(pauses)} "
+              f"| {max((j - i for i, j in pauses), default=0)} | {len(within)} | {sum(flush[j] or flush[j - 1] for i, j in within)} |")
 
 
 def connection_table(rows, title="Network pair without a profiler, one value per run"):
