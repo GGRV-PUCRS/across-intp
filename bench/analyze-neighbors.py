@@ -20,9 +20,12 @@ criteria were fixed before the runs (DECISIONS.md D63).
   cost      throughput with a profiler against the same round without one
   release   the cost of another release of the profilers, measured in the same rounds
             (--overhead-release), against the cost of this one (D65)
+  second    the cost next to a second active cgroup (--overhead-second), against the cost of
+            the same load alone, which --cost has (D70)
 
 Usage:
-  bench/analyze-neighbors.py [--vm DIR] [--bare DIR] [--cost DIR] [--only loss,...] [--tsv DIR]
+  bench/analyze-neighbors.py [--vm DIR] [--bare DIR] [--cost DIR] [--second-shared DIR]
+                             [--second-apart DIR] [--only loss,...] [--tsv DIR]
 
 DIR is an output directory of bench/run-intp-bench.sh (--stage neighbors, --stage overhead).
 """
@@ -62,6 +65,7 @@ HOST_CPUS = 64                              # hardware threads of the host of D6
 MIN_SAMPLES = 55
 MIN_ROUNDS = 6
 SAME_COST = 1.0                             # points of throughput between two releases (D65)
+PLACES = {"shared": "the CPUs of the load", "apart": "other cores"}       # of the second cgroup (D70)
 OUT = {}
 table, row = V.table, V.row
 
@@ -480,10 +484,23 @@ def part_rdt(runs):
         OUT["rdt_rho"] += [(var, len(mid), rho, float(lo), float(hi), v, x) for v, x in within.items()]
 
 
-def costs(base, min_samples=MIN_SAMPLES):
-    """(environment, variant, load) -> {round: throughput with the profiler / without it}, and the
-    measurements left out, with the reason."""
-    ops, why, out = {}, {}, collections.defaultdict(dict)
+def second_worked(rundir):
+    """D70: the load of the second cgroup worked from before the start of the measured load until
+    its end. The reason, if it did not."""
+    try:
+        with open(os.path.join(rundir, "second.tsv")) as fh:
+            x = dict(line.rstrip("\n").split("\t", 1) for line in fh if "\t" in line)
+    except OSError:
+        return "no record of the second cgroup"
+    if x.get("ran_before") != "yes":
+        return "the second cgroup did not run before the load"
+    return None if x.get("alive_at_end") == "yes" else "the second cgroup ended before the load"
+
+
+def cost_runs(base, min_samples=MIN_SAMPLES, second=False):
+    """(environment, arm, load, round) -> throughput, None for a run that does not count, and the
+    reasons. With `second`, a run counts only next to a second cgroup that worked (D70)."""
+    ops, why = {}, {}
     for f in sorted(glob.glob(f"{base}/overhead/*/*/*/rep*/throughput.tsv")):
         env, arm, load, rep = f.split("/")[-5:-1]
         if not rep[3:].isdigit():
@@ -498,6 +515,15 @@ def costs(base, min_samples=MIN_SAMPLES):
             why[k] = "no throughput"
         elif arm != "_baseline" and n < min_samples:  # a load without its profiler would count as a cost of 0
             ops[k], why[k] = None, f"the profiler has {n} samples"
+        elif second and second_worked(os.path.dirname(f)):
+            ops[k], why[k] = None, second_worked(os.path.dirname(f))
+    return ops, why
+
+
+def costs(base, min_samples=MIN_SAMPLES, second=False):
+    """(environment, variant, load) -> {round: throughput with the profiler / without it}, and the
+    measurements left out, with the reason."""
+    (ops, why), out = cost_runs(base, min_samples, second), collections.defaultdict(dict)
     releases = sorted({a for _e, a, _x, _r in ops if "@" in a})
     for env, load, rep in {(e, x, r) for e, _a, x, r in ops}:
         b = ops.get((env, "_baseline", load, rep))
@@ -594,6 +620,55 @@ def part_release(base, min_samples=MIN_SAMPLES):
         OUT["release"].append((env, load, variant, release, len(x), float(mid), float(lo), float(hi), release_verdict(lo, hi)))
 
 
+def complete_rounds(ops):
+    """The rounds in which every load of every environment has its three runs."""
+    cells = {(env, load) for env, _arm, load, _rep in ops}
+    return sorted(r for r in {k[3] for k in ops} if all(ops.get((e, a, x, r)) is not None for e, x in cells for a in ("_baseline", *VARIANTS)))
+
+
+def difference(a, b, rng, n=10000):
+    """median(a) - median(b) and its 95 % bootstrap interval. The two sets have no rounds in
+    common, so each is resampled by itself (D70)."""
+    d = np.median(rng.choice(a, (n, len(a))), axis=1) - np.median(rng.choice(b, (n, len(b))), axis=1)
+    return (float(np.median(a) - np.median(b)), *map(float, np.percentile(d, [2.5, 97.5])))
+
+
+def part_second(alone, places, min_samples=MIN_SAMPLES):
+    """D70: the cost next to a second active cgroup against the cost of the same load alone. It
+    differs when the interval of the difference of the two medians leaves out zero."""
+    then, _ = costs(alone, min_samples)
+    free, _ = cost_runs(alone, min_samples)
+    rng = np.random.default_rng(1)
+    OUT["second"] = [("place", "environment", "load", "variant", "rounds", "loss_pct", "low", "high", "alone_rounds", "alone_pct", "alone_low", "alone_high",
+                      "difference_points", "d_low", "d_high", "verdict", "throughput_pct_of_alone")]
+    for place, base in places.items():
+        ops, _ = cost_runs(base, min_samples, second=True)
+        ratios, left_out = costs(base, min_samples, second=True)
+        whole = complete_rounds(ops)
+        table(f"Cost next to a second active cgroup on {PLACES[place]}, against the cost of the load alone: loss of throughput, median over the rounds and its "
+              f"95 % interval; the difference in points (D70). Complete rounds: {len(whole)}",
+              "environment", "load", "variant", "rounds", "loss", "95 % interval", "rounds alone", "loss alone", "95 % interval", "difference", "95 % interval", "verdict",
+              "throughput without a profiler, of alone")
+        for (env, arm, load), r in sorted(ratios.items()):
+            a = 100 * (1 - np.array([r[i] for i in sorted(r)]))
+            b = then.get((env, arm, load), {})
+            b = 100 * (1 - np.array([b[i] for i in sorted(b)]))
+            if len(whole) < MIN_ROUNDS or min(len(a), len(b)) < MIN_ROUNDS:
+                row(V.NAME[env], load, arm_name(arm), len(a), None, None, len(b), None, None, None, None, None, None)
+                continue
+            (mid, lo, hi), (mid1, lo1, hi1), (d, dlo, dhi) = interval(a, rng), interval(b, rng), difference(a, b, rng)
+            verdict = "differs" if dlo > 0 or dhi < 0 else "not shown to differ"
+            with_second = [v for (e, m, x, _r), v in ops.items() if (e, m, x) == (env, "_baseline", load) and v]
+            by_itself = [v for (e, m, x, _r), v in free.items() if (e, m, x) == (env, "_baseline", load) and v]
+            share = 100 * float(np.median(with_second) / np.median(by_itself))
+            row(V.NAME[env], load, arm_name(arm), len(a), f"{mid:.1f} %", f"{lo:.1f} to {hi:.1f}", len(b), f"{mid1:.1f} %", f"{lo1:.1f} to {hi1:.1f}",
+                f"{d:+.1f}", f"{dlo:+.1f} to {dhi:+.1f}", verdict, f"{share:.0f} %")
+            OUT["second"].append((place, env, load, arm, len(a), float(mid), float(lo), float(hi), len(b), float(mid1), float(lo1), float(hi1), d, dlo, dhi, verdict, share))
+        if len(whole) < MIN_ROUNDS:
+            print(f"\nFewer than {MIN_ROUNDS} complete rounds: this place is not used.")
+        print(f"\nLeft out: {len(left_out)}." + "".join(f"\n- {' '.join(map(str, x))}" for x in left_out))
+
+
 def part_attribution(runs):
     """A guest does not see the host, so the question is asked outside a VM only. The rule is that of
     analyze-validity.py: `cpu` counts its own cgroup when it rises by less than half of what the host does."""
@@ -628,9 +703,9 @@ PARTS = dict(loss=part_loss, response=part_response, positives=part_positives, b
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0], formatter_class=argparse.RawDescriptionHelpFormatter)
-    for name in ("vm", "bare", "cost"):
+    for name in ("vm", "bare", "cost", "second-shared", "second-apart"):
         ap.add_argument(f"--{name}")
-    ap.add_argument("--only", default="runs,loss,response,positives,beyond,strict,follow,rdt,host,attribution,cost,release")
+    ap.add_argument("--only", default="runs,loss,response,positives,beyond,strict,follow,rdt,host,attribution,cost,release,second")
     ap.add_argument("--min-samples", type=int, default=MIN_SAMPLES)
     ap.add_argument("--tsv", help="directory for one file per part")
     args = ap.parse_args()
@@ -649,6 +724,11 @@ def main():
         part_cpu_time(args.cost.rstrip("/"))
     if args.cost and "release" in want:
         part_release(args.cost.rstrip("/"), args.min_samples)
+    places = {p: getattr(args, f"second_{p}").rstrip("/") for p in PLACES if getattr(args, f"second_{p}")}
+    if places and "second" in want:
+        if not args.cost:
+            ap.error("--second-shared and --second-apart need --cost, the runs of the load alone")
+        part_second(args.cost.rstrip("/"), places, args.min_samples)
     if args.tsv:
         os.makedirs(args.tsv, exist_ok=True)
         for name, rows in OUT.items():

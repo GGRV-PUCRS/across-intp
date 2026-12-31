@@ -297,3 +297,76 @@ def test_cpu_of_the_victim_next_to_a_colocated_workload(tmp_path, capsys):
     out = capsys.readouterr().out
     assert "1 of 2 cases" in out and "Not tested, because the host rises by less than 5 points: 2." in out
 
+
+
+def _cost_next_to(base: Path, arm: str, rep: int, ops: float, ran: str = "yes", alive: str = "yes", env: str = "container", samples: int = 60) -> None:
+    """A run of the overhead stage with a second active cgroup (D70)."""
+    d = base / "overhead" / env / arm / "ref_net" / f"rep{rep}"
+    d.mkdir(parents=True)
+    (d / "throughput.tsv").write_text(f"metric\tvalue\nbogo_ops_per_s_real\t{ops:.3f}\n")
+    (d / "profiler.tsv.samples").write_text(f"{0 if arm == '_baseline' else samples}\n")
+    if ran:
+        (d / "second.tsv").write_text(f"where\tshared\nargs\t--cpu 16\nlead_s\t3\nran_before\t{ran}\nalive_at_end\t{alive}\nbogo_ops_per_s_real\t7000.0\n")
+
+
+def _two_sets(tmp_path, next_to: dict, rounds: int = 8):
+    """The load alone costs 1 % (C) and 2 % (eBPF) in twelve rounds; next to the second cgroup it completes half, with the costs given."""
+    alone, shared = tmp_path / "alone", tmp_path / "shared"
+    for rep in range(1, 13):
+        for arm, f in (("_baseline", 1.0), ("v2.1", 0.99), ("v3.3", 0.98)):
+            _cost(alone, arm, rep, f"{1000 * (f + NOISE[rep % 8] / 2000) * (1 + rep / 50):.3f}")
+    for rep in range(1, rounds + 1):
+        for arm, f in (("_baseline", 1.0), *next_to.items()):
+            _cost_next_to(shared, arm, rep, 500 * (f + NOISE[(rep + 3) % 8] / 2000) * (1 - rep / 50))
+    return alone, shared
+
+
+def test_the_cost_next_to_a_second_cgroup(tmp_path, capsys):
+    """The sets have no rounds in common and differ in size; C costs the same and eBPF four points more."""
+    alone, shared = _two_sets(tmp_path, {"v2.1": 0.99, "v3.3": 0.94})
+    N.part_second(str(alone), {"shared": str(shared)})
+    rows = {r[3]: r for r in N.OUT.pop("second")[1:]}
+    c, e = rows["v2.1"], rows["v3.3"]
+    assert c[:3] == ("shared", "container", "ref_net") and (c[4], c[8]) == (8, 12)
+    assert c[5] == pytest.approx(1, abs=0.1) and c[9] == pytest.approx(1, abs=0.1) and c[13] < 0 < c[14] and c[15] == "not shown to differ"
+    assert e[5] == pytest.approx(6, abs=0.1) and e[12] == pytest.approx(4, abs=0.15) and e[13] > 3 and e[15] == "differs"
+    assert c[16] == pytest.approx(50 * (1 - 4.5 / 50) / (1 + 6.5 / 50), abs=0.5)      # what the load completes without a profiler, of alone
+    out = capsys.readouterr().out
+    assert "Complete rounds: 8" in out and "Left out: 0." in out
+
+
+def test_a_second_cgroup_that_did_not_work_takes_its_run_out(tmp_path, capsys):
+    """One that ended early, one that never started, and a run with no record of it; the round of each is not complete."""
+    alone, shared = _two_sets(tmp_path, {"v2.1": 0.99, "v3.3": 0.94})
+    for arm, rep, ran, alive in (("v2.1", 2, "yes", "no"), ("v3.3", 5, "no", "yes"), ("_baseline", 7, "", "")):
+        d = shared / "overhead/container" / arm / "ref_net" / f"rep{rep}"
+        (d / "second.tsv").unlink()
+        if ran:
+            (d / "second.tsv").write_text(f"ran_before\t{ran}\nalive_at_end\t{alive}\n")
+    ratios, left_out = N.costs(str(shared), second=True)
+    assert sorted(ratios["container", "v2.1", "ref_net"]) == [1, 3, 4, 5, 6, 8] and sorted(ratios["container", "v3.3", "ref_net"]) == [1, 2, 3, 4, 6, 8]
+    assert {(x[1], x[3]): x[4] for x in left_out} == {
+        ("v2.1", 2): "the second cgroup ended before the load", ("v3.3", 5): "the second cgroup did not run before the load",
+        ("_baseline", 7): "no record of the second cgroup", ("v2.1", 7): "no run without a profiler in this round", ("v3.3", 7): "no run without a profiler in this round"}
+    assert N.complete_rounds(N.cost_runs(str(shared), second=True)[0]) == [1, 3, 4, 6, 8]
+    N.part_second(str(alone), {"shared": str(shared)})                  # five complete rounds: the place is not used
+    assert len(N.OUT.pop("second")) == 1 and "Fewer than 6 complete rounds: this place is not used." in capsys.readouterr().out
+    assert len(N.costs(str(shared))[0]["container", "v2.1", "ref_net"]) == 8            # the rule is of D70 only
+
+
+def test_the_difference_of_two_medians_resamples_each_set_by_itself():
+    rng = N.np.random.default_rng(1)
+    a, b = N.np.array([1.0, 1.2, 0.8, 1.1, 0.9, 1.0]), N.np.array([1.0, 1.1, 0.9, 1.2, 0.8, 1.0, 1.05, 0.95, 1.0, 1.1, 0.9, 1.0])
+    d, lo, hi = N.difference(a, b, rng)
+    assert d == pytest.approx(0) and lo < 0 < hi
+    d, lo, hi = N.difference(a + 2, b, rng)
+    assert d == pytest.approx(2) and 1.5 < lo < 2 < hi < 2.5
+    d, lo, hi = N.difference(N.np.full(6, 3.0), N.np.full(12, 1.0), rng)       # nothing varies: the interval is the difference
+    assert (d, lo, hi) == (2, 2, 2)
+
+
+def test_the_second_cgroup_needs_the_runs_of_the_load_alone(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr("sys.argv", ["analyze-neighbors.py", "--second-shared", str(tmp_path)])
+    with pytest.raises(SystemExit):
+        N.main()
+    assert "need --cost" in capsys.readouterr().err
