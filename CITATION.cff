@@ -40,7 +40,7 @@ authors:
     email: "andre.santos01@edu.pucrs.br"
     orcid: "https://orcid.org/0000-0002-1639-3238"
 repository-code: "https://github.com/GGRV-PUCRS/across-intp"
-doi: "10.5281/zenodo.21959350"
+doi: "10.5281/zenodo.25852726"
 identifiers:
   - type: doi
     value: "10.5281/zenodo.24507470"
@@ -76,8 +76,11 @@ identifiers:
     value: "10.5281/zenodo.25733183"
     description: "Version DOI of release v0.3.2: membw_est of a cgroup corrected, and the first study looked at again (D55 to D60)"
   - type: doi
+    value: "10.5281/zenodo.25852726"
+    description: "Version DOI of release v0.4.0, the code the JSA article cites: the experiments of a second host, with their runs as a data file (D61 to D76)"
+  - type: doi
     value: "10.5281/zenodo.21959350"
-    description: "Concept DOI: resolves to the latest release and lists the version DOI of each, also that of v0.4.0, the code the JSA article cites (D61 to D76)"
+    description: "Concept DOI: resolves to the latest release"
 license: MIT
 type: software
 keywords:

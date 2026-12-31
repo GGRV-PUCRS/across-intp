@@ -4564,9 +4564,10 @@ Both texts cite v0.3.2 (D60). They need a later release, for three reasons.
   D64, D66 and D68).
 - **The runs of the second host were in no public place.**
 
-v0.4.0 supersedes v0.3.2 as the code that both texts cite. No profiler changes: under `variants/`,
-only three notes on the design differ from v0.3.2. The runs of the second host were made with v2.1
-and v3.3 of v0.3.2, and the texts say so. The data of the first host stay in the record of v0.2.1.
+v0.4.0 (version DOI 10.5281/zenodo.25852726) supersedes v0.3.2 as the code that both texts cite. No
+profiler changes: under `variants/`, only three notes on the design differ from v0.3.2. The runs of
+the second host were made with v2.1 and v3.3 of v0.3.2, and the texts say so. The data of the first
+host stay in the record of v0.2.1.
 
 **The data file.** `across-intp-second-host-runs-20261231.tar.xz` is attached to the release, with
 its `SHA256SUMS` (13.0 MB, SHA-256
