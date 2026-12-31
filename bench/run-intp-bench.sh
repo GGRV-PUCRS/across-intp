@@ -158,6 +158,15 @@ OVH_WARMUP="${INTP_BENCH_OVH_WARMUP:-10}"
 OVERHEAD_VOLPERT=0
 # Other releases of v2.1 and v3.3 in the overhead stage, as NAME=CHECKOUT (--overhead-release).
 OVERHEAD_RELEASES=()
+# A second cgroup that works during every run of the overhead stage, the runs without a
+# profiler included (--overhead-second, D70): the CPU-bound neighbor of D63 in a cgroup of
+# its own. `shared` puts it on the CPUs of the measured load, `apart` on CPU set B. It starts
+# OVERHEAD_SECOND_LEAD seconds before the measured load and would run OVERHEAD_SECOND_TAIL
+# seconds longer than it: the harness ends it when the measured load is over.
+OVERHEAD_SECOND=""
+OVERHEAD_SECOND_ARGS="--cpu 16 --cpu-method matrixprod"
+OVERHEAD_SECOND_LEAD=3
+OVERHEAD_SECOND_TAIL=60
 # Seed for reproducible per-rep shuffle of (ref x arm) order. Empty -> filled
 # from $(date +%s) at start; persisted to metadata.txt for replay.
 RUN_SEED="${INTP_BENCH_SEED:-}"
@@ -545,6 +554,9 @@ Timing:
                            cpu-migrations, sched:sched_{wakeup,switch}) per arm
   --overhead-release N=DIR Measure in the same rounds v2.1 and v3.3 of the release N, whose
                            built checkout is DIR (arms v2.1@N and v3.3@N; not in a VM)
+  --overhead-second WHERE  A second cgroup with a CPU-bound load works during every run of the
+                           stage: 'shared' on the CPUs of the measured load (in a guest, a
+                           second cgroup of the guest), 'apart' on CPU set B (not in a VM)
   --seed N                 Seed for per-rep shuffle of (ref x arm) order
                            (default: \$INTP_BENCH_SEED or wall clock)
 
@@ -658,6 +670,7 @@ parse_args() {
             --overhead-warmup)       OVH_WARMUP="$2"; shift 2 ;;
             --overhead-volpert)      OVERHEAD_VOLPERT=1; shift ;;
             --overhead-release)      OVERHEAD_RELEASES+=("$2"); shift 2 ;;
+            --overhead-second)       OVERHEAD_SECOND="$2"; shift 2 ;;
             --seed)                  RUN_SEED="$2"; shift 2 ;;
             --output-dir)            OUTPUT_DIR="$2"; shift 2 ;;
             --container-image)       CONTAINER_IMAGE="$2"; shift 2 ;;
@@ -710,6 +723,7 @@ parse_args() {
         WORKLOAD_NAMES=()
     fi
     check_overhead_releases
+    check_overhead_second
 }
 
 # The binary of a variant (v2.1 or v3.3) in the checkout of another release.
@@ -729,6 +743,25 @@ check_overhead_releases() {
             bin=$(release_bin "${rel#*=}" "$v")
             ! variant_selected "$v" || [ -x "$bin" ] || die "--overhead-release: no binary at $bin"
         done
+    done
+}
+
+# --overhead-second: where the second cgroup can be, and in which environments the harness
+# knows how to start it, to see that it still runs and to end it.
+check_overhead_second() {
+    local e
+    case "$OVERHEAD_SECOND" in
+        "") return 0 ;;
+        shared) ;;
+        apart) case ",$ENVS_CSV," in *,vm*) die "--overhead-second apart: a guest has no CPUs apart from those of its load" ;; esac ;;
+        *) die "--overhead-second wants shared or apart, not '$OVERHEAD_SECOND'" ;;
+    esac
+    for e in ${ENVS_CSV//,/ }; do
+        case "$e" in
+            bare) [ "$USE_CGROUP_TARGETING" = 1 ] || die "--overhead-second: on bare metal the loads need cgroups of their own (INTP_BENCH_USE_CGROUP_TARGETING=1)" ;;
+            container|vm-guest) ;;
+            *) die "--overhead-second: only in bare, container and vm-guest, not in '$e'" ;;
+        esac
     done
 }
 
@@ -1032,6 +1065,7 @@ write_metadata() {
         echo "timeseries_duration=$TIMESERIES_DURATION overhead_duration=$OVERHEAD_DURATION"
         echo "overhead_warmup=$OVH_WARMUP overhead_volpert=$OVERHEAD_VOLPERT run_seed=$RUN_SEED"
         echo "overhead_releases=${OVERHEAD_RELEASES[*]:-none}"
+        echo "overhead_second=${OVERHEAD_SECOND:-none} overhead_second_args=${OVERHEAD_SECOND:+$OVERHEAD_SECOND_ARGS}"
         echo "container_image=$CONTAINER_IMAGE"
         echo "vm_image=${VM_IMAGE:-none} vm_mem=$VM_MEM vm_cpus=$VM_CPUS"
         echo "set_cpu_governor=$SET_CPU_GOVERNOR"
@@ -2846,6 +2880,47 @@ _vmg_collect_log() {
     ssh "${VMG_SSH_OPTS[@]}" -i "$tmpdir/key" -p "$sshport" intp@127.0.0.1 \
         'i=0; while pgrep -x stress-ng >/dev/null && [ $i -lt 100 ]; do [ $i -eq 40 ] && sudo pkill -INT -x stress-ng; sleep 0.2; i=$((i + 1)); done; cat /tmp/wl.log' \
         > "$dest" 2>/dev/null || { warn "vm-guest: no workload log from the guest"; rm -f "$dest"; }
+}
+
+# The second cgroup of the overhead stage inside a guest (D70): a cgroup of the guest's own
+# kernel, next to that of the measured load. _vmg_start_second <tmpdir> <port> <cgroup> <args>
+# <seconds> starts its load.
+_vmg_start_second() {
+    local tmpdir="$1" sshport="$2" guest_cg="$3" args="$4" duration="$5"
+    local _ssh=(ssh "${VMG_SSH_OPTS[@]}" -i "$tmpdir/key" -p "$sshport" intp@127.0.0.1)
+    "${_ssh[@]}" "cat > /tmp/intp-second-launch.sh" <<EOF || { warn "vm-guest: staging the launcher of the second load failed"; return 1; }
+#!/bin/sh
+sudo mkdir -p $guest_cg 2>/dev/null
+sudo sh -c 'echo \$\$ > $guest_cg/cgroup.procs 2>/dev/null; exec stress-ng $args --timeout ${duration}s --metrics-brief' > /tmp/second.log 2>&1 &
+EOF
+    "${_ssh[@]}" "nohup sh /tmp/intp-second-launch.sh >/dev/null 2>&1 &" || { warn "vm-guest: the second load did not start"; return 1; }
+}
+
+# What the two functions below run in the guest. main_of <cgroup> prints the pid of the
+# stress-ng that started the workers of a cgroup: the workers have other names.
+VMG_MAIN_OF='main_of() { for p in $(cat "$1/cgroup.procs" 2>/dev/null); do [ "$(cat /proc/$p/comm 2>/dev/null)" = stress-ng ] && echo $p; done; }'
+
+# _vmg_second_runs <tmpdir> <port> <cgroup>: the second load of the guest runs in its cgroup.
+_vmg_second_runs() {
+    ssh "${VMG_SSH_OPTS[@]}" -i "$1/key" -p "$2" intp@127.0.0.1 \
+        "$VMG_MAIN_OF; i=0; while [ -z \"\$(main_of $3)\" ] && [ \$i -lt 25 ]; do sleep 0.2; i=\$((i + 1)); done; [ -n \"\$(main_of $3)\" ]" 2>/dev/null
+}
+
+# _vmg_collect_with_second <tmpdir> <port> <cgroup> <cgroup of the second> <log> <log of the
+# second>: what _vmg_collect_log does, for a guest with two loads. It waits for the measured
+# one by its cgroup, because pgrep would find both; then it says whether the second one still
+# ran (yes or no), ends it by SIGINT, and fetches both logs.
+_vmg_collect_with_second() {
+    local tmpdir="$1" sshport="$2" cg="$3" cg2="$4" dest="$5" dest2="$6" alive=""
+    [ -n "$tmpdir" ] && [ -f "$tmpdir/key" ] && [ -n "$sshport" ] || { echo no; return 0; }
+    local _ssh=(ssh "${VMG_SSH_OPTS[@]}" -i "$tmpdir/key" -p "$sshport" intp@127.0.0.1)
+    alive=$("${_ssh[@]}" "$VMG_MAIN_OF
+        i=0; while [ -n \"\$(main_of $cg)\" ] && [ \$i -lt 100 ]; do [ \$i -eq 40 ] && sudo kill -INT \$(main_of $cg); sleep 0.2; i=\$((i + 1)); done
+        s=\$(main_of $cg2); if [ -n \"\$s\" ]; then echo yes; sudo kill -INT \$s; else echo no; fi
+        i=0; while [ -n \"\$(main_of $cg2)\" ] && [ \$i -lt 75 ]; do sleep 0.2; i=\$((i + 1)); done" 2>/dev/null) || alive=no
+    "${_ssh[@]}" 'cat /tmp/wl.log' > "$dest" 2>/dev/null || { warn "vm-guest: no workload log from the guest"; rm -f "$dest"; }
+    "${_ssh[@]}" 'cat /tmp/second.log' > "$dest2" 2>/dev/null || rm -f "$dest2"
+    echo "${alive:-no}"
 }
 
 # What RDT counts on the host for each VM as a whole: the traffic and the cache of the
@@ -5348,6 +5423,46 @@ _overhead_parse_stressng() {
         }' "$1"
 }
 
+# The second cgroup of the overhead stage on bare metal and in a container (D70).
+# _overhead_second_start <env> <dir> <name> <seconds>: starts its load and prints the pid (0: none).
+_overhead_second_start() {
+    local env="$1" dir="$2" name="$3" seconds="$4" set="$CPUSET_A"
+    [ "$OVERHEAD_SECOND" != apart ] || set="$CPUSET_B"
+    mkdir -p "$dir"
+    INTP_CPUSET="$set" launch_workload "$env" "$dir/workload.log" "$seconds" "$OVERHEAD_SECOND_ARGS" "$name" 2>&1 | tail -1 || echo 0
+}
+
+# _overhead_second_runs <env> <name> <pid>: yes when its load runs, on bare metal in a cgroup of
+# its own, else no.
+_overhead_second_runs() {
+    [ "$DRY_RUN" -eq 0 ] || { echo yes; return 0; }
+    case "$3" in ''|0|*[!0-9]*) echo no; return 0 ;; esac
+    if [ "$1" = container ]; then
+        [ "$(docker inspect -f '{{.State.Running}}' "$2" 2>/dev/null)" = true ] && echo yes || echo no
+    else
+        kill -0 "$3" 2>/dev/null && grep -qs . "/sys/fs/cgroup/intp-bench-$2/cgroup.procs" && echo yes || echo no
+    fi
+}
+
+# _overhead_second_end <env> <name> <pid>: ends the load by SIGTERM, with which stress-ng still
+# prints what it did, and removes what it leaves. Only stress-ng gets the signal: in a container
+# the first process can be the shell that started it, and the container would end with the shell.
+_overhead_second_end() {
+    local env="$1" name="$2" pid="$3" cg="" i
+    [ "$DRY_RUN" -eq 0 ] || return 0
+    case "$pid" in
+        ''|0|*[!0-9]*) ;;
+        *)  [ "$(cat "/proc/$pid/comm" 2>/dev/null)" != stress-ng ] || kill -TERM "$pid" 2>/dev/null || true
+            pkill -TERM -x stress-ng -P "$pid" 2>/dev/null || true
+            for i in $(seq 75); do kill -0 "$pid" 2>/dev/null || break; sleep 0.2; done ;;
+    esac
+    [ "$env" != bare ] || cg="/sys/fs/cgroup/intp-bench-$name"
+    stop_workload "$env" "$pid" "$name" "$cg" || warn "[overhead] the second load did not stop by itself"
+}
+
+# The cgroup of the second load inside a guest, next to /sys/fs/cgroup/intp-vmg-wl.
+VMG_SECOND_CGROUP=/sys/fs/cgroup/intp-vmg-second
+
 # One arm of one (env, ref, rep). Caller already enforced kernel/env gating.
 _overhead_run_arm() {
     local env="$1" arm="$2" rid="$3" rargs="$4" r="$5"
@@ -5370,13 +5485,30 @@ _overhead_run_arm() {
     local prof="$subdir/profiler.tsv"
     local cname="intp-bench-ovh-${arm/@/-}-${rid}-${r}-$$"
     local total=$(( OVH_WARMUP + OVERHEAD_DURATION ))
-    log "  overhead [$env $arm $rid rep=$r] total=${total}s warmup=${OVH_WARMUP}s window=${OVERHEAD_DURATION}s"
+    log "  overhead [$env $arm $rid rep=$r] total=${total}s warmup=${OVH_WARMUP}s window=${OVERHEAD_DURATION}s${OVERHEAD_SECOND:+ second=$OVERHEAD_SECOND}"
+
+    # (D70) The second cgroup works before the measured load starts and until it is over. In
+    # a guest it is a cgroup of the guest, which starts below, once the guest is up.
+    local s_dir="$subdir/second" s_name="intp-bench-ovh2-${rid}-${r}-$$" s_pid=0 s_before="" s_alive=""
+    local s_seconds=$(( total + OVERHEAD_SECOND_LEAD + OVERHEAD_SECOND_TAIL ))
+    if [ -n "$OVERHEAD_SECOND" ] && [ "$env" != "vm-guest" ]; then
+        s_pid=$(_overhead_second_start "$env" "$s_dir" "$s_name" "$s_seconds")
+        [ "$DRY_RUN" -eq 1 ] || sleep "$OVERHEAD_SECOND_LEAD"
+        s_before=$(_overhead_second_runs "$env" "$s_name" "$s_pid")
+        if [ "$s_before" != yes ]; then
+            warn "[overhead/$arm/$rid] the second load did not start"
+            _overhead_second_end "$env" "$s_name" "$s_pid"
+            record_index "$env" "$arm" overhead "$rid" "$r" "$(date -Iseconds)" 0 1 "" "" "" "second_failed" "system-wide"
+            return 0
+        fi
+    fi
 
     local t0; t0=$(date +%s.%N)
     local wpid
     wpid=$(INTP_VMG_BOOT_ONLY=1 launch_workload "$env" "$wl_log" "$total" "$rargs" "$cname" 2>&1 | tail -1 || echo 0)
     if [ -z "$wpid" ] || [ "$wpid" = "0" ]; then
         warn "[overhead/$arm/$rid] workload launch failed"
+        [ -z "$s_before" ] || _overhead_second_end "$env" "$s_name" "$s_pid"
         record_index "$env" "$arm" overhead "$rid" "$r" "$(date -Iseconds)" 0 1 "" "" "" "launch_failed" "system-wide"
         return 0
     fi
@@ -5395,6 +5527,18 @@ _overhead_run_arm() {
         rm -f "$subdir/.vmg-state"
         # booted without a load: the checkout goes in first, in every arm
         _vmg_stage_checkout "$INTP_VMG_TMPDIR" "$INTP_VMG_SSHPORT"
+        if [ -n "$OVERHEAD_SECOND" ]; then
+            _vmg_start_second "$INTP_VMG_TMPDIR" "$INTP_VMG_SSHPORT" "$VMG_SECOND_CGROUP" "$OVERHEAD_SECOND_ARGS" "$s_seconds" || true
+            sleep "$OVERHEAD_SECOND_LEAD"
+            s_before=no
+            ! _vmg_second_runs "$INTP_VMG_TMPDIR" "$INTP_VMG_SSHPORT" "$VMG_SECOND_CGROUP" || s_before=yes
+            if [ "$s_before" != yes ]; then
+                warn "[overhead/$arm/$rid] the second load did not start in the guest"
+                stop_workload "$env" "$wpid" "$cname" "$wl_cgroup" || true
+                record_index "$env" "$arm" overhead "$rid" "$r" "$(date -Iseconds)" 0 1 "" "" "" "second_failed" "system-wide"
+                return 0
+            fi
+        fi
         INTP_VMG_GUEST_PID=$(_vmg_start_workload "$INTP_VMG_TMPDIR" "$INTP_VMG_SSHPORT" "$INTP_VMG_GUEST_CGROUP" "$rargs" "$total")
         export INTP_VMG_GUEST_PID
     fi
@@ -5449,9 +5593,21 @@ _overhead_run_arm() {
     local thr_log="$wl_log" i
     if [ "$env" = "vm-guest" ]; then
         thr_log="$subdir/workload-guest.log"
-        [ "$DRY_RUN" -eq 1 ] || _vmg_collect_log "${INTP_VMG_TMPDIR:-}" "${INTP_VMG_SSHPORT:-}" "$thr_log"
+        if [ "$DRY_RUN" -eq 1 ]; then
+            :
+        elif [ -n "$OVERHEAD_SECOND" ]; then
+            mkdir -p "$s_dir"
+            s_alive=$(_vmg_collect_with_second "${INTP_VMG_TMPDIR:-}" "${INTP_VMG_SSHPORT:-}" "${INTP_VMG_GUEST_CGROUP:-}" "$VMG_SECOND_CGROUP" "$thr_log" "$s_dir/workload-guest.log")
+        else
+            _vmg_collect_log "${INTP_VMG_TMPDIR:-}" "${INTP_VMG_SSHPORT:-}" "$thr_log"
+        fi
     else
         [ "$DRY_RUN" -eq 0 ] && wait_pid_timeout "$wpid" "$WAIT_TIMEOUT_S" "overhead/$arm/$rid" || true
+        # (D70) the measured load is over: did the second one work until now? Then it ends too
+        if [ -n "$OVERHEAD_SECOND" ]; then
+            s_alive=$(_overhead_second_runs "$env" "$s_name" "$s_pid")
+            _overhead_second_end "$env" "$s_name" "$s_pid"
+        fi
     fi
     if [ "$env" = "container" ] && [ "$DRY_RUN" -eq 0 ]; then
         thr_log="$subdir/workload-container.log"
@@ -5484,7 +5640,21 @@ _overhead_run_arm() {
     {
         printf 'arm=%s\nrid=%s\nrep=%d\nseed=%s\nwarmup_s=%s\nwindow_s=%s\ntotal_s=%s\nelapsed_s=%s\nwl_pid=%s\nwl_cgroup=%s\nvolpert=%s\n' \
             "$arm" "$rid" "$r" "$RUN_SEED" "$OVH_WARMUP" "$OVERHEAD_DURATION" "$total" "$elapsed" "$wpid" "${wl_cgroup:-}" "$OVERHEAD_VOLPERT"
+        [ -z "$OVERHEAD_SECOND" ] || printf 'second=%s\n' "$OVERHEAD_SECOND"
     } > "$subdir/run.meta"
+    # (D70) the run counts only if the second load worked from before the start of the measured
+    # one until its end
+    if [ -n "$OVERHEAD_SECOND" ]; then
+        local s_log="$s_dir/workload.log" s_ops
+        if [ "$env" = "container" ]; then     # as for the measured load: its log ends a moment after the container
+            s_log="$s_dir/workload-container.log"
+            [ "$DRY_RUN" -eq 1 ] || for i in $(seq 25); do grep -q 'metrc:' "$s_log" 2>/dev/null && break; sleep 0.2; done
+        fi
+        [ "$env" != "vm-guest" ] || s_log="$s_dir/workload-guest.log"
+        s_ops=$(_overhead_parse_stressng "$s_log" 2>/dev/null | cut -f3 || true)
+        printf 'where\t%s\nargs\t%s\nlead_s\t%s\nran_before\t%s\nalive_at_end\t%s\nbogo_ops_per_s_real\t%s\n' \
+            "$OVERHEAD_SECOND" "$OVERHEAD_SECOND_ARGS" "$OVERHEAD_SECOND_LEAD" "${s_before:-NA}" "${s_alive:-NA}" "${s_ops:-NA}" > "$subdir/second.tsv"
+    fi
     echo "$elapsed" > "$subdir/elapsed_s"
 
     local note prof_path
@@ -5504,6 +5674,10 @@ stage_overhead() {
 
     if [ "$OVERHEAD_VOLPERT" -eq 1 ] && ! command -v perf >/dev/null 2>&1; then
         warn "--overhead-volpert: 'perf' not found; perf-stat data will be skipped"
+    fi
+    if [ -n "$OVERHEAD_SECOND" ]; then
+        [ "$OVERHEAD_SECOND" != apart ] || [ -n "$CPUSET_B" ] || die "--overhead-second apart: no CPU set B (CPU pinning is off)"
+        log "   second cgroup in every run ($OVERHEAD_SECOND): $OVERHEAD_SECOND_ARGS"
     fi
 
     # Build the kernel-OK arm pool once. Baseline is also an arm so that all

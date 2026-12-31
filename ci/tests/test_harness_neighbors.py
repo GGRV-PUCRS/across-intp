@@ -201,7 +201,7 @@ def test_the_disk_of_a_guest_is_in_the_work_directory(tmp_path):
 def test_the_cost_in_a_container_has_a_throughput(tmp_path):
     """workload.log has only the id of the container; its log ends a moment after it."""
     out = _bash(f"""{''.join(map(_function, ('log', 'warn', '_overhead_parse_stressng', '_overhead_run_arm')))}
-OUTPUT_DIR={tmp_path} OVH_WARMUP=0 OVERHEAD_DURATION=0 OVERHEAD_VOLPERT=0 OVERHEAD_RELEASES=() DRY_RUN=0 WAIT_TIMEOUT_S=1 RUN_SEED=1
+OUTPUT_DIR={tmp_path} OVH_WARMUP=0 OVERHEAD_DURATION=0 OVERHEAD_VOLPERT=0 OVERHEAD_SECOND= OVERHEAD_SECOND_LEAD=0 OVERHEAD_SECOND_TAIL=0 OVERHEAD_RELEASES=() DRY_RUN=0 WAIT_TIMEOUT_S=1 RUN_SEED=1
 launch_workload() {{
     echo 8908c8c7 > "$2"
     ( sleep 0.5; echo 'stress-ng: metrc: [7] cpu 324138 25.00 399.81 0.07 12964.03 810.59' > "$(dirname "$2")/workload-container.log" ) > /dev/null 2>&1 &
@@ -218,7 +218,7 @@ cat {tmp_path}/overhead/container/_baseline/ref_cpu/rep1/throughput.tsv""")
 def test_the_cost_on_bare_metal_is_read_in_the_cgroup_of_the_load(tmp_path, targeting, scope):
     """The launcher runs in a subshell, so the name of the cgroup does not come back from it."""
     out = _bash(f"""{''.join(map(_function, ('log', 'warn', '_overhead_parse_stressng', '_overhead_run_arm')))}
-OUTPUT_DIR={tmp_path} OVH_WARMUP=0 OVERHEAD_DURATION=0 OVERHEAD_VOLPERT=0 OVERHEAD_RELEASES=() DRY_RUN=0 WAIT_TIMEOUT_S=1 RUN_SEED=1 USE_CGROUP_TARGETING={targeting}
+OUTPUT_DIR={tmp_path} OVH_WARMUP=0 OVERHEAD_DURATION=0 OVERHEAD_VOLPERT=0 OVERHEAD_SECOND= OVERHEAD_SECOND_LEAD=0 OVERHEAD_SECOND_TAIL=0 OVERHEAD_RELEASES=() DRY_RUN=0 WAIT_TIMEOUT_S=1 RUN_SEED=1 USE_CGROUP_TARGETING={targeting}
 launch_workload() {{ CURRENT_WORKLOAD_CGROUP=lost; echo 4242; }}; run_profiler() {{ echo "scope=$5;" >&3; }}
 wait_pid_timeout() {{ :; }}; stop_workload() {{ echo "stopped=$4;" >&3; }}; record_index() {{ :; }}
 _overhead_proc_stat_snapshot() {{ :; }}; _overhead_cgroup_cpustat_snapshot() {{ :; }}; _overhead_proc_stat_delta_tsv() {{ :; }}; _overhead_cgroup_cpustat_delta_tsv() {{ :; }}
@@ -232,7 +232,7 @@ def test_another_release_runs_in_the_same_rounds_with_its_own_binaries(tmp_path)
     the next arm has the binaries of this checkout again."""
     out = _bash(f"""{''.join(map(_function, ('log', 'warn', 'workload_selected', 'variant_selected', 'release_bin', '_overhead_subseed', '_overhead_shuffle_into',
                                              '_overhead_parse_stressng', '_overhead_run_arm', 'stage_overhead')))}
-OUTPUT_DIR={tmp_path} OVH_WARMUP=0 OVERHEAD_DURATION=0 OVERHEAD_VOLPERT=0 DRY_RUN=0 WAIT_TIMEOUT_S=1 RUN_SEED=1 USE_CGROUP_TARGETING=1 REPS=3
+OUTPUT_DIR={tmp_path} OVH_WARMUP=0 OVERHEAD_DURATION=0 OVERHEAD_VOLPERT=0 OVERHEAD_SECOND= OVERHEAD_SECOND_LEAD=0 OVERHEAD_SECOND_TAIL=0 DRY_RUN=0 WAIT_TIMEOUT_S=1 RUN_SEED=1 USE_CGROUP_TARGETING=1 REPS=3
 OVERHEAD_RELEASES=(old=/srv/old) OVERHEAD_REFS=("ref_cpu|--cpu 1") ENVS=(bare) VARIANTS=(v2.1 v3.3) WORKLOAD_NAMES=()
 V2_1_BIN=/here/v2.1 V3_3_BIN=/here/v3.3
 variant_kernel_ok() {{ :; }}; launch_workload() {{ echo "load $5" >&3; echo 4242; }}
