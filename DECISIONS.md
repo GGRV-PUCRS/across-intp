@@ -4161,3 +4161,75 @@ place the measured load gets only a part of the CPU time, and the cost is relati
 that state. Bare metal is not in this set.
 
 *Effect on the archives:* none. The harness has a new option, `--overhead-second`, with tests.
+
+## D71 - What `blk` of v3.3 reads for the disk load in a guest (2026-12-31)
+
+*This entry was written after the runs of D63 were read, and before the test at its end was run. The
+result of that test is in a later entry.*
+
+**What the runs of D63 show.** The disk victim writes its files through the page cache (`--hdd 8
+--hdd-bytes 4G --hdd-write-size 1M`). In the guest, v2.1 reads at least 90 % in every sample of its 60
+runs, with a median of 99. v3.3 reads at least 90 % or at most 5 %, and hardly anything between.
+Alone, 22 to 27 of the 59 samples of a run are at 90 % or more and 31 to 35 at 5 % or less; next to
+the aggressor of W5, 42 to 47 and 11 to 15. The median of a run is therefore 0 or 100: 0 in every run
+alone, next to the idle VM and next to the CPU load, 100 in every run next to the aggressor, and one
+or the other next to the two smaller memory loads. The count of D63 has this as the one response of
+`blk` in a case without degradation. On bare metal, v3.3 reads at least 90 % in every sample of its 40
+runs, and so does v2.1, except in some samples next to the aggressor.
+
+**The load itself stops.** In the guest, `cpu` of the cgroup is 0 in 25 to 35 of the 59 samples of
+a run alone under v2.1, and in 30 to 35 under v3.3: the load works for about 2 s and then does nothing
+for 2 to 3 s, at most 5. Under v3.3, `blk` is at most 5 % in 327 of the 590 samples of the ten runs
+alone, and `cpu` is 0 in 316 of these. The medians of `psi_io` and `membw_est` over these samples are
+0 too, so the load does not wait there in a state that the kernel counts as waiting for I/O. Over the
+samples with `blk` at 90 % or more, the median of `psi_io` is 26 %. Next to the aggressor the pauses are
+shorter and fewer (8 to 18 samples). On bare metal the load waits for I/O in almost every sample
+(`psi_io` 92 %). The pauses are in the runs of both variants, so they belong to the load in a guest and
+not to a profiler.
+
+**What the two readings are in a guest.** They are not the same quantity, and each variant says so in
+a note of the run. v2.1 finds no `io.stat` in the cgroup and reads the time in which the disk of the
+guest has a request that has not ended, of the whole guest (`blk=diskstats`). v3.3 adds the service
+time of the requests of the cgroup, each in the sample in which it ends (D25), and without an io
+controller it takes as those of the cgroup the requests that its tasks send themselves. A request
+that takes several seconds counts in no sample before its end, and a sample in which many end reads
+100 %.
+
+**The io controller is not the reason.** `INTP_BENCH_GUEST_IO=1` gives the cgroup of the load the io
+controller, and v3.3 then also has the requests that the kernel sends later for the pages that the
+load wrote. Two runs of 60 s with it and two without, on the same host on 31 December: 27 and 30 of
+the 59 samples at 90 % or more with the controller, 25 and 25 without. The readings alternate in the
+same way, so the campaigns stay as they ran, without the controller.
+
+**What is still open** is what holds the load in the pauses. The disk of a guest is a file of the
+host, written through the page cache of the host, and the host writes to its disk all the time: in all
+but one of the 1053 intervals of the twenty runs alone, at a median of 977 MB/s. A journal of the
+guest that waits for the host to put this file on the disk would stop every task that writes, in a
+sleep that is not counted as waiting for I/O, while the request of the journal keeps the disk of the
+guest busy. This would give all three readings, but it was not measured. A first guess, the io
+controller, was wrong.
+
+**The test** (`bench/cause-tests/guest-disk-pauses.sh`). Three runs of 60 s of the disk victim alone
+in a guest under v3.3, through the harness, after the queue of D70: as in D63; with the file system of
+the guest mounted with `barrier=0`, so the journal asks for no flush; and with the io controller. Next
+to each run, once per second: in the guest, the counters of its disk (requests that ended, requests on
+their way, flushes and their time), the CPU time and the I/O pressure of the cgroup, and the kernel
+stack of each task of the load and of the thread of the journal; on the host, the system call and the
+kernel stack of each thread of the process of the VM.
+
+**What will count as what.** Fixed now, and in `bench/analyze-cause-tests.py` before the runs:
+
+1. The pauses come from *requests held below the guest* when, in the seconds of the first run in which
+   the cgroup uses less than 5 % of one CPU, the disk of the guest ends no write although requests are
+   on their way (the medians over those seconds).
+2. The *flush of the journal* is what holds them when, in those seconds, more than half of the samples
+   of the tasks of the load have the journal in their stack, a thread of the VM process waits in a call
+   that puts the file on the disk in more than half of the seconds, and the run with `barrier=0` has
+   less than a third of the share of such seconds that the first run has.
+3. If writes end in those seconds, or the pauses stay without flushes, the article keeps the
+   description of the two readings and says that the reason of the pauses was not found.
+
+Whatever the result, the counts of D63 do not change: `blk` of v3.3 keeps its one response in a case
+without degradation, and the article explains it.
+
+*Effect on the archives:* none.
