@@ -28,6 +28,12 @@ across-intp/bench/render-dissertation-figures.sh sbac-data jsa-data/IntP-JSA-con
 | `second-study/` | the figures of the JSA article and of its supplement, with `fig_psi` and `fig_fingerprint_v21_prefix`, which the article does not have; `fig_tiers` and `fig_truthscore`, on scheduling | release v0.2.1; the two on scheduling, `bench/iada/results/` |
 | `dissertation/` | the nine figures below | release v0.1.0 and this directory |
 
+With a fourth argument, the command also draws the two figures of the runs on the
+second host, `fig_neighbors` and `fig_cost`, into `second-study/`: 37 files. The
+argument is the directory with `d63/`, from the data file of those runs (release
+v0.4.0). `bench/analyze-neighbors.py` computes their tables from the runs, and
+`plot/plot-neighbors.py` and `plot/plot-cost.py` draw them.
+
 Two figures of the dissertation have no data and are drawn in LaTeX: the
 architecture of the first study and the decision procedure.
 
