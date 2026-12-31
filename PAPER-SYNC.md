@@ -233,7 +233,7 @@ No figure and no table of results changes. Done after the release:
 No table of results and no conclusion changes. Except for the marks of Figures 5 and
 6, the figures show the same data as before.
 
-## v0.3.2 (D55 to D60): release referenced by the revised manuscript
+## v0.3.2 (D55 to D60): release referenced by the revised manuscript until v0.4.0
 
 No figure, no table of results and no archived value changes.
 
@@ -271,7 +271,7 @@ the containers are equivalent to bare metal, and correlates over the loads.
 | Table S2 | Table S5 | rho over the loads, with its interval |
 | Tables S3, S4 | -- | in [docs/ARTICLE-CORRECTIONS.md](docs/ARTICLE-CORRECTIONS.md), part 2; the MB of stress-ng has 2^20 bytes, so every ratio is 5 % lower (`bench/analyze-first-study.py`, D64) |
 | -- | Table S6 | the loads that ran on two dates |
-| -- | Table 10, Tables S7 to S11 | the experiments of the second host (D63) |
+| -- | Table 10, Tables S7 to S12 | the experiments of the second host (D63, D65, D70 and D73) |
 
 ### The dissertation (December 29, 2026)
 
@@ -283,6 +283,19 @@ levels and the excluded runs (D62, D64, D66) from the article.
 | Section 5.4 | the throughput of the overhead runs of the first study covers 100 s, and the profiler is active in the last 90, so the loss while it is active is 1.1 times the published one | `bench/run-intp-bench.sh` of v0.1.0 (`OVH_WARMUP`, `OVERHEAD_DURATION`); `throughput.tsv` of the 246 runs |
 | Section 5.6, Table 5.5 | how much longer the HiBench jobs take with an additional workload | `bench/plot/dissertation/hibench-jobs.py` and its table |
 | Section 5.3, Table 10.3 | in the HiBench runs the variants had no target, so they measured the whole system | `bench/hibench/run-hibench-subset.sh` of v0.1.0; `docs/ARTICLE-CORRECTIONS.md` |
+
+## v0.4.0 (D61 to D76): release referenced by the revised manuscript
+
+The release has the figures and tables of the revision above and the experiments of the second
+host. No value of the first host changes.
+
+| Section | Manuscript text | Source |
+|---|---|---|
+| Data availability, reference list, supplement | code: release v0.4.0; data: the v0.2.1 record for the first host, and the data file of v0.4.0 for the second | D76 |
+| Section 6.3.3 with Figure 5 and Table 10; Section 6.4.1 with Figure 6; Section S8 with Tables S7 to S11 | what each victim loses next to neighbors of several kinds and which metrics respond, in a VM and on bare metal; the cost of the profilers on bare metal, in Docker and in a VM, and with the programs of June | D63, D65 and D69, with the results in D72; `bench/analyze-neighbors.py` on the data file |
+| Section 6.4.1; Section S8 with Table S12 | the cost next to a second active cgroup differs in 6 of 24 comparisons, five of them of the network load, and a control of the same day attributes the four in Docker to the second cgroup | D70 and D73, with the results in D74; the same script |
+| Section S8 | the rule fixed before the test gave no reason why the disk load stands still in a guest; the other readings point to the flushes of the journal | D71, with the result in D75; `bench/analyze-cause-tests.py` |
+| The dissertation, Sections 9.4 and 9.5.2, Appendix A.3.8 | the same experiments | the same |
 
 ## Not requiring any `.tex` change
 

@@ -23,12 +23,16 @@ abstract: >
   cells onto the audited ceiling in the analysis, renders the JSA figures in
   the revised manuscript's vocabulary, and adds an opt-in cgroup CPU
   normalization; campaign data unchanged. Releases 0.2.3 to 0.3.2 correct
-  defects found after publication in the code and in the analysis; release
-  0.3.2, the code the JSA article cites, has the tests that its supplement
-  quotes, and renders its figures without the excluded Incus runs, without the
-  two metrics that v2.1 did not measure in Incus, and with the guest
-  LLC-occupancy estimate rebuilt from the archived miss ratio. Nothing is
-  re-measured.
+  defects found after publication in the code and in the analysis, and
+  re-measure nothing. Release 0.4.0, the code the JSA article cites, adds the
+  experiments of a second host, with their runs as a data file: the throughput
+  loss of five victims next to colocated workloads of several kinds, and the
+  overhead of the two profilers on bare metal, in Docker and in a virtual
+  machine. It has the tests that the supplement of the article quotes, and
+  renders its figures without the excluded Incus runs, without the two metrics
+  that v2.1 did not measure in Incus, and with the guest LLC-occupancy estimate
+  rebuilt from the archived miss ratio. The profilers are those of release
+  0.3.2, and nothing is re-measured on the first host.
 authors:
   - family-names: "Sacilotto"
     given-names: "André"
@@ -36,7 +40,7 @@ authors:
     email: "andre.santos01@edu.pucrs.br"
     orcid: "https://orcid.org/0000-0002-1639-3238"
 repository-code: "https://github.com/GGRV-PUCRS/across-intp"
-doi: "10.5281/zenodo.25733183"
+doi: "10.5281/zenodo.21959350"
 identifiers:
   - type: doi
     value: "10.5281/zenodo.24507470"
@@ -70,10 +74,10 @@ identifiers:
     description: "Version DOI of release v0.3.1: one command for the figures of each text, and corrections to six variants (D48 to D54)"
   - type: doi
     value: "10.5281/zenodo.25733183"
-    description: "Version DOI of release v0.3.2, the code the JSA article cites: membw_est of a cgroup corrected, and the first study looked at again (D55 to D60)"
+    description: "Version DOI of release v0.3.2: membw_est of a cgroup corrected, and the first study looked at again (D55 to D60)"
   - type: doi
     value: "10.5281/zenodo.21959350"
-    description: "Concept DOI: resolves to the latest release"
+    description: "Concept DOI: resolves to the latest release and lists the version DOI of each, also that of v0.4.0, the code the JSA article cites (D61 to D76)"
 license: MIT
 type: software
 keywords:
@@ -85,8 +89,8 @@ keywords:
   - eBPF
   - performance monitoring
   - cloud computing
-version: "0.3.2"
-date-released: "2026-12-28"
+version: "0.4.0"
+date-released: "2026-12-31"
 preferred-citation:
   type: conference-paper
   title: "Cross-Application Interference Profiling in Consolidated Cloud Servers: Improving Portability, Overhead and Fidelity in IntP"

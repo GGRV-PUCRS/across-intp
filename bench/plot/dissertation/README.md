@@ -15,7 +15,7 @@ archives. It needs Python 3 with `pip install -r bench/plot/requirements.txt`, a
 takes about a minute. From an empty directory:
 
 ```bash
-git clone --branch v0.3.2 https://github.com/GGRV-PUCRS/across-intp.git
+git clone --branch v0.4.0 https://github.com/GGRV-PUCRS/across-intp.git
 mkdir sbac-data jsa-data
 curl -L https://github.com/GGRV-PUCRS/across-intp/releases/download/v0.1.0/across-intp-sbac-results-v0.1.0.tar.gz | tar xz -C sbac-data
 curl -L https://zenodo.org/records/23071202/files/IntP-JSA-complete-data-20260918.tar.xz | tar xJ -C jsa-data
@@ -33,6 +33,13 @@ second host, `fig_neighbors` and `fig_cost`, into `second-study/`: 37 files. The
 argument is the directory with `d63/`, from the data file of those runs (release
 v0.4.0). `bench/analyze-neighbors.py` computes their tables from the runs, and
 `plot/plot-neighbors.py` and `plot/plot-cost.py` draw them.
+
+```bash
+mkdir runs
+curl -L https://github.com/GGRV-PUCRS/across-intp/releases/download/v0.4.0/across-intp-second-host-runs-20261231.tar.xz | tar xJ -C runs
+across-intp/bench/render-dissertation-figures.sh sbac-data jsa-data/IntP-JSA-consolidated-data figures \
+    runs/across-intp-second-host-runs-20261231
+```
 
 Two figures of the dissertation have no data and are drawn in LaTeX: the
 architecture of the first study and the decision procedure.
