@@ -4569,8 +4569,8 @@ profiler changes: under `variants/`, only three notes on the design differ from 
 the second host were made with v2.1 and v3.3 of v0.3.2, and the texts say so. The data of the first
 host stay in the record of v0.2.1.
 
-**The data file.** `across-intp-second-host-runs-20261231.tar.xz` is attached to the release, with
-its `SHA256SUMS` (13.0 MB, SHA-256
+**The data file.** `across-intp-second-host-runs-20261231.tar.xz` is attached to the release and is
+a file of its Zenodo record, with its `SHA256SUMS` (13.0 MB, SHA-256
 `d1038d6a33808f56256b3479fc90aaf9e9c086a2d59f14abc6bf77e6d2febc54`). It has the output of the 2,129
 runs as the harness wrote it, what the queues logged, and a guide, `00-README.md`, with the command
 for each table. No run is left out, and every run counted at its first attempt. Two things differ
