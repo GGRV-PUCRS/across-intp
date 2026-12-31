@@ -1,5 +1,5 @@
 """bench/cause-tests: the archived readings give the numbers that the texts
-quote (DECISIONS.md D25, D26, D34 to D36, D40, D43, D44, D46, D51, D53, D55 to D57 and D63), and the
+quote (DECISIONS.md D25, D26, D34 to D36, D40, D43, D44, D46, D51, D53, D55 to D57, D63 and D71), and the
 helper reads what the tools write."""
 from __future__ import annotations
 
@@ -474,6 +474,28 @@ def test_a_directory_has_only_its_own_tables(tmp_path):
     assert any(title.startswith("Victims on the second host") for title in _printed(f"{BENCH}/../bench/cause-tests/readings"))
 
 
+def _seconds(tmp_path, as_run_still, no_flush_still, writes="0"):
+    """Twenty seconds of each case of guest-disk-pauses.sh, with the load standing still in some."""
+    still = ["1", "0", "99", writes, "0", "4", "0", "0", "8", "0", "8", "wait_transaction_locked:8", "bit_wait_io", "1", "3", "950", "9000"]
+    works = ["150", "30", "80", "500", "1000", "3", "1", "40", "8", "3", "0", "balance_dirty_pages:5", "kjournald2", "0", "9", "950", "9000"]
+    lines = ["\t".join(("case",) + helper.PAUSE_COLUMNS)]
+    for case, n in (("as-run", as_run_still), ("no-flush", no_flush_still)):
+        lines += ["\t".join([case, str(i + 1)] + (still if i < n else works)) for i in range(20)]
+    (tmp_path / "guest-disk-pauses-seconds.tsv").write_text("\n".join(lines) + "\n")
+    return {k: v[0] for k, v in _table(_printed(tmp_path), "Disk load in a guest: the rule of D71").items() if "/" not in k and k != "question"}
+
+
+def test_the_rule_for_the_pauses_of_the_disk_load_in_a_guest(tmp_path):
+    """D71: held below the guest when no write ends with requests on their way, and by the flush of the journal
+    when the tasks are in the journal, the process of the guest is in a sync call, and few pauses stay without flushes."""
+    assert _seconds(tmp_path, 10, 1) == {"requests held below the guest": "yes", "held by the flush of the journal": "yes"}
+    assert _seconds(tmp_path, 10, 4) == {"requests held below the guest": "yes", "held by the flush of the journal": "no"}
+    assert _seconds(tmp_path, 10, 1, writes="300") == {"requests held below the guest": "no", "held by the flush of the journal": "no"}
+    tables = _printed(tmp_path)
+    assert _table(tables, "Disk load in a guest under v3.3, second by second")["as-run / stands still"][:5] == ["10", "0", "99", "300", "4"]
+    assert _table(tables, "Disk load in a guest: where the tasks")["as-run / wait_transaction_locked"] == ["80"]
+
+
 # ----------------------------------------------------------------- the helper
 
 def _lscpu(sockets: int, cores: int, cpu) -> str:
@@ -600,3 +622,57 @@ def test_how_much_of_the_bandwidth_the_misses_are(tables):
     above = [v for v in alone.values() if v[1] > 1]
     every, reads = ([v[n] / v[1] for v in above] for n in (7, 6))
     assert len(above) == 14 and 0.46 <= min(every) and max(every) < 0.86 and 0.004 < min(reads) and max(reads) < 0.55
+
+
+def _guest_and_host(tmp_path):
+    """Three seconds of a guest, whose clock is 2 s ahead of that of the host: the load works, stands still, and works."""
+    disk = lambda writes, sectors, way, busy, flushes, flush_ms: "\t".join(map(str, (9, 0, 90, 5, writes, 0, sectors, 70, way, busy, 0, 0, 0, 0, 0, flushes, flush_ms)))
+    asleep = "__schedule<schedule<wait_transaction_locked<add_transaction_credits<start_this_handle<jbd2__journal_start"
+    commit = "__schedule<schedule<io_schedule<bit_wait_io<__wait_on_bit<out_of_line_wait_on_bit<jbd2_journal_commit_transaction<kjournald2"
+    tasks = {1010: ["R\t--", "S\t__schedule<schedule<io_schedule_timeout<balance_dirty_pages"], 1011: ["R\t--", "D\t__schedule<schedule<io_schedule_timeout<balance_dirty_pages"],
+             1012: ["S\t" + asleep] * 2, 1013: ["R\t--"] * 2}
+    counters = {1010: (disk(100, 0, 3, 5000, 7, 100), 1_000_000, 0), 1011: (disk(600, 2_000_000, 3, 5800, 7, 100), 2_500_000, 300_000),
+                1012: (disk(600, 2_000_000, 2, 6800, 7, 100), 2_510_000, 300_000), 1013: (disk(900, 3_000_000, 5, 7700, 8, 1900), 3_510_000, 500_000)}
+    lines = ["#\tclock\t1000.0\t1002.0\t1000.0", "#\tkernel\t7.0.0", "#\tmount\trw,relatime,nobarrier", "#\tcontrollers\tcpuset cpu io memory"]
+    for t, (d, usage, pressure) in counters.items():
+        lines += [f"disk\t{t}.0\t{d}", f"cgroup\t{t}.0\t{usage}\t{pressure}", f"task\t{t}.0\tstress-ng\tS\t__schedule<schedule<do_wait"]
+        lines += [f"task\t{t}.0\tstress-ng-hdd\t{x}" for x in tasks[t]]
+        lines += [f"task\t{t}.0\tjbd2/vda1-8\tS\t{commit if t == 1012 else '__schedule<schedule<kjournald2<kthread'}"]
+    lines += ["disk\t1014.0\t" + disk(900, 3_000_000, 0, 7700, 8, 1900), "cgroup\t1014.0\t3510000\t500000"]        # the load is gone
+    guest = tmp_path / "guest.txt"
+    guest.write_text("\n".join(lines) + "\n")
+    lines = ["#\tdrive\tfile=/x/overlay.qcow2,if=virtio,format=qcow2"]
+    for i, (t, calls) in enumerate(((1007.5, ["296"]), (1008.5, ["296", "running"]), (1009.5, ["75", "296", "296", "16"]), (1010.5, ["running", "202"]))):
+        lines += [f"memory\t{t}\t{9216 * 1024}\t{512 * 1024}", f"disk\t{t}\t" + disk(0, 2_000_000 * i, 9, 1000 * i, 0, 0)]
+        lines += [f"thread\t{t}\tqemu-system-x86\t{c}\tfolio_wait_bit_common<folio_wait_writeback" for c in calls]
+    host = tmp_path / "host.txt"
+    host.write_text("\n".join(lines) + "\n")
+    return guest, host
+
+
+def test_the_seconds_of_a_run_in_a_guest(tmp_path):
+    guest, host = _guest_and_host(tmp_path)
+    rows = [dict(zip(helper.PAUSE_COLUMNS, r)) for r in helper.pauses(str(guest), str(host))]
+    assert [r["second"] for r in rows] == ["1", "2", "3"]
+    assert [r["cgroup_cpu_pct"] for r in rows] == ["150", "1", "100"] and [r["io_wait_pct"] for r in rows] == ["30", "0", "20"]
+    assert [(r["disk_busy_pct"], r["writes_ended"], r["write_mb"], r["on_the_way"]) for r in rows] == [("80", "500", "1024", "3"), ("100", "0", "0", "2"), ("90", "300", "512", "5")]
+    assert [(r["flushes_ended"], r["flush_ms"]) for r in rows] == [("0", "0"), ("0", "0"), ("1", "1800")]
+    # the parent of the workers does not count, and a task that runs sleeps nowhere
+    assert [(r["load_tasks"], r["load_running"], r["load_in_journal"], r["load_sleeps_in"]) for r in rows] == [
+        ("2", "1", "0", "balance_dirty_pages:1"), ("2", "0", "2", "wait_transaction_locked:2"), ("2", "2", "0", "--")]
+    assert rows[1]["journal_thread"] == "bit_wait_io<__wait_on_bit<out_of_line_wait_on_bit<jbd2_journal_commit_transaction<kjournald2"
+    assert rows[0]["journal_thread"] == "kjournald2<kthread"
+    # the samples of the host by the clock of the guest: 1010.5, 1011.5 and 1012.5
+    assert [(r["guest_threads_in_sync"], r["guest_threads_in_write"]) for r in rows] == [("0", "1"), ("1", "2"), ("0", "0")]
+    assert [(r["host_write_mb_per_s"], r["host_dirty_mb"]) for r in rows] == [("1024", "9216")] * 3
+    assert len(helper.pauses(str(guest))) == 3 and helper.pauses(str(guest))[1][-4:] == ["--"] * 4
+
+
+@pytest.mark.parametrize("first", ["", "1798559518.3\t"], ids=["guest", "host"])
+def test_what_the_profiler_read_in_that_run(tmp_path, first):
+    guest, _ = _guest_and_host(tmp_path)
+    run = tmp_path / "portable.tsv"
+    run.write_text("# v3.3\nnetp\tnets\tblk\tmbw\nnote: blk: a note\n" + "".join(f"{first}0\t0\t{b}\t--\n" for b in (100, 0, 96.5, 5, 50, "--")))
+    assert helper.pause_run(str(guest), str(run)) == ["off", "yes", "5", "2", "2"]
+    guest.write_text(guest.read_text().replace(",nobarrier", "").replace("cpuset cpu io memory", "cpuset cpu memory pids"))
+    assert helper.pause_run(str(guest), str(tmp_path / "none.tsv")) == ["on", "no", "0", "0", "0"]

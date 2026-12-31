@@ -12,8 +12,9 @@ memory-use), those behind D43, D44 and Section 5.7 of the dissertation
 (disk-busy-time and socket-load), those behind D51 (disk-reads), those behind D53
 (portable-counters), those behind D55 and Chapter 5 of the dissertation
 (link-speed and stall-monitor), those behind D56 (busy-cores and
-cache-misses-performance-governor), those behind D57 (connection-table), and those
-behind D58 (connection-table-kernels). Three tables have checks of corrections that the
+cache-misses-performance-governor), those behind D57 (connection-table), those
+behind D58 (connection-table-kernels), and those behind D71 (guest-disk-pauses and
+guest-disk-pauses-seconds, with the rule that D71 fixed before the runs). Three tables have checks of corrections that the
 JSA article quotes: conference-defects (Table S2, Section S2, items iii-b and xi, and
 docs/ARTICLE-CORRECTIONS.md; D25, D26, D34 and D36), incus-rdt (Section S3; C38) and
 sampled-cache-events (Section S2, item xvi; D35). Without DIR, the script also reads the
@@ -240,6 +241,74 @@ def stall_monitor_turns(rows):
               f"| {', '.join(f'{x:+.1f}' for x in slower) or '--'} | {f'{statistics.fmean(slower):+.1f}' if slower else '--'} |")
 
 
+def guest_disk_runs(rows):
+    header("Disk load in a guest under v3.3: what the profiler read, one run per case", "case", "flushes of the journal",
+           "io controller", "samples of `blk`", "at 90 % or more", "at 5 % or less")
+    for r in rows:
+        print(f"| {r['case']} | {r['barrier']} | {r['io_controller']} | {r['blk_samples']} | {r['blk_at_90_or_more']} | {r['blk_at_5_or_less']} |")
+
+
+STILL = 5          # the load stands still in a second in which its cgroup uses less CPU time than this, in % of one CPU
+
+
+def still(rows, case):
+    """The seconds of a case in which the load stands still, and those in which it works."""
+    rs = [r for r in rows if r["case"] == case]
+    return [r for r in rs if float(r["cgroup_cpu_pct"]) < STILL], [r for r in rs if float(r["cgroup_cpu_pct"]) >= STILL]
+
+
+def share(rows, key, of=None):
+    """Of the rows that have the value: the percentage in which it is above 0, or its sum in percent of that of another column."""
+    have = [r for r in rows if r[key] != "--"]
+    if not have:
+        return None
+    if of is None:
+        return 100 * sum(float(r[key]) > 0 for r in have) / len(have)
+    total = sum(float(r[of]) for r in have)
+    return 100 * sum(float(r[key]) for r in have) / total if total else None
+
+
+def guest_disk_seconds(rows):
+    """The seconds of each run, and the rule of D71 on them."""
+    show = lambda x, digits=0: "--" if x is None else f"{x:.{digits}f}"
+    middle = lambda rs, key: statistics.median(values(rs, key)) if values(rs, key) else None
+    header("Disk load in a guest under v3.3, second by second: medians over the seconds of each kind", "case", "the load", "seconds",
+           "I/O pressure of the cgroup, %", "disk of the guest busy, %", "writes that ended", "requests on their way",
+           "seconds in which a flush ended, %", "tasks of the load with the journal in their stack, %",
+           "seconds with a thread of the guest's process in a sync call, %", "in a write call, %", "the disk of the host writes, MB/s")
+    cases = list(groups(rows, "case"))
+    for (case,) in cases:
+        for name, rs in zip(("stands still", "works"), still(rows, case)):
+            print(f"| {case} | {name} | {len(rs)} | {show(middle(rs, 'io_wait_pct'))} | {show(middle(rs, 'disk_busy_pct'))} | {show(middle(rs, 'writes_ended'))} "
+                  f"| {show(middle(rs, 'on_the_way'))} | {show(share(rs, 'flushes_ended'))} | {show(share(rs, 'load_in_journal', 'load_tasks'))} "
+                  f"| {show(share(rs, 'guest_threads_in_sync'))} | {show(share(rs, 'guest_threads_in_write'))} | {show(middle(rs, 'host_write_mb_per_s'))} |")
+    header("Disk load in a guest: where the tasks of the load sleep while it stands still, task samples", "case", "function", "samples")
+    for (case,) in cases:
+        places = {}
+        for r in still(rows, case)[0]:
+            for item in r["load_sleeps_in"].split(","):
+                name, _, n = item.rpartition(":")
+                if name:
+                    places[name] = places.get(name, 0) + int(n)
+        for name, n in sorted(places.items(), key=lambda x: (-x[1], x[0]))[:4]:
+            print(f"| {case} | {name} | {n} |")
+    if ("as-run",) not in cases:
+        return
+    # The rule of D71, fixed before the runs
+    stopped, _ = still(rows, "as-run")
+    held = bool(stopped) and middle(stopped, "writes_ended") == 0 and (middle(stopped, "on_the_way") or 0) > 0
+    journal, sync = share(stopped, "load_in_journal", "load_tasks"), share(stopped, "guest_threads_in_sync")
+    part = lambda case: 100 * len(still(rows, case)[0]) / max(1, sum(len(x) for x in still(rows, case)))
+    without = part("no-flush") if ("no-flush",) in cases else None
+    flush = held and (journal or 0) > 50 and (sync or 0) > 50 and without is not None and without < part("as-run") / 3
+    header("Disk load in a guest: the rule of D71", "question", "answer", "from")
+    print(f"| requests held below the guest | {'yes' if held else 'no'} | while the load stands still as the campaign ran it, {len(stopped)} seconds: "
+          f"writes that ended {show(middle(stopped, 'writes_ended'))}, requests on their way {show(middle(stopped, 'on_the_way'))} (medians) |")
+    print(f"| held by the flush of the journal | {'yes' if flush else 'no'} | tasks of the load with the journal in their stack {show(journal)} %, "
+          f"seconds with a thread of the guest's process in a sync call {show(sync)} %, seconds in which the load stands still "
+          f"{show(part('as-run'))} % with flushes and {show(without)} % without |")
+
+
 def connection_table(rows, title="Network pair without a profiler, one value per run"):
     header(title, "case", "stress-ng", "size of the table",
            "connections that the kernel keeps, at most", "s until the table is full", "host busy, %",
@@ -420,7 +489,8 @@ def main():
              "portable-counters": portable, "link-speed": link_speed, "stall-monitor": stall_monitor,
              "stall-monitor-turns": stall_monitor_turns, "busy-cores": busy_cores, "connection-table": connection_table,
              "connection-table-kernels": connection_table_kernels, "conference-defects": conference_defects,
-             "incus-rdt": incus_rdt, "sampled-cache-events": sampled_events, "second-host-runs": victims}
+             "incus-rdt": incus_rdt, "sampled-cache-events": sampled_events, "second-host-runs": victims,
+             "guest-disk-pauses": guest_disk_runs, "guest-disk-pauses-seconds": guest_disk_seconds}
     elsewhere = {"second-host-runs": VICTIMS} if os.path.realpath(args.dir) == os.path.realpath(READINGS) else {}
     tables = {name: rows for name in shows if (rows := table(elsewhere.get(name, args.dir), name))}
     misses = {name: rows for name in sorted(x[:-4] for x in os.listdir(args.dir) if x.startswith("cache-misses") and x.endswith(".tsv"))

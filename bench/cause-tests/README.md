@@ -5,9 +5,10 @@ not explain. The first five tests look for their causes. Each of them runs the
 load of the campaign again and changes one thing at a time. The next five do the
 same for the first study, the one of the SBAC-PAD article: two differences between
 its systems, and three between its variants. `busy-cores.sh` is about the processor of a
-host, and the last two are about what the metrics mean: `llcocc` next to a program that
+host, and the next two are about what the metrics mean: `llcocc` next to a program that
 reads files from a disk, and common events of the processor in the place of RDT. D51
-says which loads of the two studies read from the disk.
+says which loads of the two studies read from the disk. The last one, `guest-disk-pauses.sh`,
+is about a load of the experiments of the second host (D63).
 
 | Test | What the campaign shows | What the test changes | Answer |
 | --- | --- | --- | --- |
@@ -24,12 +25,14 @@ says which loads of the two studies read from the disk.
 | `busy-cores.sh` | next to an aggressor, the clock of every victim falls by 17 to 21 % on bare metal | the number of busy cores in a socket, and a limit of the clock, on any host | it depends on the deep idle states. The host of the readings has them off, and the same 2.6 GHz with one busy core and with all of them. With them on, the clock falls from 3.4 to 2.6 GHz, and a limit at the base clock holds it |
 | `disk-reads.sh` | nothing. In use, `llcocc` of all programs together falls while one of them reads from a disk | whether the data come from the disk or from memory, with or without the page cache, and whether they are read, used or written | what a program reads from the disk and uses takes cache from the other programs, and the processor counts it for none. Through the page cache it takes most of it |
 | `portable-counters.sh` | nothing. Without RDT, a profiler has only events that most processors count, such as the miss ratio of the cache | the load, alone and next to app05, with both kinds of counters at the same time | no event stands for the occupancy: when a neighbor takes cache, the occupancy falls and the miss ratio rises. All misses of the cache rank the loads as the bandwidth does |
+| `guest-disk-pauses.sh` | in a guest, v3.3 reads `blk` of the disk load (app13) at 0 in about half of the samples and at 100 % in the others, and v2.1 at 99 % in all | whether the journal of the guest asks its disk for flushes, and whether the cgroup of the load has the io controller; next to each run, what the disk of the guest, the tasks of the load and the process of the guest do in each second | open: D71 has the rule that will give it |
 
 [DECISIONS.md](../../DECISIONS.md) has the numbers and what follows from them:
 D40 for the first tests, D46 for `memory-use.sh` and the second part of
 `cache-misses.sh`, D43 for `disk-busy-time.sh`, D44 for `socket-load.sh`, D55 for
 `stall-monitor.sh` and `link-speed.sh`, D57 and D58 for `connection-table.sh`, D56 for
-`busy-cores.sh`, D51 for `disk-reads.sh`, and D53 for `portable-counters.sh`. The checks
+`busy-cores.sh`, D51 for `disk-reads.sh`, D53 for `portable-counters.sh`, and D71 for
+`guest-disk-pauses.sh`. The checks
 of the profilers, at the end of the next section, are in D25, D26 and D34 to D36, and in
 C38 of [DECISIONS-container.md](../../docs/DECISIONS-container.md).
 
