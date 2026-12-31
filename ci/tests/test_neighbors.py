@@ -370,3 +370,13 @@ def test_the_second_cgroup_needs_the_runs_of_the_load_alone(tmp_path, monkeypatc
     with pytest.raises(SystemExit):
         N.main()
     assert "need --cost" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("name", ["vm", "bare", "cost", "second-shared", "second-apart"])
+def test_a_directory_that_is_not_there_is_an_error(tmp_path, monkeypatch, capsys, name):
+    """Without it, a wrong path gives empty tables and the exit code of a good run."""
+    monkeypatch.setattr("sys.argv", ["analyze-neighbors.py", "--cost", str(tmp_path), f"--{name}", str(tmp_path / "nothing")])
+    with pytest.raises(SystemExit) as end:
+        N.main()
+    assert end.value.code == 2
+    assert f"--{name}: not a directory: {tmp_path / 'nothing'}" in capsys.readouterr().err

@@ -709,6 +709,9 @@ def main():
     ap.add_argument("--min-samples", type=int, default=MIN_SAMPLES)
     ap.add_argument("--tsv", help="directory for one file per part")
     args = ap.parse_args()
+    for name in ("vm", "bare", "cost", "second_shared", "second_apart"):      # or else a wrong path would give empty tables
+        if getattr(args, name) and not os.path.isdir(getattr(args, name)):
+            ap.error(f"--{name.replace('_', '-')}: not a directory: {getattr(args, name)}")
     want, runs = args.only.split(","), collections.defaultdict(dict)
     for name in ("vm", "bare"):
         if getattr(args, name):
