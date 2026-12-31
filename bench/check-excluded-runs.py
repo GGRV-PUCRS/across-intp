@@ -16,7 +16,9 @@ check fails if the table and the data disagree:
     for checking a subset of campaigns).
 
 Rules:
-  target-init-scope  the capture header's target cgroup ends in /init.scope.
+  target-init-scope   the capture header's target cgroup ends in /init.scope.
+  target-system-wide  the capture header says that the profiler had no target and
+                      measured the whole system.
 
 unmeasured-metrics.tsv is checked in the same way, on the runs that the first
 table keeps. Its rule:
@@ -25,10 +27,14 @@ The rule also matches the v2.1 runs of app19 to app22 on the host in campaigns
 04 and 05 (C38, F2), which the table does not list: their figure hatches them
 (C38_PREFIX_MASK in plot/plot-tierb-fingerprint.py). Do not pass those two.
 
+For each campaign it also prints in how many cells the listed runs are, and what the
+metrics read in them (Section S2, item x, of the supplement of the JSA article).
+
 Exit status 0 when table and data agree, 1 otherwise.
 """
 
 import argparse
+import collections
 import glob
 import json
 import os
@@ -38,11 +44,11 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import intp_metrics as M  # noqa: E402
 
-_SCOPE = re.compile(r"\bscope=cgroup=(\S+)")
+_SCOPE = re.compile(r"\bscope=(?:cgroup=)?(\S+)")        # a cgroup path, or system-wide
 
 
 def capture_target(rundir):
-    """The target cgroup named in the capture's '#' header, or None."""
+    """The target named in the capture's '#' header, a cgroup path or system-wide, or None."""
     for fn in ("portable.tsv", "profiler.tsv"):
         p = os.path.join(rundir, fn)
         if not os.path.exists(p):
@@ -80,7 +86,30 @@ UNMEASURED_RULES = {
 
 RULES = {
     "target-init-scope": lambda rundir: (capture_target(rundir) or "").endswith("/init.scope"),
+    "target-system-wide": lambda rundir: capture_target(rundir) == "system-wide",
 }
+
+
+def cells_of_the_listed(cells):
+    """cells: {(env, variant, stage, workload): [is the run listed?]}. One line for each environment and stage."""
+    for env, stage in sorted({(env, stage) for (env, _, stage, _), runs in cells.items() if any(runs)}):
+        here = [(sum(runs), len(runs)) for k, runs in cells.items() if (k[0], k[2]) == (env, stage)]
+        hit = collections.Counter(x for x in here if x[0])
+        listed, runs = map(sum, zip(*here))
+        yield (f"{env}, {stage}: {listed} of its {runs} runs, in {sum(hit.values())} cells: "
+               + ", ".join(f"{n} with {a} of {b}" for (a, b), n in sorted(hit.items())))
+
+
+def highest_medians(rundirs):
+    """{(metric, variant): its highest median in these runs}, without those that are 0 or have no reading."""
+    high = {}
+    for d in rundirs:
+        capture = next((p for p in (f"{d}/portable.tsv", f"{d}/profiler.tsv") if os.path.exists(p)), None)
+        rows = M.parse_capture(capture) if capture else []
+        for m in rows[0] if rows else ():
+            key = m, d.split("/")[-4]
+            high[key] = max(high.get(key, 0), M._median([r[m] for r in rows]) or 0)
+    return {k: x for k, x in sorted(high.items()) if x}
 
 
 def main():
@@ -103,6 +132,7 @@ def main():
     for camp in args.campaign_dirs:
         camp = camp.rstrip("/")
         n_runs = n_listed = 0
+        cells = collections.defaultdict(list)
         for rundir in sorted(glob.glob(f"{camp}/*/*/*/*/rep*")):
             try:
                 with open(os.path.join(rundir, "run.json")) as fh:
@@ -112,6 +142,7 @@ def main():
                 continue
             n_runs += 1
             listed = table.get(key)
+            cells[key[:4]].append(listed is not None)
             if listed is not None:
                 found[key].append(rundir)
                 n_listed += 1
@@ -133,6 +164,11 @@ def main():
                     errors.append(f"{rundir}: " + (f"matches rule {rule} but is not listed" if hit else
                                   f"listed with rule {rule} but the data does not match it"))
         print(f"  {os.path.basename(camp)}: {n_runs} runs, {n_listed} listed")
+        for line in cells_of_the_listed(cells):
+            print(f"    {line}")
+        if n_listed:
+            high = highest_medians(d for dirs in found.values() for d in dirs if d.startswith(f"{camp}/"))
+            print("    highest median of a metric in them: " + "".join(f"{m} {x:g} ({var}), " for (m, var), x in high.items()) + "0 or no reading for the others")
     if not args.allow_missing:
         for key, dirs in found.items():
             if not dirs:

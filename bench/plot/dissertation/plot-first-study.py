@@ -236,7 +236,7 @@ def traces_not_measured():
         ax.set_ylim(0, 105)
         ax.grid(alpha=0.3)
     for ax in axes[:, 0]:
-        ax.set_ylabel("interference (%)")
+        ax.set_ylabel("reading (%)")
     for ax in axes[1]:
         ax.set_xlabel("sample")
     fig.legend(*axes[0, 0].get_legend_handles_labels(), loc="upper center", ncol=5, fontsize=6.5, frameon=False)

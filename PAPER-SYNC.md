@@ -247,6 +247,43 @@ No figure, no table of results and no archived value changes.
 | Section S7; the dissertation, Chapters 4, 5 and 10, Appendix A.3 | the pair of network loads stands still because the table of connections of the kernel is full, and not because of v0.2; also on the two kernels of the first study | D57, D58, and `connection-table` of `bench/cause-tests/` |
 | The dissertation, Section 8.1 | the code that measures is the same in the research variants and in intp | D59 |
 
+## Revision of December 2026 (D62): new figures and tables of the article
+
+The archive is the same. The article shows each reading where it showed a summary, tests that
+the containers are equivalent to bare metal, and correlates over the loads.
+
+| Until v0.3.2 | Now | What changed |
+|---|---|---|
+| Figure 2 (`fig_faithfulness`) | Figure 2 (`fig_agreement`) | the ratios of `cpu` stay; below them, the readings of `cpu` and `llcmr` against the counters of the host |
+| Figure 3 | Figure 3 | no rho: the points are single runs |
+| Figure 5 (`fig_victim`), Figure 6 (`fig_vmproxy`) | Figure 4 (`fig_victims`) | every victim, metric and environment instead of the median of the victims |
+| -- | Figure 5 (`fig_neighbors`), Figure 6 (`fig_cost`) | the experiments of the second host (D63) |
+| Figure 7 (`fig_overhead`) | Figure S5 | the overhead on the first host, moved to the supplement |
+| Figure 8 (`fig_cadence`) | Figure 7 (`fig_intervals`) | each environment instead of their median |
+| Figure 9 (`fig_claimclass`) | Figure 8 (`fig_levels`) | the level alone, by the rule of Section 5.4 |
+| Figure 10 | Figure 9 | the number |
+| Figure S1 (`fig_pipeline`) | Figure S1 | the names come from the code of the automation, and are no longer typed in the script |
+| Figure 4 (`fig_preempt`) | Figure S2 | moved to the supplement |
+| Figure S2 (`fig_anomaly`) | -- | left out |
+| -- | Table 6 | one workload in four situations |
+| -- | Table 9 | the change of each victim inside the VM, and the speed that it keeps on bare metal |
+| -- | Tables S2 to S4 | the defects of the conference releases, the unit and source of each metric, and the equivalence of the containers |
+| Table S2 | Table S5 | rho over the loads, with its interval |
+| Tables S3, S4 | -- | in [docs/ARTICLE-CORRECTIONS.md](docs/ARTICLE-CORRECTIONS.md), part 2; the MB of stress-ng has 2^20 bytes, so every ratio is 5 % lower (`bench/analyze-first-study.py`, D64) |
+| -- | Table S6 | the loads that ran on two dates |
+| -- | Table 10, Tables S7 to S11 | the experiments of the second host (D63) |
+
+### The dissertation (December 29, 2026)
+
+It took the figures, the equivalence test, the correlations over the loads, the rule of the
+levels and the excluded runs (D62, D64, D66) from the article.
+
+| In the dissertation | Statement | Source |
+|---|---|---|
+| Section 5.4 | the throughput of the overhead runs of the first study covers 100 s, and the profiler is active in the last 90, so the loss while it is active is 1.1 times the published one | `bench/run-intp-bench.sh` of v0.1.0 (`OVH_WARMUP`, `OVERHEAD_DURATION`); `throughput.tsv` of the 246 runs |
+| Section 5.6, Table 5.5 | how much longer the HiBench jobs take with an additional workload | `bench/plot/dissertation/hibench-jobs.py` and its table |
+| Section 5.3, Table 10.3 | in the HiBench runs the variants had no target, so they measured the whole system | `bench/hibench/run-hibench-subset.sh` of v0.1.0; `docs/ARTICLE-CORRECTIONS.md` |
+
 ## Not requiring any `.tex` change
 
 - CV-leakage fix (Phase 2.1): implemented, verified, does not move any number the paper currently cites — no text change forced, though a methods-section footnote noting the grouped-CV check would strengthen the reproducibility claim.

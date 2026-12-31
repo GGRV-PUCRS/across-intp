@@ -13,12 +13,25 @@ table says otherwise.
 """
 
 import glob
+import importlib.util
 import os
 import statistics
 import sys
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
 import intp_metrics as M  # noqa: E402
+
+
+def script(name):
+    """Another script of this directory, as a module. The dashes in its name rule out a plain import."""
+    spec = importlib.util.spec_from_file_location(name.replace("-", "_"), os.path.join(HERE, f"{name}.py"))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+F, X = script("analyze-first-study"), script("analyze-cross-deployment")
 
 HOST = {"bare": "bare metal", "container": "Docker", "container-podman": "Podman",
         "container-lxc": "Incus", "container-k8s": "k3s"}
@@ -26,6 +39,10 @@ VARIANTS = ("v2.1", "v3.3")
 VICTIMS = ("app01_ml_llc", "app07_ordering", "app10_search", "app11_sort_net", "app13_query_scan")
 NCPU = 48          # hardware threads of the testbed
 LINE = 64          # bytes of a cache line
+DISK = {"alone": ("solo", "app13_query_scan"), "next to app05": ("pairwise", "app13_query_scan__vs__app05_membw")}
+SLOW = 1.8         # GB/s, between the two speeds of the disk (D55, item 5). Any limit from 1.6 to 1.9 gives the same counts on the host
+# GB/s in 1 % of `mbw`. v2.1 divided by twelve channels instead of eight (Section S2, item iii-b)
+MBW_GBS = {"v2.1": 1.5 * F.CEILING / 1e5, "v3.3": F.CEILING / 1e5}
 med, mean = statistics.median, statistics.fmean
 
 
@@ -43,8 +60,12 @@ def value(base, env, var, load, metric):
     return med(xs) if xs else None
 
 
+def samples(rundir, metric):
+    return [r[metric] for r in M.parse_capture(os.path.join(rundir, "portable.tsv")) if r.get(metric) is not None]
+
+
 def capture_mean(rundir, metric):
-    xs = [r[metric] for r in M.parse_capture(os.path.join(rundir, "portable.tsv")) if r.get(metric) is not None]
+    xs = samples(rundir, metric)
     return mean(xs) if xs else None
 
 
@@ -80,6 +101,39 @@ def preemptions(base):
             if v[0] is not None:
                 row(load, var, metric, f"{v[0]:,.1f}",
                     *(None if x is None else f"{round(x - v[0]):+,}" + (f" ({x / v[0]:.2f}x)" if v[0] else "") for x in v[1:]))
+
+
+def figure_2(xs, bare):
+    """A mark of Figure 2 (a): the ratio of the medians, and its interval."""
+    low, high = X._bootstrap_ratio_ci(xs, bare)
+    return f"{med(xs) / med(bare):.2f} [{low:.2f}, {high:.2f}]" if med(bare) else None
+
+
+def figure_4(xs, bare):
+    """The difference of the medians, as Figure 4 writes it (plot/plot-fig2-3-4-6-8-jsa.py)."""
+    d = med(xs) - med(bare)
+    return f"{d / 1000:+.0f}k" if abs(d) >= 1e4 else f"{d / 1000:+.1f}k" if abs(d) >= 1e3 else f"{d:+.0f}"
+
+
+def left_out(base):
+    table("What the runs of provenance/excluded-runs.tsv change in Incus: `cpu` / bare metal in Figure 2 (a), and `psp` less bare metal in Figure 4 "
+          "(Section S2 item x)", "variant", "load", "runs left out", "`cpu` with them", "without them", "`psp` with them", "without them")
+    found = []
+    for var in VARIANTS:
+        for load in M.discover_workloads(base, ["container-lxc"], [var]):
+            every, kept = sorted(glob.glob(f"{base}/container-lxc/{var}/solo/{load}/rep*")), runs(base, "container-lxc", var, load)
+            if len(kept) == len(every):
+                continue
+            cells = []
+            for metric, shown in (("cpu", figure_2), ("psp", figure_4)):
+                with_them, without, bare = ([med(samples(d, metric)) for d in dirs] for dirs in (every, kept, runs(base, "bare", var, load)))
+                cells += [shown(with_them, bare), shown(without, bare)]
+            found.append((len(every) - len(kept), *cells))
+            row(var, load, *found[-1])
+    if found:
+        n, cpu, cpu_kept, psp, psp_kept = zip(*found)
+        row("both", f"{len(found)} cells", sum(n), None, f"{sum(a != b for a, b in zip(cpu, cpu_kept))} change",
+            None, f"{sum(a != b for a, b in zip(psp, psp_kept))} change")
 
 
 def network_load(base):
@@ -120,6 +174,16 @@ def disk_load(base):
             row(name, *(f"{x:.3f}" for x in r), f"{100 * (r[1] / r[0] - 1):+.0f} %")
 
 
+def disk_busy(base):
+    table("app13 alone: `blk` of v3.3 on the host, mean of the samples, % (Section 7.4, Section S2 item xi)",
+          "environment", "runs", "mean of the runs", "lowest and highest run")
+    found = {name: [capture_mean(d, "blk") for d in runs(base, env, "v3.3", "app13_query_scan")] for env, name in HOST.items()}
+    found["all of them"] = [x for xs in found.values() for x in xs]
+    for name, xs in found.items():
+        if xs:
+            row(name, len(xs), f"{mean(xs):.1f}", f"{min(xs):.1f} to {max(xs):.1f}")
+
+
 def throttling(quota, dedicated):
     table("`schedthr`, highest over both variants (Section 6.3.2)",
           "environment", "CPU quota, app16", "CPU quota, other loads", "dedicated CPUs, all loads")
@@ -158,6 +222,62 @@ def victims(base):
             ghz = [med(map(clock_ghz, d)) for d in (alone, both)]
             speed, clock = ops[1] / ops[0], ghz[1] / ghz[0]
             row(load, var, f"{speed:.2f}", f"{ghz[1]:.2f} / {ghz[0]:.2f}", f"{speed / clock:.2f}")
+
+
+def writes(rundir):
+    """[(seconds, GB/s that the host writes to its disk)] for each interval, halved as in reads() (D51)."""
+    with open(os.path.join(rundir, "groundtruth.tsv")) as fh:
+        rows = [(float(r[0]), float(r[3]) * 2**20 / 2 / 1e9) for r in (line.split("\t") for line in list(fh)[1:])]
+    return [(b - a, gb / (b - a)) for (a, _), (b, gb) in zip(rows, rows[1:])]
+
+
+def over_time(intervals, what=float):
+    """The mean of what(x) over the time of the intervals (seconds, x)."""
+    return sum(s * what(x) for s, x in intervals) / sum(s for s, _ in intervals)
+
+
+def slow_share(rundir):
+    """The part of the time that the disk is at its lower speed."""
+    return over_time(writes(rundir), lambda x: x < SLOW)
+
+
+def disk_writes(base):
+    table("app13: what the host writes to its disk, GB/s over the whole run (Section 6.3.2, Section S4)",
+          "environment", "variant", "alone", "next to app05", "change")
+    for env in ("bare", "container", "vm-guest"):
+        for var in VARIANTS:
+            rates = [[over_time(writes(d)) for d in runs(base, env, var, load, stage)] for stage, load in DISK.values()]
+            if all(rates):
+                alone, both = map(med, rates)
+                row(HOST.get(env, "VM"), var, f"{alone:.2f}", f"{both:.2f}", f"{100 * (both / alone - 1):+.0f} %")
+
+
+def disk_speeds(base):
+    table(f"app13: the two speeds of the disk, the lower one below {SLOW} GB/s (Section S4)", "environment", "variant", "case", "runs",
+          "at the lower speed for more than a tenth of the time", "for more than half", "changes of speed in the 120 s of a run",
+          "median interval at the lower speed, GB/s", "at the higher speed", "`blk`, lowest and highest run")
+    for env in ("bare", "container", "vm-guest"):
+        for var in VARIANTS:
+            for case, (stage, load) in DISK.items():
+                dirs = runs(base, env, var, load, stage)
+                if not dirs:
+                    continue
+                share, speeds, blk = [slow_share(d) for d in dirs], [[x for _, x in writes(d)] for d in dirs], values(dirs, "blk")
+                changes = [sum((a < SLOW) != (b < SLOW) for a, b in zip(xs, xs[1:])) for xs in speeds]
+                lower, higher = ([x for xs in speeds for x in xs if (x < SLOW) == slow] for slow in (True, False))
+                row(HOST.get(env, "VM"), var, case, len(dirs), sum(x > .1 for x in share), sum(x > .5 for x in share), f"{med(changes):.0f}",
+                    *(f"{med(xs):.1f}" if xs else None for xs in (lower, higher)), f"{min(blk):.0f} to {max(blk):.0f}")
+
+
+def disk_faster_runs(base):
+    """Seven of the runs alone are at the lower speed for most of the time, and none next to app05."""
+    alone, both = (runs(base, "container", "v2.1", load, stage) for stage, load in DISK.values())
+    faster = [d for d in alone if slow_share(d) <= .5]
+    if both and faster:
+        table("app13 in Docker under v2.1, next to app05 against alone: Cliff's delta (Section S4)", "metric",
+              f"all {len(alone)} runs alone", f"the {len(faster)} at the higher speed for half of the time or more")
+        for m in ("cpu", "blk", "mbw", "membw_est"):
+            row(f"`{m}`", *(f"{M.cliffs_delta(values(both, m), values(dirs, m)):+.2f}" for dirs in (alone, faster)))
 
 
 def interval(base):
@@ -208,6 +328,27 @@ def network(*bases):
                             f"{med(values(dirs, 'nets')):.0f}")
 
 
+def web_search(base):
+    table("Web-search in the VM, app20: the metrics that would show contention for the CPU, % (Section S2, open findings)", "variant", "metric",
+          "runs", "with a median of 0", "samples above 0", "highest sample")
+    for var in VARIANTS:
+        for metric in ("steal", "schedlat", "schedthr"):
+            each = [samples(d, metric) for d in runs(base, "vm-guest", var, "app20_cs_websearch")]
+            if each and all(each):
+                row(var, metric, len(each), sum(med(xs) == 0 for xs in each),
+                    f"{sum(x > 0 for xs in each for x in xs)} of {sum(map(len, each)):,}", f"{max(map(max, each)):.0f}")
+
+
+def stream_rate(base):
+    table("app05 alone on bare metal: `mbw` against the rate that stress-ng reports for its STREAM kernels (Section 7.4)", "variant", "runs",
+          "STREAM kernels, GB/s", "lowest and highest run", "`mbw`, GB/s", "`mbw` / STREAM kernels")
+    for var in VARIANTS:
+        each = [(F.own_bandwidth(d) / 1000, M.rep_summary(d)["mbw"] * MBW_GBS[var]) for d in runs(base, "bare", var, "app05_streaming")]
+        if each and all(own for own, _ in each):
+            own, mbw = zip(*each)
+            row(var, len(each), f"{med(own):.1f}", f"{min(own):.1f} to {max(own):.1f}", f"{med(mbw):.1f}", f"{med(b / a for a, b in each):.2f}")
+
+
 def reads(rundir):
     """Bytes per second that the host reads from its disk and from its memory. Up to v0.3.0 the
     harness added up the disk and its partition, so the disk has half of what it wrote (D51).
@@ -238,18 +379,25 @@ def main():
     if len(sys.argv) != 2 or not os.path.isdir(f"{sys.argv[1]}/final"):
         sys.exit(__doc__)
     root = sys.argv[1].rstrip("/")
-    tier_a = f"{root}/final/01-tier-a-cross-deployment"
+    tier_a, pairs = f"{root}/final/01-tier-a-cross-deployment", f"{root}/final/02-w5-colocation"
     preemptions(tier_a)
+    left_out(tier_a)
     network_load(tier_a)
     network_rounds(tier_a, f"{root}/superseded/p2-15metric-xdeploy-1of3-prerun-banked")
     disk_load(tier_a)
+    disk_busy(tier_a)
     throttling(f"{root}/superseded/p2-15metric-xdeploy", tier_a)
-    clock(tier_a, f"{root}/final/02-w5-colocation")
-    victims(f"{root}/final/02-w5-colocation")
+    clock(tier_a, pairs)
+    victims(pairs)
+    disk_writes(pairs)
+    disk_speeds(pairs)
+    disk_faster_runs(pairs)
     interval(f"{root}/final/03-cadence-sweep")
     dsb(f"{root}/final/05-tier-c-dsb")
     network(f"{root}/final/04-tier-b-realapps", f"{root}/final/05-tier-c-dsb")
-    disk_reads(tier_a, *(f"{root}/final/{t}" for t in ("02-w5-colocation", "04-tier-b-realapps", "05-tier-c-dsb")))
+    web_search(f"{root}/final/04-tier-b-realapps")
+    stream_rate(tier_a)
+    disk_reads(tier_a, pairs, *(f"{root}/final/{t}" for t in ("04-tier-b-realapps", "05-tier-c-dsb")))
 
 
 if __name__ == "__main__":

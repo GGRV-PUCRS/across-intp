@@ -42,11 +42,15 @@ CANON_RDT = ["mbw", "llcocc", "llcmr"]
 # resctrl metrics with no independent ground truth (CMT one-RMID-per-task).
 UNVERIFIABLE = ["mbw", "llcocc"]
 
-# Per-metric Paper-2 claim tier, wired to the W4 verdicts (DECISIONS C24a) and
-# the portable design (C26/C27 §8). The tier gates what a claim may assert:
-#   absolute    -- same-scale ground truth exists (ratio claims allowed)
-#   directional -- faithful in rank/ordering only (Spearman; never an abs ratio)
-#   descriptive -- no independent GT; report value/delta, no faithfulness claim
+# Per-metric Paper-2 claim tier: one rule for all metrics (DECISIONS.md D62 and D68).
+# The tier gates what a claim may assert:
+#   absolute    -- a reference of the same quantity exists, and the ratio to it
+#                  lies within RATIO_LO to RATIO_HI (ratio claims allowed)
+#   directional -- a reference exists, and the metric orders the loads as it does,
+#                  with rho >= RHO_OK over the loads in every set that has it,
+#                  the real applications included
+#   descriptive -- no reference, or one that the metric does not agree with in a
+#                  set: report value and change, no faithfulness claim
 CLAIM_CLASS = {
     # canonical 7
     "cpu": "absolute",
@@ -57,15 +61,15 @@ CLAIM_CLASS = {
     "mbw": "descriptive",
     "llcocc": "descriptive",
     # portable 6
-    "schedlat": "directional",
+    "schedlat": "descriptive",
     "psi_mem": "descriptive",
     "membw_est": "descriptive",
     "psi_io": "descriptive",
     "schedthr": "descriptive(guard)",
     "steal": "descriptive(vm-only)",
-    # scheduling-regime sub-family (rates) -- directional contention signals
-    "psp": "directional",
-    "idle_preempt": "directional",
+    # scheduling-regime sub-family (rates)
+    "psp": "descriptive",
+    "idle_preempt": "descriptive",
 }
 
 # Canonical deployment axis (left->right). Envs not listed sort after, alpha.
@@ -673,15 +677,19 @@ _STRESS_NG_METRIC = re.compile(r"\]\s+[a-z][\w-]*\s+\d+\s+[\d.]+\s+[\d.]+\s+[\d.
 
 
 def ops_per_second(rundir):
-    """Operations per second that stress-ng reports in workload.log (bogo
-    operations, real time), summed over the stressors of the load; None without
-    a metrics line."""
-    try:
-        with open(os.path.join(rundir, "workload.log"), errors="replace") as fh:
-            xs = [float(x) for x in _STRESS_NG_METRIC.findall(fh.read())]
-    except OSError:
-        return None
-    return sum(xs) if xs else None
+    """Operations per second that stress-ng reports (bogo operations, real time),
+    summed over the stressors of the load; None without a metrics line. In a VM,
+    workload.log is the console, and in a container its id; the log of the load is then
+    workload-guest.log or workload-container.log, which the runs before D63 do not have."""
+    for name in ("workload-guest.log", "workload-container.log", "workload.log"):
+        try:
+            with open(os.path.join(rundir, name), errors="replace") as fh:
+                xs = [float(x) for x in _STRESS_NG_METRIC.findall(fh.read())]
+        except OSError:
+            continue
+        if xs:
+            return sum(xs)
+    return None
 
 
 def env_validity(envs, variants, cpu_wl, vals):

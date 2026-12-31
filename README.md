@@ -25,13 +25,16 @@ does not re-measure anything: its data files are the v0.2.0 ones, unchanged.
 Release v0.2.2 does not re-measure anything either. It rescales the banked
 v3.3 `mbw` cells onto the audited memory-bandwidth ceiling in the analysis
 (docs/DECISIONS-container.md C39), which corrects the v3.3 victim `mbw` of
-Figures 5 and 6; renders every figure in the revised manuscript's vocabulary
+Figure 4; renders every figure in the revised manuscript's vocabulary
 (DECISIONS.md D22); and adds the opt-in `--cpu-norm cgroup` to v2.1 and v3.3
 (C40), which no figure uses. Releases v0.2.3 to v0.3.2 re-measure nothing
 either: they correct the defects below in the code and in the analysis.
 v0.3.2, the release the article cites, draws the same figures as v0.3.1, from the
-same data as v0.2.8 and v0.3.0. v0.3.1 corrected the marks of significance in
-Figures 5 and 6 (D52) and drew Figures 3 and S4 in a clearer way (D54).
+same data as v0.2.8 and v0.3.0. v0.3.1 corrected the marks of significance next to
+the aggressor (Figure 4, D52) and drew Figures 3 and S4 in a clearer way (D54). The
+revised article has six new figures. Figures 2, 4, 7 and 8 show each reading where the
+earlier ones showed a summary (D62), and Figures 5 and 6 show the experiments of the
+second host (D63); v0.3.2 does not draw them.
 
 ### Defects found after publication
 
@@ -57,7 +60,7 @@ figure changes.
 | `netp` of v2 and v2.1 subtracted the sum over all interfaces | v2.1 `netp` of `app21_cs_imanalytics` in the KVM guest (JSA) | reads 99 for one sample each time the job's container restarts, eight per run; the median of a run, which the article uses, stays 0 | D34, item 3 |
 | `mbw` of the first sample always 0 in v3.x | v3.2 `mbw` means of the SBAC-PAD campaign; the JSA analysis drops the first sample | low by 1.1 % of its value in the solo runs and 2.4 % in HiBench | D34, item 8 |
 | The cache counters of v3.x take one sample per 1,000 events, and the kernel drops the samples over its limit | v3.3 `llcmr` of app11, `membw_est` of app17 and both of app13 on the host (JSA) | app11 reads up to 2.1 times what v2.1 reads, in part because the load has more misses under v3.3 than under v2.1 (D40, D46); the median `membw_est` of app17 is up to 34 % lower than that of v2.1; that of app13 is up to 41 % lower, in part from the load itself, and next to app05 on bare metal it rises in v3.3 and falls in v2.1; the other loads, the KVM guest and the conclusions are unaffected | D35, corrected by D38; fixed by D45 |
-| v2.1 put no task of an Incus container in its monitoring group | v2.1 `mbw` and `llcocc` of the 84 Incus runs of the JSA campaign: 14 rows of `cross-deployment.tsv` and the Incus cells of the C variant in Figures 9, S2 and S4 | reads 0 instead of the target; not a measurement, and not an effect of Incus: v3.3 reads `llcocc` in Incus within 7 points of bare metal. The analysis leaves both metrics out (`provenance/unmeasured-metrics.tsv`) | docs/DECISIONS-container.md C38, F2 in Incus |
+| v2.1 put no task of an Incus container in its monitoring group | v2.1 `mbw` and `llcocc` of the 84 Incus runs of the JSA campaign: 14 rows of `cross-deployment.tsv` and the Incus cells of the C variant in Figures 8, S2 and S4 | reads 0 instead of the target; not a measurement, and not an effect of Incus: v3.3 reads `llcocc` in Incus within 7 points of bare metal. The analysis leaves both metrics out (`provenance/unmeasured-metrics.tsv`) | docs/DECISIONS-container.md C38, F2 in Incus |
 | The harness ran a script of its own next to v0.2 only (`bench/v0-stall-monitor.sh`), and it kept about one CPU busy | the overhead of v0.2 in the SBAC-PAD campaign; no JSA row | nearly all of the extra CPU time and context switches are the script, and more than half of the 4.3 % of throughput on the CPU reference; v2 and v3.2 ran without it | D55, item 1 |
 | The two loads of the pair `net_v_net` stand still next to v0.2. The cause is not v0.2: the table in which the kernel keeps its connections was full | the rows of v0.2 for that pair, and its discrimination index and lost samples (SBAC-PAD); no JSA row | `netp` reads 5 instead of 99; without the pair, the index is +6.2 points for the cache and +0.6 for the CPU instead of -1.5 and -3.0; v0.2 loses 4 % of the samples of the pair, and 55 and 65 % in runs of May 2026 in which the pair did not stop | D55, item 3, corrected by D57, item 2 |
 | In some runs, `intp-detect.sh` lost the memory bandwidth that it had found and answered with a placeholder (releases v0.1.0 to v0.2.2) | `mbw` of 3 of the 817 runs of v0.2 in the SBAC-PAD campaign. In the JSA campaign, `mbw` of all v3.3 runs until 12 June 2026, probably for the same reason; the analysis corrects those (C39) | reads 6.6 times too high: 0.63 instead of 0.10 % in app15, run 3, and 5.41 instead of 0.82 % in one HiBench run. No figure changes visibly. `dram_bw=42656` in `profiler.helper.log` marks such a run | D57, item 1 |
@@ -200,24 +203,26 @@ The data tarballs are released under CC BY 4.0; the code is under MIT (see
 Scripts live under `bench/`; inputs are paths inside
 `IntP-JSA-complete-data-20260918.tar.xz`, relative to
 `IntP-JSA-consolidated-data/final/`. "Output" names the file the script
-writes when it differs from the manuscript's file name.
+writes when it differs from the manuscript's file name. Figure numbers are those of
+the revised article, which has nine figures; [PAPER-SYNC.md](PAPER-SYNC.md) has the
+numbers that they had before.
 
 | Manuscript | File | Script | Input | Output | Corrections |
 | --- | --- | --- | --- | --- | --- |
 | Figure 1, attribution path | `fig_arch.pdf` | `plot/plot-fig-arch.py --attribution-only` | none (schematic) | | none |
-| Figure 2, faithfulness | `fig_faithfulness.pdf` | `plot/plot-fig6-v2-jsa.py` | `01-tier-a-cross-deployment/cross-deployment.tsv` (regenerated, see below) and `docs/reports/W4-faithfulness-r2.md` (repository) | `Figure_6_v2.pdf` | excluded-runs, mbw-ceiling |
+| Figure 2, agreement with bare metal and with the host | `fig_agreement.pdf` | `plot/plot-validity-figures.py` | (a) `cross-deployment.tsv` (regenerated, see below); (b) the runs of `01-tier-a-cross-deployment/` and, for `cpu`, of `../dev-runs/container-solo-5cls-r2/` | | excluded-runs |
 | Figure 3, `membw_est` | `fig_membwproxy.pdf` | `plot/plot-fig2-3-4-6-8-jsa.py --tag-status` | `01-tier-a-cross-deployment/` | `Figure_4.pdf` | excluded-runs |
-| Figure 4, preemption | `fig_preempt.pdf` | `plot/plot-fig2-3-4-6-8-jsa.py --tag-status` | `01-tier-a-cross-deployment/` | `Figure_14.pdf` | excluded-runs, mbw-ceiling |
-| Figure 5, victim delta | `fig_victim.pdf` | `plot/plot-fig11-fig12-jsa.py` | `02-w5-colocation/w5-victim-delta-tagged.tsv` (regenerated, see below; C39) | `Figure_11.pdf` | excluded-runs, mbw-ceiling, llcocc-proxy |
-| Figure 6, in-guest metrics | `fig_vmproxy.pdf` | `plot/plot-fig11-fig12-jsa.py` | `02-w5-colocation/w5-victim-delta-tagged.tsv` (regenerated, see below; C39) | `Figure_12.pdf` | excluded-runs, mbw-ceiling, llcocc-proxy |
-| Figure 7, overhead | `fig_overhead.pdf` | `analyze-cadence-overhead.py --jsa-style` | `06-cadence-overhead-F9/` | | none |
-| Figure 8, sampling interval | `fig_cadence.pdf` | `plot/plot-cadence-curves.py --jsa-merged` | `cadence-fidelity.tsv` from `analyze-cadence.py 03-cadence-sweep/` (regenerated, see below; D31) | | llcocc-proxy |
-| Figure 9, reliability levels | `fig_claimclass.pdf` | `plot/plot-fig2-3-4-6-8-jsa.py --tag-status` | `01-tier-a-cross-deployment/` | `Figure_8.pdf` | excluded-runs, mbw-ceiling, llcocc-proxy, unmeasured-metrics |
-| Figure 10, decision procedure | | none: TikZ in the manuscript | none | | none |
-| Figure S1, pipeline | `fig_pipeline.pdf` | `plot/plot-fig-pipeline.py` | none (schematic) | | none |
-| Figure S2, anomaly | `fig_anomaly.pdf`, `figA_anomaly_v33.pdf` | `plot/plot-fig9-a3-jsa.py` | `01-tier-a-cross-deployment/aggregate-means.tsv` (from `plot/make-aggregate-means.py`) | `Figure_9.pdf`, `Figure_A3.pdf` | excluded-runs, llcocc-proxy, unmeasured-metrics |
+| Figure 4, each victim under colocation with the aggressor | `fig_victims.pdf` | `plot/plot-validity-figures.py` | `02-w5-colocation/w5-victim-delta-tagged.tsv` (regenerated, see below; C39) | | excluded-runs, mbw-ceiling, llcocc-proxy |
+| Figure 5, throughput loss and response of the metrics | `fig_neighbors.pdf` | `plot/plot-neighbors.py` | `loss.tsv` and `response.tsv` from `analyze-neighbors.py --tsv` on the runs of the second host (D63) | | none |
+| Figure 6, overhead on the second host | `fig_cost.pdf` | `plot/plot-cost.py` | `cost.tsv` from `analyze-neighbors.py --cost --tsv` on the runs of the second host (D63) | | none |
+| Figure 7, sampling interval | `fig_intervals.pdf` | `plot/plot-validity-figures.py` | `cadence-by-env.tsv` from `analyze-cadence.py 03-cadence-sweep/ --by-env` | | llcocc-proxy |
+| Figure 8, reliability levels | `fig_levels.pdf` | `plot/plot-validity-figures.py` | `cross-deployment-tagged.tsv` (regenerated, see below) and `CLAIM_CLASS` in `intp_metrics.py` | | unmeasured-metrics |
+| Figure 9, decision procedure | | `plot/fig-procedure.tex` (TikZ, with `pdflatex`) | none | | none |
+| Figure S1, automation | `fig_pipeline.pdf` | `plot/plot-fig-pipeline.py` | the scripts of the automation in this repository, from which it takes the stages and the file names | | none |
+| Figure S2, preemption | `fig_preempt.pdf` | `plot/plot-fig2-3-4-6-8-jsa.py --tag-status` | `01-tier-a-cross-deployment/` | `Figure_14.pdf` | excluded-runs, mbw-ceiling |
 | Figure S3, real applications | `fig_fingerprint_v33.pdf` | `plot/plot-tierb-fingerprint.py --variants v3.3` | `04-tier-b-realapps/` and `05-tier-c-dsb/` via `analyze-tierb.py --tag-status` | | none |
 | Figure S4, availability | `fig_availability.pdf` | `plot/plot-fig2-3-4-6-8-jsa.py --tag-status` | `01-tier-a-cross-deployment/` | `Figure_2.pdf` | excluded-runs, unmeasured-metrics |
+| Figure S5, overhead on the first host | `fig_overhead.pdf` | `analyze-cadence-overhead.py --jsa-style` | `06-cadence-overhead-F9/` | | none |
 
 "Corrections" names what the analysis applies to the archived data on the way
 to the figure; the archive itself is never modified. `llcocc-proxy` is read
@@ -228,67 +233,90 @@ the same rules:
 
 - `mbw-ceiling.tsv` rescales the banked v3.3 `mbw` cells measured against a
   placeholder ceiling (C39). `INTP_MBW_RAW=1` undoes it.
-- `excluded-runs.tsv` drops runs whose profiler watched the wrong target: 15
-  Incus solo runs of `01-tier-a-cross-deployment` (and their copies in
-  `02-w5-colocation`) that measured the container's `init.scope` (C42).
+- `excluded-runs.tsv` drops runs whose profiler watched the wrong target. In 33 of them it was the
+  `init.scope` of an Incus container: 15 solo runs of `01-tier-a-cross-deployment`
+  (and their copies in `02-w5-colocation`; C42), and 18 of the two earlier
+  reference sets, 2 of 250 and 16 of 864 (D64). In 75 of the 250, it was the whole system,
+  because the harness gave the C variant no target in Docker, Podman and k3s (D66).
   `bench/check-excluded-runs.py` checks the list against the data, and
-  `INTP_ALL_RUNS=1` keeps the runs, which reproduces the figures of the
-  manuscript before that correction. It changes Figure 2 (two Incus marks),
-  Figure 4 (six values in the Incus column), Figure 9 (two cells one shade
-  darker) and Figure S2 (the panel titles' p-values), and the cpu range of
-  Section 6.1.1 (from `bench/analyze-host-agreement.py`); the other figures are
-  pixel-identical.
+  `INTP_ALL_RUNS=1` keeps the runs. It changes Figure 2 (two Incus marks of the
+  C variant in (a), and 12 of the 100 points in (b)), Figure S2
+  (six values in the Incus column) and `fig_anomaly.pdf` (the panel titles' p-values),
+  the lowest ratios of `cpu` in Table S5 (0.90 and 0.92 instead of 0.93 and 0.91,
+  from `bench/analyze-host-agreement.py`), the correlation of `llcmr` of the C variant in the
+  250 runs (0.70 instead of 0.90, from `bench/analyze-validity.py --only rank`) and the number of
+  tests of Section 5.4 (642 instead of 626); the other figures are pixel-identical.
 - `llcocc-proxy`: where a capture's header declares the miss-ratio proxy as
   its `llcocc` backend (v2.1 in the KVM guest, 372 captures), `llcocc` is
   rebuilt as the `llcmr` of the same row, clamped at 99 (D31). That is what
   the proxy returns since its fix; the archived readings came from a window
   of microseconds (D29). `INTP_LLCOCC_RAW=1` keeps the archived readings. It
-  changes Figure 8 (the pooled `llcocc` of the C variant on the streaming
-  workload deviates by up to 9 % instead of 10 %) and Figure S2 (the KVM
-  guest box of the C variant's `llcocc` panel, from above bare metal to below
-  it); Figures 5, 6 and 9 take the rebuilt cells and are pixel-identical.
+  changes the `llcocc` of the C variant in the KVM guest in Figure 4 (the disk
+  victim, no change instead of a fall), in Figure 7 (app16, 31 % instead of 29 %)
+  and in `fig_anomaly.pdf` (from below bare metal to above it); the other figures are
+  pixel-identical.
 - `unmeasured-metrics.tsv` lists metrics that a set of runs printed as a number
   without measuring them: `mbw` and `llcocc` of v2.1 in Incus, which read 0
   because the profiler had no task in its monitoring group (C38, F2 in Incus).
   They count as unavailable. `bench/check-excluded-runs.py` checks this list
-  too, and `INTP_UNMEASURED_RAW=1` keeps the zeros. It changes Figure 9 and
-  Figure S4 (the two cells of the C variant in Incus become unavailable) and
-  Figure S2 (the `mbw` and `llcocc` panels of the C variant lose the Incus box,
-  and the title of the second goes from p = 1.77e-09 to 1.46e-06, still `***`);
-  the other figures are pixel-identical. `cross-deployment.tsv` goes from 994
-  to 980 rows.
+  too, and `INTP_UNMEASURED_RAW=1` keeps the zeros. Without the zeros, Figure 8
+  and Figure S4 have the two cells of the C variant in Incus as unavailable,
+  `fig_anomaly.pdf` has no Incus box in the `mbw` and `llcocc` panels of the C variant
+  (the title of the second goes from p = 1.77e-09 to 1.46e-06, still `***`), and
+  Table S4 has 14 readings as not measured, instead of nine more that differ and
+  five more below 5 points; the other figures are pixel-identical.
+  `cross-deployment.tsv` goes from 994 to 980 rows.
 
-Figure S2 also differs from the renders up to v0.2.6 in its two `netp` panels,
+`fig_anomaly.pdf`, with `figA_anomaly_v33.pdf`, was a figure of the supplement until v0.3.2, and
+the render below still draws it. It also differs from the renders up to v0.2.6 in its two `netp` panels,
 which lacked the KVM guest: `make-aggregate-means.py` dropped that column of
 the guest's captures (D32). The title of the C variant's panel reads p = 0.437
 where it read 0.429.
 
-Figures 5 and 6 differ from the renders up to v0.3.0 in their marks of
-significance (D52). Figure 3 has a line at 64 bytes per miss instead of one at
-equal numbers, and Figure S4 all fifteen metrics instead of eleven (D54). Figure
-S1 has the stage names that the article uses, and Figure S3 larger numbers; their
-content is the same.
+Figure 3 has a line at 64 bytes per miss instead of one at equal numbers, and
+Figure S4 all fifteen metrics instead of eleven (D54). Since D62, Figure 3 gives no
+rho: its points are single runs, and the correlation over the loads is in the text.
+Figure S3 has larger numbers; its content is the same. The names in Figure S1
+were typed in its script until v0.3.2. Now they come from the code of the automation, and the script
+stops when a stage or a file has another name.
 
-The sequence below also renders `fig_psi.pdf`, `fig_fingerprint_v21_prefix.pdf`
-and the graphical abstract, which are not in the revised manuscript.
+`fig_faithfulness.pdf`, `fig_victim.pdf`, `fig_vmproxy.pdf`, `fig_cadence.pdf` and
+`fig_claimclass.pdf` were Figures 2, 5, 6, 8 and 9 until v0.3.2. The one-command
+render below still draws them, for the texts of that release, and also
+`fig_psi.pdf`, `fig_fingerprint.pdf` and `fig_fingerprint_v21_prefix.pdf`.
 
 | Manuscript | Source |
 | --- | --- |
-| Table 2, defects of the conference releases | [DECISIONS.md](DECISIONS.md) D25 to D27 and D34 |
 | Table 3, environments | `final/*/metadata.txt`, `capabilities.env`, `variants.manifest` in the archive; host build in [bench/setup/REPRODUCTION.md](bench/setup/REPRODUCTION.md). The table names the environments Docker, Podman, Incus, k3s and KVM guest, as the figures do; the archive keeps the ids `container`, `container-podman`, `container-lxc`, `container-k8s` and `vm-guest` (DECISIONS.md D21) |
 | Table 4, workloads | `bench/run-intp-bench.sh` (synthetic layer), `bench/workloads/compose/` and `bench/setup/stage-next-campaigns.sh` (real applications and DeathStarBench) |
-| Table 5, experiment sets | `final/MANIFEST.md` in the archive (cell counts per experiment set) |
-| Table 6, reliability level of the original metrics | [docs/reports/p2-cross-deployment-15metric.md](docs/reports/p2-cross-deployment-15metric.md), [docs/reports/W4-faithfulness-r2.md](docs/reports/W4-faithfulness-r2.md) and the claim classes in `bench/intp_metrics.py` |
-| Table 7, original and complementary metrics in the VM | [docs/reports/portable-faithfulness.md](docs/reports/portable-faithfulness.md), [docs/reports/w5-victim-delta.md](docs/reports/w5-victim-delta.md) |
-| Table S1, corrections and open findings | [docs/DECISIONS-container.md](docs/DECISIONS-container.md) (C-entries, including C39) and [DECISIONS.md](DECISIONS.md) D16 to D18 (the v0.2.1 fix) |
-| Table S2, evidence for the reliability levels | [docs/reports/W4-faithfulness-r2.md](docs/reports/W4-faithfulness-r2.md), [docs/reports/portable-faithfulness.md](docs/reports/portable-faithfulness.md) |
-| Table S4, correlation between the conference releases | `bench/analyze-conference-agreement.py` on `aggregate-means.tsv` of the v0.1.0 artifact (DECISIONS.md D36) |
-| Section 6.4.1, and Section S2, items (xvi) and (xvii): one load under both variants | `bench/analyze-variant-pairs.py` on `01-tier-a-cross-deployment/` (DECISIONS.md D35 and D36) |
+| Table 5, experiment sets | `bench/analyze-validity.py --only sets` on the whole archive; `final/MANIFEST.md` in the archive has the cell counts per experiment set |
+| Table 6, one workload in four situations | `bench/analyze-validity.py --only overview` on the whole archive |
+| Table 7, reliability level of the original metrics | [docs/reports/p2-cross-deployment-15metric.md](docs/reports/p2-cross-deployment-15metric.md), [docs/reports/W4-faithfulness-r2.md](docs/reports/W4-faithfulness-r2.md) and the claim classes in `bench/intp_metrics.py`; the notes on `cpu`, `bench/analyze-validity.py --only equivalence` |
+| Table 8, original and complementary metrics in the VM | [docs/reports/portable-faithfulness.md](docs/reports/portable-faithfulness.md), [docs/reports/w5-victim-delta.md](docs/reports/w5-victim-delta.md) |
+| Table 9, each victim in the VM | `bench/analyze-validity.py --only guest` on the whole archive (DECISIONS.md D62); the last column, the throughput loss on bare metal, from `bench/analyze-article-text.py` |
+| Table 10, and Tables S7 to S12: the experiments of the second host | `bench/analyze-neighbors.py` on their runs (D63, D65, D70 and D73; the results are in D72 and D74) |
+| Section S8, `blk` of the disk load inside the VM | `bench/analyze-cause-tests.py` on `bench/cause-tests/readings/guest-disk-pauses.tsv` and `guest-disk-pauses-seconds.tsv` (D71 and D75) |
+| Table S1, corrections and open findings | [docs/ARTICLE-CORRECTIONS.md](docs/ARTICLE-CORRECTIONS.md) describes each item; [docs/DECISIONS-container.md](docs/DECISIONS-container.md) (C-entries, including C39) and [DECISIONS.md](DECISIONS.md) D16 to D18 (the v0.2.1 fix) |
+| Table S2, defects of the conference releases | `bench/analyze-cause-tests.py` on `bench/cause-tests/readings/conference-defects.tsv` ([DECISIONS.md](DECISIONS.md) D25 to D27, D34 and D36) |
+| Table S3, unit and source of the metrics | the source of the two variants, `variants/v2.1-c-abi-cgroup` and `variants/v3.3-ebpf-core-cgroup` |
+| Table S4, equivalence of the containers to bare metal | `bench/analyze-validity.py --only equivalence` on the whole archive (D62) |
+| Table S5, evidence for the reliability levels | `bench/analyze-validity.py --only rank` on the whole archive (D62), and `bench/analyze-host-agreement.py` for `cpu` |
+| [docs/ARTICLE-CORRECTIONS.md](docs/ARTICLE-CORRECTIONS.md), part 2: `mbw` of the conference releases against the bandwidth that stress-ng reports | `bench/analyze-first-study.py` on the v0.1.0 artifact (D25, D26) |
+| The same, correlation between the conference releases | `bench/analyze-conference-agreement.py` on `aggregate-means.tsv` of the v0.1.0 artifact (DECISIONS.md D36) |
+| The same, numbers of the text | `bench/analyze-first-study.py` on the v0.1.0 artifact, with `consolidation-raw` as the second argument, and on the two earlier sets of May 2026 (Zenodo 25722566) for the 55 and 65 % of lost samples; `bench/analyze-conference-agreement.py` on the v0.1.0 artifact; `bench/analyze-cause-tests.py` for the second host |
+| [docs/ARTICLE-DETAILS.md](docs/ARTICLE-DETAILS.md), when the runs were made | `bench/analyze-validity.py --only order` on the whole archive (D62) |
+| Table S6, the same loads on two dates | `bench/analyze-validity.py --only drift` on the whole archive (D62) |
+| Section S2, item (xvii): one load under both variants | `bench/analyze-variant-pairs.py` on `01-tier-a-cross-deployment/` (DECISIONS.md D35 and D36) |
+| Section 6.4.1: how far the runs without a profiler lie from their median | `bench/analyze-cadence-overhead.py` ([docs/reports/p2-cadence-overhead.md](docs/reports/p2-cadence-overhead.md)) |
+| Section S2, items (vi) and (x), and Section S6: noise of `cpu`, agreement of the variants, cells of the excluded runs | `bench/analyze-host-agreement.py` on `01-tier-a-cross-deployment/` and on `dev-runs/container-solo-5cls-r2`, and `bench/check-excluded-runs.py` |
 | Sections 6.2.3, 6.2.4, 6.3.2, 6.4.2, 7.4 and S1 to S5: numbers of the text that come straight from the archive | `bench/analyze-article-text.py` on the whole archive |
-| Section S2, item (xvii), and Section S3: tests on the second host | `bench/analyze-cause-tests.py` on `bench/cause-tests/readings/` (DECISIONS.md D40 and D46) |
+| Sections 4.4, 5.4, 6.1.1, 6.1.2, 6.2.3, 6.3.2, 7.2 to 7.4, S2 (items i, iii-b and xvi), S4, S6 and S7: equivalence of the containers, rank over the loads, the estimate of the memory bandwidth, each victim in the VM, order and stability of the runs | `bench/analyze-validity.py` on the whole archive (DECISIONS.md D62) |
+| Section S2, items (iii-b), (xi), (xvi) and (xvii), and Section S3: tests on the second host | `bench/analyze-cause-tests.py` on `bench/cause-tests/readings/` (DECISIONS.md D40 and D46) |
+| Sections 6.3.2 and S4: the victims on the second host | the 120 runs of [bench/plot/dissertation/second-host-runs.tsv](bench/plot/dissertation/second-host-runs.tsv), and `victim-speed.py` next to it; `bench/analyze-cause-tests.py` for the clock and the killed workers |
 
-Table 1 (comparison with prior systems) is drawn from the literature and has no
-data source here. [PAPER-SYNC.md](PAPER-SYNC.md) records how each figure and
+Table 1 (the original IntP, the releases of the conference paper and the variants of the article)
+comes from the source of each release and from the two papers, and Table 2 (comparison with prior
+systems) from the literature; neither has a data source here. [PAPER-SYNC.md](PAPER-SYNC.md) records how each figure and
 number reached the manuscript.
 
 The figures of the Master's dissertation, which reports both studies, come from
@@ -316,7 +344,8 @@ OUT=../jsa-figs; mkdir -p "$OUT"
 # Excluded runs (provenance/excluded-runs.tsv) against the data; prefix every
 # command below with INTP_ALL_RUNS=1 to keep them, and with INTP_LLCOCC_RAW=1
 # to keep the archived llcocc proxy readings (pre-correction figures).
-python3 bench/check-excluded-runs.py $D/01-tier-a-cross-deployment $D/02-w5-colocation
+python3 bench/check-excluded-runs.py $D/01-tier-a-cross-deployment $D/02-w5-colocation \
+    $D/../dev-runs/container-solo-5cls-r2 $D/../superseded/intp-bench-20260605_130235
 
 # Derived tables. The first call rewrites the archive's cross-deployment.tsv,
 # which predates the app16/app17 rows (710 rows; regenerated: 980).
@@ -329,41 +358,37 @@ python3 bench/plot/make-aggregate-means.py $D/01-tier-a-cross-deployment \
 python3 bench/analyze-tierb.py $D/04-tier-b-realapps --tag-status --tsv $OUT/fp-tierb.tsv --out $OUT/tierb.md
 python3 bench/analyze-tierb.py $D/05-tier-c-dsb --tag-status --tsv $OUT/fp-tierc.tsv --out $OUT/tierc.md
 { cat $OUT/fp-tierb.tsv; tail -n +2 $OUT/fp-tierc.tsv; } > $OUT/fingerprints-tagged.tsv
-python3 bench/analyze-cadence.py $D/03-cadence-sweep --tsv $OUT/cadence-fidelity.tsv --out $OUT/cadence.md
+python3 bench/analyze-cadence.py $D/03-cadence-sweep --by-env --tsv $OUT/cadence-by-env.tsv --out $OUT/cadence.md
 
 # Figures (file names per the map above)
+python3 bench/plot/plot-validity-figures.py $D/.. --cross $D/01-tier-a-cross-deployment/cross-deployment.tsv \
+    --tagged $D/01-tier-a-cross-deployment/cross-deployment-tagged.tsv \
+    --w5 $D/02-w5-colocation/w5-victim-delta-tagged.tsv --cadence $OUT/cadence-by-env.tsv --out $OUT   # 2, 4, 7 and 8
 python3 bench/plot/plot-fig2-3-4-6-8-jsa.py $D/01-tier-a-cross-deployment --tag-status --out $OUT/set1
 python3 bench/plot/plot-fig-arch.py --attribution-only --out $OUT/fig_arch.pdf
-python3 bench/plot/plot-cadence-curves.py $OUT/cadence-fidelity.tsv \
-    --out $OUT/cadence --jsa-merged $OUT/fig_cadence.pdf
 python3 bench/analyze-cadence-overhead.py $D/06-cadence-overhead-F9 --tsv $OUT/overhead.tsv \
     --out $OUT/overhead.md --fig $OUT/overhead --jsa-style $OUT/fig_overhead.pdf
 python3 bench/plot/plot-fig-pipeline.py --out $OUT/fig_pipeline.pdf
-python3 bench/plot/plot-fig6-v2-jsa.py $D/01-tier-a-cross-deployment \
-    --report docs/reports/W4-faithfulness-r2.md --out $OUT/faith
 python3 bench/plot/plot-fig9-a3-jsa.py $D/01-tier-a-cross-deployment --out $OUT/anomaly
-python3 bench/plot/plot-fig11-fig12-jsa.py $D/02-w5-colocation/w5-victim-delta-tagged.tsv --out $OUT/w5
 python3 bench/plot/plot-tierb-fingerprint.py $OUT/fingerprints-tagged.tsv \
     --variants v3.3 --pdf $OUT/fig_fingerprint_v33.pdf
-python3 bench/plot/plot-tierb-fingerprint.py $OUT/fingerprints-tagged.tsv \
-    --variants v2.1 --mask c38-prefix --pdf $OUT/fig_fingerprint_v21_prefix.pdf
 python3 bench/plot/plot-graphical-abstract-jsa.py $D/01-tier-a-cross-deployment --out $OUT
 ```
 
-Checked on 2026-12-27 with the files downloaded as above (Python 3.12, Matplotlib
-3.11.2): every figure is pixel-identical to that of the article at 600 dpi. With
-Matplotlib 3.10.9 the content is the same, and labels and legends move by up to a
-few points. Matplotlib writes the date into every PDF, so no file is
+Checked on 2026-12-29 with the files of the archive (Python 3.12, Matplotlib
+3.11.1): every figure is pixel-identical to that of the article at 600 dpi, except
+two pixels of Figure 1 that differ by a shade. On 2026-12-27, with Matplotlib
+3.10.9, the content was the same, and labels and legends moved by up to a few
+points. Matplotlib writes the date into every PDF, so no file is
 byte-identical.
 
 **In one command.**
 `bench/render-jsa-paper-figures.sh [--all-runs] [--raw-llcocc] DATA_ROOT OUT_DIR`
 runs the same steps against the extracted archive without writing into it
 (symlink farms and a staging directory under `/tmp`, or under `JSASTAGE`); it
-regenerates `cross-deployment.tsv` in the farm and renders Figure 8 without a
-per-environment row, as the sequence above does. With both options it renders
-the figures as they were before C42 and D31, except the `netp` panels of
-Figure S2 (D32). Its simulation figures
+regenerates `cross-deployment.tsv` in the farm. It also draws the earlier figures
+(see above). With both options it renders the figures without C42 and
+D31, except the `netp` panels of `fig_anomaly.pdf` (D32). Its simulation figures
 (`fig_truthscore`, `fig_idi_decomp`, the oracle figures) read the IADA results
 under `bench/iada/results/`. It ends by checking values printed in the
 figures, through `pymupdf` or, without it, `pdftotext`.
@@ -580,9 +605,9 @@ the later ones (D48, D49, D59).
 |--------------------------|:----------:|:--------:|:-----------:|:---------:|:-----------:|:-------------:|:-----------:|:-------------:|:------------:|:--------------:|:----------------:|
 | Kernel module required   |    Yes     |   Yes    |     Yes     |    Yes    |     Yes     |      No       |     No      |     No        |      No      |      No        |       No         |
 | Userspace helper         |    No      |   No     |     Yes     |    No     |     Yes     |      n/a      |     n/a     |     Yes       |     Yes      |      Yes       |       Yes        |
-| Debuginfo required       |    Yes     |   Yes    |     Yes     |    Yes    |     Yes     |      No       |     No      |   No (BTF)    |   No (BTF)   |   No (BTF)     |     No (BTF)      |
+| Debuginfo required       |    Yes     |   Yes    |     Yes     |    Yes    |     No      |      No       |     No      |   No (BTF)    |   No (BTF)   |   No (BTF)     |     No (BTF)      |
 | Kernel crash risk        |    High    |   High   |     Low     |    Low    |     Low     |     None      |    None     |    None       |     None     |     None       |      None        |
-| Min kernel (technical)   |   <=4.13   |   6.8+   |  5.15 GA    |    6.8+   |     6.8+    |     4.10+     |    5.8+     |    5.8+       |     5.8+     |    5.8+        |      5.8+         |
+| Min kernel (technical)   |   <=4.13   |   6.8+   |  5.15 GA    |    6.8+   |     6.8+    |     4.14+     |    5.8+     |    5.8+       |     5.8+     |    5.8+        |      5.8+         |
 | Kernel tested/gated      |   <4.14    |  >=4.19  | 5.10-<6.0   |4.19-<6.8* |   >=4.19    |     >=5.8     |    >=5.8    |    >=5.4      |    >=5.10    |    >=5.10      |      >=5.8        |
 | Per-cgroup attribution   |     No     |    No    |     No      |     No    |     No      |      No       |     Yes     |     No        |      No      |      No        |      Yes         |
 | netp                     |     x      |    x     |      x      |     x     |      x      |       x       |      x      |       x       |       x      |       x        |       x          |
@@ -616,7 +641,7 @@ the repository value is the one to use:
 | Variant | Paper, "Min. kernel" | This repository | Source |
 |---|---|---|---|
 | V0.1 | <=6.5 HWE | 6.8+ (a minimal 6.8 adaptation; compile gate 4.19+) | `variants/v0.1-stap-nollc/README.md`, `variant_kernel_ok` |
-| V2 | 5.15+ | 4.10+ technical, >=5.8 gated (`CAP_PERFMON`) | `variants/v2-c-abi/README.md`, `variant_kernel_ok` |
+| V2 | 5.15+ | 4.14+ technical, for the monitoring groups of `resctrl`; >=5.8 gated (`CAP_PERFMON`) | `variants/v2-c-abi/README.md`, `variant_kernel_ok` |
 | V0.2 | 5.10 <= k < 6.0 | same window; technical target is 5.15 GA | `variant_kernel_ok` |
 
 The paper's column mixes minimums, ceilings and gate windows; the two kernel
@@ -795,7 +820,7 @@ sudo stap -g intp-v1.1.stp <comm-pattern>
 # after run: kill the helper
 ```
 
-Requires: SystemTap 5.x, kernel debuginfo, kernel 6.8+, Intel RDT (resctrl)
+Requires: SystemTap 5.x, kernel headers, kernel 6.8+, Intel RDT (resctrl)
 for `llcocc`, uncore IMC PMU for `mbw`. mbw/llcocc gracefully degrade to 0
 if hardware is unavailable.
 

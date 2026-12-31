@@ -62,8 +62,8 @@ COLUMNS = [
      ["container", "container-podman", "container-lxc", "container-k8s"],
      "the original measurements\nare preserved", 152, 94),
     ("Virtual machines", "", ["vm-guest"],
-     "cache occupancy and memory\nbandwidth are lost; the new\n"
-     "metrics register the neighbor", 257, 105),
+     "cache occupancy and memory\nbandwidth are unavailable;\n"
+     "some new metrics respond", 257, 105),
 ]
 # The article calls the new metrics "complementary".
 FAMILIES = [

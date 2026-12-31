@@ -14,9 +14,10 @@ bench/analyze-cross-deployment.py already produced.
     the four claim classes / shading intensity.
   Figure_3.pdf (fig:psi, F5) -- two-panel redesign: membw_est (log) and
     psi_mem on comparable, directly-labeled axes, with an in-plot
-    "saturation point" callout on the flat psi_mem line.
-  Figure_4.pdf (fig:membwproxy, F4) -- rho printed in-plot, a line at 64
-    bytes per miss (D54), v2.1/v3.3 distinguished by marker shape + color.
+    callout on the flat psi_mem line.
+  Figure_4.pdf (fig:membwproxy, F4) -- a line at 64 bytes per miss (D54),
+    v2.1/v3.3 distinguished by marker shape + color. No rho in the plot: over
+    single repetitions it counts every load many times (D62).
   Figure_6.pdf (fig:w4ratio, F1) -- the 0.8 to 1.25 interval shaded
     AND labeled inside the plot, not only in the caption.
 """
@@ -33,11 +34,6 @@ import matplotlib.ticker as mticker
 from matplotlib.colors import SymLogNorm
 import numpy as np
 import pandas as pd
-
-try:
-    from scipy.stats import spearmanr
-except ImportError:
-    spearmanr = None
 
 import jsa_style as style
 
@@ -366,10 +362,10 @@ def fig_psi(cells, out: Path) -> None:
     ax_psi.set_ylabel("psi_mem, app05_streaming")
     ax_psi.set_ylim(-0.08, 1.0)
     ax_psi.axhline(0, color="#999999", lw=0.7)
-    # Saturation-point callout: bandwidth is high everywhere (left panel)
+    # Callout: bandwidth is high everywhere (left panel)
     # while psi_mem stays flat at 0 (right panel) -- point at the flat line.
     mid = len(envs) // 2
-    ax_psi.annotate("saturation point:\nbandwidth saturated,\npsi_mem stays 0",
+    ax_psi.annotate("high bandwidth,\npsi_mem remains 0",
                      xy=(mid, 0.0), xytext=(mid - 0.3, 0.55),
                      fontsize=style.ANNOT,
                      arrowprops=dict(arrowstyle="-|>", lw=0.8,
@@ -387,13 +383,19 @@ def fig_psi(cells, out: Path) -> None:
 # Figure_4 / fig:membwproxy
 # ---------------------------------------------------------------------
 
+# load -> its name in the article, and where the name goes, in points from the median of its points
+MEMBW_NAME = {"app01": ("cache", 0, -14, "center"), "app05": ("streaming", 0, 14, "center"), "app10": ("CPU", 16, 0, "left"),
+              "app11": ("network", 24, 2, "left"), "app13": ("disk", 0, -14, "center"), "app16": ("oversubscription", 0, 11, "center"),
+              "app17": ("memory\nwrites", 0, -18, "center")}
+
+
 def fig_membw(base: Path, cells, out: Path) -> None:
     variants = sorted({k[1] for k in cells})
 
     width = style.TEXT_WIDTH * 0.55
     height = 3.5
     fig, ax = plt.subplots(figsize=(width, height), layout="constrained")
-    all_xy = []
+    all_xy, load_xy = [], {}
     for var in variants:
         xs, ys = [], []
         for f in glob.glob(str(base / "*/v*/solo/*/rep*/portable.tsv")):
@@ -406,16 +408,15 @@ def fig_membw(base: Path, cells, out: Path) -> None:
             if gt and cap.get("membw_est", 0) > 0:
                 xs.append(gt / 1e6)
                 ys.append(cap["membw_est"])
+                load_xy.setdefault(wl, []).append((gt / 1e6, cap["membw_est"]))
         if not xs:
             continue
         all_xy += list(zip(xs, ys))
-        rho = spearmanr(xs, ys)[0] if spearmanr else float("nan")
         color = style.VARIANT_COLOR.get(var, style.BLUE)
         marker = style.VARIANT_MARKER.get(var, "o")
         ax.scatter(xs, ys, s=13, alpha=0.55, color=color, marker=marker,
                    edgecolors="none",
-                   label=f"{style.VARIANT_LABEL.get(var, var)}  "
-                         f"ρ={rho:.2f} (n={len(xs)})")
+                   label=style.VARIANT_LABEL.get(var, var))
 
     if all_xy:
         # What the misses of the reference would transfer, one cache line
@@ -424,6 +425,14 @@ def fig_membw(base: Path, cells, out: Path) -> None:
         ends = np.array([min(x for x, _y in all_xy), max(x for x, _y in all_xy)])
         ax.plot(ends, 64 * ends, color="black", lw=0.8, ls="--",
                 label="64 bytes per miss")
+
+    # The name that the article gives to each workload, below its points.
+    for wl, xy in load_xy.items():
+        name = MEMBW_NAME.get(wl.split("_")[0])
+        if name:
+            text, dx, dy, ha = name
+            x, y = (float(np.median(v)) for v in zip(*xy))
+            ax.annotate(text, (x, y), textcoords="offset points", xytext=(dx, dy), ha=ha, va="center", fontsize=style.ANNOT, color="#444444")
 
     ax.set_xscale("log")
     ax.set_yscale("log")

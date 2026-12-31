@@ -83,7 +83,7 @@ def tool_vs_system():
     ax.set_xlim(-0.17, 1.12)
     ax.set_xlabel("Pearson correlation between the two sets of profiles (17 workloads)")
     handles = [ax.scatter([], [], s=34, marker="s", color=ORANGE), ax.scatter([], [], s=40, marker="o", color=BLUE)]
-    finish(fig, ax, handles, ["only the tool changes", "only the system changes"], "tool-vs-system",
+    finish(fig, ax, handles, ["only the profiler changes", "only the operating system changes"], "tool-vs-system",
            left=0.13, top=0.9, bottom=0.155)
 
 

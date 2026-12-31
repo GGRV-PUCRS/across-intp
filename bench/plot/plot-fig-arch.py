@@ -23,12 +23,10 @@ and shows, left to right:
 Usage: python3 plot-fig-arch.py --out /path/to/Figure_1.pdf
        python3 plot-fig-arch.py --attribution-only --out fig_arch.pdf
 
---attribution-only writes column 1 alone, the revised manuscript's Figure 1
-(fig_arch.pdf, 112 x 191.4 pt, DECISIONS.md D22): the same drawing, cropped
-to a fixed 112 pt window over the attribution path. Artists that lie wholly
-outside the window are hidden before saving, so the PDF carries no clipped
-text from columns 2 and 3 (a document that embeds it would otherwise expose
-that text to search and copy).
+--attribution-only writes the revised manuscript's Figure 1 (fig_arch.pdf): the
+attribution path on the host and inside the KVM guest, side by side. Until
+2026-12-29 it was column 1 of the drawing below, cropped (DECISIONS.md D22),
+whose arrows led from the host's profiler into the guest.
 """
 from __future__ import annotations
 
@@ -37,7 +35,6 @@ from pathlib import Path
 
 import matplotlib.pyplot as plt
 from matplotlib.patches import FancyArrowPatch, FancyBboxPatch
-from matplotlib.transforms import Bbox
 
 import jsa_style as style
 
@@ -93,12 +90,12 @@ def draw(ax) -> None:
     arrow(ax, (cx, 0.855), (cx, 0.815))
 
     box(ax, (inset[0], 0.600), bw, 0.10,
-        "bare · Docker · Podman ·\nIncus/LXC · k3s",
+        "bare metal · Docker ·\nPodman · Incus · k3s",
         fc=style.BLUISH_GREEN + "22", ec=style.BLUISH_GREEN,
         fontsize=style.ANNOT - 1.0)
     arrow(ax, (cx, 0.740), (cx, 0.700))
 
-    box(ax, (inset[0], 0.470), bw, 0.085, "profiler\n(per-cgroup)",
+    box(ax, (inset[0], 0.470), bw, 0.085, "profiler\n(per cgroup)",
         fc=style.ORANGE + "33", ec=style.ORANGE, fontsize=style.ANNOT)
     arrow(ax, (cx, 0.600), (cx, 0.555))
     bridge_y = 0.470 + 0.085 / 2  # vertical center of the profiler box
@@ -112,16 +109,16 @@ def draw(ax) -> None:
     ax.text(col1_x0 + 0.05, guest_y0 + guest_h - 0.030, "KVM guest",
              ha="left", va="top", fontsize=style.ANNOT, fontweight="bold")
     ax.text(col1_x0 + 0.05, guest_y0 + guest_h - 0.078,
-             "host profiler sees one\nprocess, not inside it",
+             "observed from the host\nas a single process",
              ha="left", va="top", fontsize=style.ANNOT - 0.7,
              style="italic", color="#444444")
     profiler_box_y0 = guest_y0 + guest_h - 0.235
     box(ax, (inset[0] + 0.01, profiler_box_y0), bw - 0.02, 0.075,
-        "in-guest profiler", fc=style.ORANGE + "33", ec=style.ORANGE,
+        "profiler in the guest", fc=style.ORANGE + "33", ec=style.ORANGE,
         fontsize=style.ANNOT - 0.5)
     arrow(ax, (cx, 0.470), (cx, guest_y0 + guest_h), lw=0.8)
     ax.text(cx, (guest_y0 + profiler_box_y0) / 2,
-             "RDT unavailable in-guest",
+             "RDT not available",
              ha="center", va="center", fontsize=style.ANNOT - 1.0,
              color=style.VERMILLION, style="italic")
 
@@ -208,9 +205,29 @@ def draw(ax) -> None:
         fontsize=style.ANNOT - 0.5)
 
 
-# Left edge and width (points) of the attribution-path window, measured
-# from the figure's left edge (--attribution-only).
-ATTRIBUTION_WINDOW_PT = (70.45, 112.0)
+def draw_paths(ax) -> None:
+    """The attribution path alone, Figure 1 of the article since 2026-12-29: the same three steps on the
+    host and inside the KVM guest, side by side, because the guest is not a further step of the host's path."""
+    ax.set_xlim(0, 1)
+    ax.set_ylim(0, 1)
+    ax.axis("off")
+    for x0, title, where, group, profiler, sources, missing in (
+            (0.0, "Host", "bare metal, Docker, Podman,\nIncus, and k3s", "cgroup", "profiler",
+             "operating-system accounting,\nhardware counters, RDT", ""),
+            (0.52, "KVM guest", "a single process\nof the host", "cgroup of the guest", "profiler in the guest",
+             "operating-system accounting,\nvirtual hardware counters", "RDT not available")):
+        guest = bool(missing)
+        box(ax, (x0 + 0.008, 0.012), 0.464, 0.976, "", fc="#eeeeee" if guest else "white", ls="--" if guest else "-", lw=0.9, zorder=1)
+        cx = x0 + 0.24
+        ax.text(cx, 0.955, title, ha="center", va="top", fontsize=style.LEGEND, fontweight="bold", zorder=3)
+        ax.text(cx, 0.888, where, ha="center", va="top", fontsize=style.ANNOT, color="#444444", style="italic", zorder=3, linespacing=1.05)
+        for y, text, color in ((0.640, "workload", None), (0.465, group, style.SKY_BLUE), (0.290, profiler, style.ORANGE)):
+            box(ax, (x0 + 0.055, y), 0.37, 0.095, text, fc=color + "33" if color else "white", ec=color or style.BLACK, fontsize=style.ANNOT)
+        arrow(ax, (cx, 0.640), (cx, 0.565))
+        arrow(ax, (cx, 0.465), (cx, 0.390))
+        ax.text(cx, 0.245, sources, ha="center", va="top", fontsize=style.ANNOT, color="#444444", zorder=3, linespacing=1.05)
+        if missing:
+            ax.text(cx, 0.105, missing, ha="center", va="top", fontsize=style.ANNOT, color=style.VERMILLION, style="italic", zorder=3)
 
 
 def main() -> int:
@@ -224,34 +241,19 @@ def main() -> int:
     args = ap.parse_args()
 
     style.apply()
+    out = Path(args.out)
+    if args.attribution_only:
+        fig, ax = plt.subplots(figsize=(style.COLUMN_WIDTH, 2.35))
+        ax.grid(False)
+        fig.subplots_adjust(0, 0, 1, 1)
+        draw_paths(ax)
+        w, h = style.save(fig, out, style.FigSpec(style.COLUMN_WIDTH, 2.35, "fig:arch"))
+        plt.close(fig)
+        print(f"wrote {out} ({w:.2f} x {h:.2f} in)")
+        return 0
     fig, ax = plt.subplots(figsize=(style.TEXT_WIDTH, 3.4))
     ax.grid(False)
     draw(ax)
-
-    out = Path(args.out)
-    if args.attribution_only:
-        # Column 1 only: a fixed window, in points from the figure's left
-        # edge, over the full tight height. It reproduces the manuscript's
-        # fig_arch.pdf pixel for pixel at 300 dpi (D22).
-        fig.canvas.draw()
-        bb = fig.get_tightbbox(fig.canvas.get_renderer()).padded(style.PAD_INCHES)
-        x0, width = ATTRIBUTION_WINDOW_PT
-        crop = Bbox.from_extents(x0 / 72.0, bb.y0, (x0 + width) / 72.0, bb.y1)
-        # The crop only clips: hide what lies wholly outside the window so
-        # columns 2 and 3 are not written to the PDF. The window and the
-        # tight height above were taken with every artist drawn, so the
-        # page geometry does not change.
-        renderer = fig.canvas.get_renderer()
-        left_px, right_px = x0 / 72.0 * fig.dpi, (x0 + width) / 72.0 * fig.dpi
-        for artist in [*ax.texts, *ax.patches]:
-            ext = artist.get_window_extent(renderer)
-            if ext.x0 >= right_px or ext.x1 <= left_px:
-                artist.set_visible(False)
-        out.parent.mkdir(parents=True, exist_ok=True)
-        fig.savefig(out, bbox_inches=crop)
-        print(f"wrote {out} ({crop.width:.2f} x {crop.height:.2f} in)")
-        plt.close(fig)
-        return 0
     spec = style.FigSpec(style.TEXT_WIDTH, 3.4, "fig:arch")
     w, h = style.save(fig, out, spec)
     print(f"wrote {out} ({w:.2f} x {h:.2f} in)")

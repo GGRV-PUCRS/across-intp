@@ -25,8 +25,10 @@ Two distinct things later broke that design:
    kernel 6.8 by disabling LLC occupancy; that gap is documented in
    `docs/VARIANT-COMPARISON.md`.
 
-2. **Sleeping operations in probe context** destabilise stap-2022 on the
-   kernels tested (5.15 and 6.8), independently of item 1. Sleeping inside
+2. **Sleeping operations in probe context** destabilise the scripts that
+   perform them, independently of item 1. This was seen on kernel 6.8, with
+   v0.1 and the first version of v1; on 5.15, stap-2022 does not compile
+   (DECISIONS.md D58 and D67). Sleeping inside
    an RCU read-side critical section was never allowed; since mid-2021 the
    preemptible-RCU check prints "Voluntary context switch within RCU
    read-side critical section!" instead of a bare warning. Whether the stock

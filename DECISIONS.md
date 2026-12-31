@@ -1019,8 +1019,8 @@ item 4 states.
    v3.2 `cpu` shows the cycle: three low samples and one at the 100 %
    cap for app06, app08, app09 and app10, bursts for app03 to app05. A
    rep mean keeps the late credit as long as the lump stays under the
-   cap, so app03, app04, app05, app08 and app09 read within 1.1 points
-   of v2 (24.1 to 32.1 against 25 to 33). The cap cut app06 (27.6
+   cap, so app03, app04, app05, app08 and app09 read within 1.7 points
+   of v2 (24.1 to 32.1 against 25 to 33; corrected by D64, this item said 1.1). The cap cut app06 (27.6
    against 33) and app10 (28.9 against 50). (Corrected by D55: this item
    also said that the cycle does not lower the r of v3.2 against
    `/proc/stat` busy time. It does, where that time varies.) The thread
@@ -3700,3 +3700,853 @@ data the containers keep 15 of 15 metrics and the KVM guest 13; `mbw` and `llcoc
 The name, the arguments and the size of the output are the same.
 
 *Effect on the archives:* none. The article and the dissertation do not have this picture.
+
+## D62 - What the archive says about the claims of the article (2026-12-29)
+
+A critical reading of the JSA draft asked for numbers that the archive has and the article did
+not give. `bench/analyze-validity.py` computes them, without a new run. Its answers:
+
+- **Do containers read what bare metal reads?** The article only said that no large difference
+  was found. A test of equivalence asks more: the 90 % interval of the ratio of the medians has to
+  lie within 0.8 to 1.25 (two one-sided tests at 5 %). Of 392 readings, 378 were measured, and 191
+  of them are at least 5 points on bare metal. There, 174 are equivalent, 9 undecided and 8
+  different. The 8 belong to app11, whose misses fall on the host's own counters too. Of the other
+  187 readings, none changes by more than 2 points.
+- **Do the metrics order the loads as their reference?** The article counted every load once per
+  environment, 70 points for seven loads. With the load as the unit, rho is 0.82 for `llcmr` and
+  0.75 (v2.1) and 0.86 (v3.3) for `membw_est`, and in the VM 0.94 to 1.00. The earlier set of 864
+  runs gives 0.90 to 1.00. The intervals are wide, as seven loads allow: 0.35 to 1.00 for `llcmr`,
+  0.37 to 1.00 for `membw_est` under v3.3, and -0.06 to 1.00 under v2.1, which includes zero. They
+  count all ways to draw the loads again. The p-values come from all orders of the loads: the usual
+  approximation gives 0.023 where the exact value is 0.034.
+- **How much of the bandwidth does `membw_est` read?** 5 % of `mbw` for app05 and 1 to 32 % for
+  the others, on bare metal and in the same runs. Both order the loads alike.
+- **What changes in the VM?** `llcmr` reacts in all five victims, `membw_est` in four. `schedlat`
+  and `psi_io` say how the cache and the disk victim suffer. The memory victim loses workers for
+  lack of memory, 20 per run alone and 13 next to the aggressor, which no text said.
+- **Can the order of the runs explain the changes?** The repetitions of a cell follow each other,
+  and a victim alone was measured 4 to 71 hours before its pair. The loads that v2.1 ran twice, 37
+  to 51 hours apart, agree in 180 of 190 readings, and 39 of 40 significant changes next to the
+  aggressor are larger than the change between the two dates. In the VM, an earlier set of the
+  same victims (8 June, six repetitions, 96 GiB per guest, no CPU pinning) ran the pairs three
+  hours after the victims alone, and has the same changes: `llcmr` +3.5 to +33 points and -3 for
+  the disk victim; `membw_est` +3.1 to +5.5 GB/s for the cache and network victims, +0.3 to +0.4
+  for the CPU and disk victims, and -5.1 for the memory victim.
+- **Do the workers that the kernel kills explain what the memory victim reads?** No. The one run
+  next to the aggressor without a kill reads 16.7 GB/s, the median of its group, and the runs alone
+  with 5 or 6 kills instead of 20 read 22.4 and 22.3 against 23.4.
+- **How many tests?** 626, of which 419 are significant and 387 stay so after Bonferroni.
+- **Did the counters of the reference take turns?** No: 1,775,244 readings of `perf stat`, all of
+  them over the whole interval.
+
+**One rule for the reliability levels.** `llcmr` was rank-based with rho 0.66, `membw_est`
+descriptive with 0.81 to 0.94, and `schedlat`, `psp` and `idle_preempt` rank-based without any
+reference. `CLAIM_CLASS` now follows one rule: a metric is rank-based when it has a reference and
+rho is at least 0.6 over the loads, under both variants, in every set that has the reference and
+runs synthetic loads alone. `llcmr` and `membw_est` are; the other three are descriptive. The real
+applications are outside the rule: over the five of them, `membw_est` against the misses of the
+host has rho 0.40 outside the VM, because web-search moves 17 to 19 GB/s by RDT and reads 0.2.
+
+*Effect on the archives:* none. The class column of `cross-deployment.tsv` and the figure of the
+reliability levels change.
+
+## D63 - Neighbors of several kinds, the loss of the victim, and the cost outside bare metal (2026-12-29)
+
+*This entry was written before the runs. Their results are in a later entry.*
+
+D62 shows what the archive cannot say. In the VM, every victim had the same neighbor, so the
+runs do not tell how often a metric changes next to a harmless one. The operations that the
+victims completed there were not kept. And the cost of the profilers was measured three times
+per point, on bare metal only. The first host is gone, so the questions go to the 2x Xeon
+Silver 4514Y host.
+
+**Neighbors (`--stage neighbors`).** The five victims of W5, each alone (`none`) and next to a
+VM that runs only its kernel (`idle`), one that keeps its 16 CPUs busy and hardly uses memory
+(`cpu`), and three that use memory bandwidth (`membw1`, `membw3`, and `app05_membw`, the
+aggressor of W5). Victim and neighbor share the cache and the memory of one socket and no core;
+the profiler of the host's counters and all services run on the other socket. In every round each
+cell runs once, in a new random order; ten rounds in the VM, eight on bare metal without `idle`.
+60 s per run, one sample per second, both variants. New next to W5:
+
+- the log of stress-ng comes back from the guest, so the loss of the victim is measured inside the
+  VM, and all of it next to the neighbor, whose load starts first;
+- RDT counts on the host the traffic and the cache of each VM, a reference for `membw_est` in the
+  VM that does not come from the same events;
+- app07 asks for memory that the guest has.
+
+**Cost (`--stage overhead`).** Four loads (CPU, streaming, disk, and now network), without a
+profiler and with each variant, on bare metal, in Docker and in the VM, 60 s, twelve rounds.
+
+**What will count as what.** Fixed now:
+
+1. The *loss* of a victim next to a neighbor is 1 minus the ratio of its median operations per
+   second to those next to `idle` (on bare metal, to those alone). It is *harmed* when the 95 %
+   bootstrap interval of the loss lies above 5 %, and *unharmed* when it lies below 5 %. Between
+   them nothing is claimed.
+2. A metric *reacts* when its readings differ from those next to `idle` (Mann-Whitney,
+   Benjamini-Hochberg at 5 % over the metrics of a victim, neighbor and variant).
+3. A reaction in a harmed victim is a hit, and one in an unharmed victim a false alarm. `none`
+   against `idle` is a check of the method: nothing should react there.
+4. The question is not whether the complementary metrics react, but whether they tell more than
+   `llcmr`, which IntP already had: hits and false alarms of each metric, and whether the size of
+   its change follows the loss (Spearman's rho over the victims and neighbors).
+5. The cost is the ratio of the throughput with and without the profiler in the same round. The
+   article gives the median and the 95 % interval over the rounds, and the interval is what counts.
+
+A run counts when it has 55 samples and the operations of the victim. One that fails is repeated
+in its round, and nothing else is left out. The script of the analysis is tested on made-up data
+before it reads a run. Fewer than six complete rounds are not used. If the answer is that the
+complementary metrics tell no more than `llcmr`, the article says so.
+
+**What a short test changed before the runs (29 December).** One run of 20 s per kind of cell
+ended without an error, and its data showed four defects of the harness. They are corrected, and
+the criteria above stay as they were:
+
+- *The disk of a guest was in memory.* Its image was in `/tmp`, a tmpfs on this host: the disk
+  victim of the VM ran at full speed while the disk of the host wrote 0 MB. The image now lies in
+  the work directory, on the same filesystem as the files of the other environments (C43), and
+  `run.json` names this filesystem. The archive is not affected: there, the disk of the first host
+  worked during the same runs. The repetition of W5 on this host (15 December) is: its 12 runs of
+  the disk victim in the VM wrote 0 MB, against about 1 GB per sample in the 24 on bare metal and
+  in Docker (`groundtruth.tsv` has 2.2, because that release counted the partition and its disk),
+  so they say nothing about a disk.
+- *The memory victim still lost its workers.* What fills the memory is not the size of the
+  allocations but their number, 65536 per worker: with 2 GB instead of 16 GB the kernel killed 23
+  workers in 25 s, against 7. With the allocations of W5 and `--malloc-max 8192`, the load peaks at
+  16 GB, no worker dies, and the traffic is no smaller (34 against 29 GB/s).
+  W5 has the same limit outside the VM. At 2 GiB for every 1,000 allocations that each worker may
+  keep, the load wants about 129 GiB, and the first host gave it 83 GiB and 8 GiB of swap (C43), so the kernel most
+  likely killed workers there on the host as well, which the archive does not record. The kernel
+  log of 15 December on this host does: on bare metal, a median of 13 per run alone, 7 next to the
+  aggressor on the same socket, and 14 with the aggressor on the other. In the last case the
+  victim keeps its speed, so the kills do not explain the 44 % that it loses in the second.
+- *The cost in Docker had no throughput.* `docker run -d` prints the id of the container, and the
+  log of the load went away with it. The harness now follows the log.
+- *Going on with a campaign started the neighbor of every pair that was done*, which cost its boot
+  and replaced the log of the first one.
+
+**What a review changed before the runs (29 December).** The harness, the comparisons and the
+analysis were reviewed, and the campaign was simulated. What this showed is corrected, again
+without a change of the criteria:
+
+- *The loads of bare metal could use the memory of both sockets.* stress-ng multiplies the size of
+  the cache by the memory nodes that a process may use, so app01 had a buffer of 60 MB for a cache
+  of 30, missed half of its accesses alone, and missed fewer next to the aggressor. The loads now
+  get the node of their CPUs (`INTP_BENCH_MEMS=0`). The runs of 15 December on bare metal and in
+  containers have the larger buffer. In a guest, and on the first host, there is one node.
+- *The guests were not quiet.* Every boot fetched the lists of packages for 10 to 25 s, over the
+  start of the load, and about one guest in thirty started an upgrade
+  (`INTP_BENCH_VM_PACKAGES=0`).
+- *The cost was diluted.* The load ran for 65 s and the profiler for 60 of them. It now runs with
+  the load from the start. On bare metal the harness tells it the cgroup of the load, because the
+  load enters it a moment after its start. A run whose profiler did not work to the end does not
+  count; it would read as a cost of zero.
+- *The harness and the counters of the host ran on any CPU*, and now on the other socket, as this
+  entry says.
+- *A neighbor whose load never started was not noticed.* Such a run does not count, and is
+  repeated.
+- *One failure could end the campaign or pass unnoticed.* A copy out of a guest that fails, a guest
+  that ends only with SIGKILL, and one that stalls no longer stop the harness, and a run that was
+  cut short, which has no `run.json`, runs again. A rehearsal with stand-ins for the VMs, the
+  containers and the loads ends with every run in its place in each of these cases.
+- *The analysis* used cells of three rounds, left out `mbw` and `llcocc` on bare metal, where they
+  are measured, and compared the median second of loads that work in bursts. It now asks for the
+  six rounds of this entry, has every metric that exists in an environment, tests exactly also
+  with ties, compares the traffic of whole runs, and lists what it leaves out. Next to each rho it
+  prints the range that rho takes when no reading changes, which is not centered on 0: the victims
+  that lose most can also be the ones whose readings vary most.
+
+With six rounds, a metric that alone reacts reaches 5 % (q = 0.03) only when none of its runs
+overlaps with the others, so the ten rounds matter. With a spread of 5 % between runs, as the
+cache victim has on this host, a victim without a loss stays undecided in half of the cases even
+with ten.
+
+**What a review of the draft added to the analysis (29 December).** The text of the article was
+written while the runs were going on, and it was reviewed before any run was read. The
+criteria above stay as they are. The script now also prints:
+
+- the count of hits and false alarms with a Bonferroni correction, and with harm from 3 % and from
+  10 %. Benjamini-Hochberg lets a metric react more easily where other metrics react, and these are
+  mostly the harmed pairs, so it can favor hits over false alarms. If the count changes with the
+  other rules, the article says so;
+- what the metrics of waiting and of preemption say in the pairs in which `llcmr` is wrong, which is
+  what question 4 asks, and whether the last check of the article's procedure finds the harmed pairs;
+- the correlation of `membw_est` with the traffic that RDT counts, over the five victims, as in the
+  rest of the article, and within each victim. The pairs of one victim are not independent;
+- the clock of the busy CPUs in each run, the share of the traffic of a VM that goes to the memory
+  of its processor, the readings that are at the end of their scale before a neighbor comes, and
+  the CPU time of the profilers. The VMs are bound to CPUs and not to memory, and outside the VM the
+  profiler runs on the other processor, so its own CPU time costs the load nothing there.
+
+The order is random within an environment. The environments follow each other in blocks of rounds,
+so a difference between two of them is not protected against a slow change of the host.
+
+**Names in the article (29 December, before any run was read).** The article uses the terms of the
+literature for what this entry defines, with the same limits and tests. A pair is a *case*; a harmed
+pair is a *degraded* case, an unharmed one is *not degraded*, and between them it is *inconclusive*.
+A metric that reacts *responds*; a hit is a *true positive*, and a false alarm a *false positive*. The
+loss is the *throughput loss*, a loaded neighbor a *colocated workload*, and the stage `neighbors` the
+*second colocation set*. `bench/analyze-neighbors.py` prints these names since the same day.
+
+## D64 - A script for every number of the article (2026-12-29)
+
+Section 5.5 of the JSA article said that scripted analyses produce all results except one count.
+A check of the article and its supplement looked for the command that prints each
+measured number, about 940 in all. 50 had none, 11 differed from what the script prints, and
+three errors were behind them:
+
+- *The MB of stress-ng has 2^20 bytes.* A round of STREAM reads 12 bytes per floating-point
+  operation, and the log lines give 1.048576 between the two. `mbw` counts 10^9. Table S4 divided
+  one by the other, so its ratios were 5 % too high: v3.2 reads 0.96 of the reference on app04 and
+  1.06 on app05, not 1.00 and 1.13. In Section 7.4 the rate is 129 to 133 GB/s, not 123 to 127.
+- *The earlier reference sets also have runs of the wrong target* (C42): 2 of the 250 and 16 of the
+  864. `provenance/excluded-runs.tsv` lists them now. The lowest ratio of `cpu` to the host's own
+  count is 0.93 in the 250 runs, not 0.90, so the largest deviation in both sets is 9 %, not 10 %.
+  No correlation and no interval changes at two decimals.
+- *in-memory-analytics (app21) starts again about every 15 s.* The supplement said that no workload
+  does. Single samples of its `llcocc` are low, and the medians that the article uses are not.
+
+The numbers without a script now have one, in the script that prints their neighbors, and the
+readings of the second host that the article quotes are in `bench/cause-tests/readings/`. What is
+still made by hand is the class count inside the VM.
+
+A second check compared each of these scripts with the article. The numbers stand, and some
+sentences needed more care: which loads a range covers, and whether a value is a mean or a median.
+One unit was not exact. `perf stat` reads the counters of the host every 1.003 to 1.006 s, and its
+counts were taken as counts per second. The misses of the streaming load are 84.3 to 86.4 GB/s, not
+84.7 to 86.7, and `membw_est` in the VM is 0.84 to 0.99 of them, not 0.83 to 0.98.
+
+On the same day, the detailed list of the corrections, their effect on the conference paper (with the
+two tables that were S4 and S5) and the list of releases moved from the supplement of the article to
+[docs/ARTICLE-CORRECTIONS.md](docs/ARTICLE-CORRECTIONS.md). The supplement keeps the table and one
+paragraph per subject, and Section S8 there is now S7.
+
+## D65 - Does the release of the profiler change its cost? (2026-12-29)
+
+*This entry was written before the runs. Their results are in a later entry.*
+
+The cost of the profilers was measured in June on the first host, with the v2.1 of v0.2.0 and a
+v3.3 built from commit 607e868. This v3.3 differs from that of v0.2.0 in one line of code, a wake-up
+at every cache sample (D11). D63 takes the cost with the variants of v0.3.2 on the 2x Xeon Silver
+4514Y host. Between the two, the processor, the kernel, the profilers and the way of measuring
+changed: in June, `perf stat` ran in every arm, the profiler covered 90 of the 100 s of the load,
+load and profiler shared the one socket, and there was no network load. The first host is gone. What can
+still be measured is the part of the profilers: the programs of June and those of today on the same host.
+
+What changed in the profilers since then:
+
+- v3.3 counts the cache events instead of sampling them, with up to four counters per CPU instead of
+  two, takes the CPU time from another tracepoint, follows more steps of a block request, and
+  counts the packets of the loopback interface;
+- v2.1 reads the scheduling delay and the preemptions of every thread of the load in each sample, where
+  that of June read one thread per process;
+- both look at the RDT group in every sample instead of every fifth.
+
+**Design.** Bare metal, the four loads of D63, 60 s each. In every round each load runs five times,
+in a new random order: without a profiler, and with v2.1 and v3.3 of today and of June
+(`--overhead-release June=CHECKOUT`). Twelve rounds, one sample per second, the CPUs and the memory
+of D63. All four are built with the same compiler. A short run checks first that
+the profilers of June still load on this kernel and read something: `cpu` of the CPU load, `mbw` of the
+streaming load, `blk` of the disk load, and `netp` or `nets` of the network load.
+
+**What will count as what.** The *difference* is the cost of v0.3.2 minus the cost of the June program in the same
+round, in percentage points of the throughput without a profiler, for each variant and load: the median
+over the rounds and its 95 % bootstrap interval.
+
+1. The two programs have *the same cost* when the whole interval lies within 1 point of zero.
+2. They have *another cost* when the interval leaves out zero and does not lie within 1 point of it.
+3. Otherwise nothing is claimed. This is likely for the disk load, whose throughput changes most from
+   run to run.
+
+There are eight comparisons, so an interval may leave out zero by chance (0.4 of them on average).
+Fewer than six complete rounds are not used.
+
+**Limits.** The runs tell whether the programs matter. They do not separate the processor, the kernel and
+the way of measuring, and they do not cover Docker or the VM. Every process of the four loads has one
+thread, so they do not say what reading every thread costs in a load with many. The v3.3 of June samples,
+and the kernel lowers its limit of samples per second by itself when the interrupts take long, which
+changes what this program does. The queue writes the limit down every minute and puts it back at the end,
+and the entry with the results says how far it fell.
+
+## D66 - Runs without a target in the reference set of 250 runs (2026-12-29)
+
+In 75 of the 250 runs of 3 June 2026 (`dev-runs/container-solo-5cls-r2`), v2.1 measured the whole
+system: the harness of that day gave it no target in Docker, Podman and k3s, and the first line of its
+output says `scope=system-wide`. Its `cpu` came from `/proc/stat`, the source of the reference itself,
+and its `llcmr` from the cache events of CPU 0. The JSA article used this set as evidence that `cpu`
+and `llcmr` of a container are right, which these runs cannot show. The v3.3 of the same set always
+had a cgroup.
+
+- `provenance/excluded-runs.tsv` lists the 75 runs under a new rule, `target-system-wide`, and
+  `bench/check-excluded-runs.py` checks the rule against the data. In the other eight sets that the
+  article uses, no run matches it.
+- *What changes.* `cpu` against the host: 88 combinations instead of 100, with the same range of 0.91
+  to 1.02. `llcmr` of v2.1 in this set: Spearman's rho over the five loads is 0.90 (0.11 to 1.00) instead
+  of 0.70 (-0.87 to 1.00), so the range over the two earlier sets is 0.82 to 0.94 instead of 0.70 to
+  0.94. The 90th percentile of the variation between the runs of a combination is 0.083 instead of
+  0.087. Figure 2 has 12 points less. No reliability level changes.
+- *Two other points of the archive that the article did not say.* CloudSuite and DeathStarBench ran in
+  Docker Compose in the runs labeled bare metal too (`notes=compose_on_host` in `run.json`), so for them
+  the two labels stand for one configuration. And `blk` of v2.1 in the VM is the busy time of the disks
+  only for the synthetic loads; for the applications it comes from the `io.stat` of their cgroup.
+
+The first study has the same kind of runs in its HiBench part, on purpose: `run-hibench-subset.sh` gives
+no variant a target. The paper says that they attach to the driver process.
+[docs/ARTICLE-CORRECTIONS.md](docs/ARTICLE-CORRECTIONS.md), part 2, now says what these runs measured and
+what the idle host and the duration of the jobs add to them.
+
+## D67 - What a review of the dissertation found in the first study (2026-12-29)
+
+The dissertation was checked against the public data, the code and the cited sources. Most of what the
+check found is about its text. The points below are about the SBAC-PAD paper or this repository.
+`bench/analyze-first-study.py` prints the numbers, from the archive of v0.1.0 and, for item 4, from the
+package of May 2026 (10.5281/zenodo.25722566). No published value changes.
+
+1. *Agreement.* r between v2 and v3.2 is 0.91 over the 119 means of the loads alone, and 0.90 to 1.00 for
+   each metric alone. In 52 of the means both variants read almost zero, because a load uses only some of
+   the resources. Without them, r is 0.85.
+2. *`cpu` of v0.2 in the two loads over loopback* is 13.2 and 8.4 %. stress-ng reports 46.7 and 41.5 % for
+   its own workers in these runs, and the host is 45 and 39 % busy. So a probe for each packet, which slows
+   the load, explains only a part of the distance to v2 (62.5 and 63.0 %). The rest is CPU time that v0.2
+   does not record. The cause is not known.
+3. *Context switches.* The paper says that `vmstat` on the same runs confirms the count of v3.2. The
+   overhead runs have no `vmstat` file. Only the auxiliary runs have one, and their loads are others (48
+   CPU-bound, 48 streaming or 4 disk workers). The overhead runs have a second event of `perf stat`,
+   `context-switches`, which the eBPF program does not hide: 26, 30 and 4 % more switches under v3.2, and
+   31, 25 and 1 % under v2, which loads nothing into the kernel.
+4. *HiBench jobs that failed.* In the runs of May 9 to 12, before the study, terasort, wordcount and kmeans
+   failed in every run of v1.1, v2, v3 and v3.1, which are 1,008 of 2,016 runs. The first two had no input,
+   and the third ran out of memory. The harness of that week wrote `"status":"ok"` for them. Since May 17 it
+   writes `spark_failed` and repeats the run, and no run of the paper failed. Two figures of the
+   dissertation read the means of these runs, and their captions say so. The description of the package
+   says it too, since December 29.
+5. *The seconds before a HiBench job.* The harness starts the profiler 15 s before each job. These samples
+   are 35 to 37 % of all, `cpu` is almost 0 in them, and the means of the paper include them: under v2,
+   `cpu` of HiBench alone is 19.2 %, and 32.9 % after the start of the job. The agreement does not depend
+   on them: r between v2 and v3.2 is 0.98 with them and 0.97 without.
+6. *Kernels.* The errors of the kernel under the SystemTap scripts that create counters in a probe (v0.1 and
+   the first v1) are recorded for 6.8 only, and no log is kept. On 5.15, v0 does not compile (D58). v2
+   needs 4.14 for `llcocc`: `resctrl` came with 4.10, but its monitoring groups with 4.14. v1.1 needs the
+   headers of the kernel but not its debug symbols, because it has no probe on a function of the kernel. It
+   ran without them in D58. v3.1 measures the whole host in every metric but `mbw` and `llcocc`.
+
+*What changed here.* The script and its tests, part 2 of
+[docs/ARTICLE-CORRECTIONS.md](docs/ARTICLE-CORRECTIONS.md), the README of the exploratory runs, the notes of
+v0.2, and what each variant needs in `README.md`, `VERSIONS.md`, `docs/HARDWARE-COMPATIBILITY.md`,
+`docs/PORTABILITY-ROADMAP.md`, `docs/VARIANT-COMPARISON.md` and the notes of v2 and v2.1.
+
+## D68 - The rule of the reliability levels counts the real applications (2026-12-30)
+
+*This entry was written before any run of D63 was read.*
+
+D62 gave the levels one rule and left the real applications out of it: a metric was rank-based
+when rho was at least 0.6 over the loads, under both variants, in every set that has the
+reference and runs synthetic loads alone. Only `membw_est` gained from this exception. Over the
+five real applications it has rho 0.40 against the misses of the host (exact p 0.52) and 0.26
+against `mbw`, where v3.3 measured it, and over the seven synthetic loads of the
+cross-environment set the interval of v2.1 reaches below zero (0.75, -0.06 to 1.00, exact p
+0.066). A second review of the article pointed at the exception.
+
+**The rule without the exception.** A metric is rank-based when rho is at least 0.6 over the
+loads, under both variants, in every set that has the reference and in which the loads run
+alone. `llcmr` stays rank-based: over the real applications it has rho 0.70 under both variants
+on the host and 0.97 in the VM (`bench/analyze-validity.py --only rank`). `membw_est` is
+descriptive again, as before D62.
+
+The threshold stays where it is. With five to seven loads few correlations are significant:
+`llcmr` itself is not over the five real applications on the host (exact p 0.23). The article
+says that the intervals are wide. A test of significance would be a second change of the rule
+after the data.
+
+**The two references of `membw_est` give the same rho.** The misses of the host and `mbw` of the
+cgroup put the seven loads of the cross-environment set in the same order under each variant,
+so 0.75 and 0.86 come out against both. The two are computed apart.
+
+**What the runs of D63 will be asked.** They have the first reference for `membw_est` in a VM
+that does not come from the same events: the traffic that RDT counts on the host for each VM.
+The comparison is the one of the rule, rho over the five victims under each variant, with 0.6
+as the limit. The article reports it whatever it says. Whether `membw_est` is rank-based inside
+the VM alone is looked at again with this result; five synthetic loads are the same kind of
+support that the real applications contradicted on the host.
+
+*Effect on the archives:* none. The class column of `cross-deployment.tsv` and the figure of
+the reliability levels change: every complementary metric is descriptive.
+
+## D69 - Does `cpu` of a cgroup count a second active cgroup? (2026-12-30)
+
+*This entry was written before any run of D63 was read.*
+
+Every reference of the article counts the whole host. In the 88 comparisons of `cpu` with the busy
+share of the host, the load runs alone, and there a profiler that measured the whole system would
+agree as well. A second review of the article asked whether the attribution to a cgroup was ever
+tested with two active cgroups.
+
+**What the archive has.** The colocation set runs five victims, each in its cgroup, alone and next to
+the aggressor in another cgroup, on bare metal and in Docker, under both variants: 20 combinations.
+The busy share of the host and `cpu` of the victim are shares of the same 48 CPUs. Next to the
+aggressor the host is busier by what the aggressor uses. A reading of the whole system rises as much,
+and a reading of the cgroup of the victim does not.
+
+**The rule.** `cpu` counts its own cgroup when, from the victim alone to the victim next to the other
+workload, the median reading rises by less than half of what the median busy share of the host does.
+Where the host rises by less than 5 points the case is not tested, because the other workload uses too
+little CPU time to tell the two readings apart.
+
+**On the archive** (`bench/analyze-validity.py --only attribution`): 20 of 20. The busy share of the
+host rises by 18.2 to 26.4 points, and `cpu` of the victim changes by -7.5 to +2.0. These numbers were
+seen before the rule was written; the rule goes to the new runs as it is.
+
+**What the runs of D63 will be asked.** On bare metal, each victim runs alone and next to four
+workloads in another cgroup. The same rule is applied to them (`bench/analyze-neighbors.py --only
+attribution`), and the article reports the count whatever it is. The workloads with one and three
+workers keep few of the 64 CPUs busy and may come out as not tested. In the VM the question is not
+asked: a guest does not see the CPU time of the host.
+
+**What this does not show.** `cpu` is the only metric with a reference of the same quantity. For the
+other metrics the host counts no event per cgroup, so their attribution with a second active cgroup
+is not tested here.
+
+*Effect on the archives:* none. Both scripts have a new part, `attribution`, with tests.
+
+## D70 - The cost of the profilers next to a second active cgroup (2026-12-31)
+
+*This entry was written before the runs. Their results are in a later entry. The runs of D63 and D65
+had ended, and their results had been read.*
+
+D63 measures the cost of the profilers with the load alone on its CPUs. Both variants count the cache
+events of the target with counters in cgroup mode, a group on every CPU, and the kernel takes such
+counters off and puts them on again whenever a CPU goes from a task of one cgroup to a task of another.
+v3.3 also runs its programs at every switch. A load that has its CPUs to itself causes few switches
+between cgroups, so the runs of D63 hardly have this work. The article names it as a limit, and a review
+asked for the cost in a container and in a VM with a second active cgroup.
+
+**Design.** The four loads of D63 on the 2x Xeon Silver 4514Y host, 60 s each, one sample per second,
+with the CPUs, the memory and the binaries of D63. In every round each load runs three times, in a new
+random order: without a profiler, with v2.1 and with v3.3. In every run, those without a profiler
+included, a second cgroup runs the CPU-bound neighbor of D63 (`--cpu 16 --cpu-method matrixprod`). It
+starts 3 s before the measured load and works until that load is over (`--overhead-second`). Two places:
+
+1. *shared*: the second cgroup has the CPUs of the measured load. In Docker it is a second container on
+   the same CPU set. In the VM it is a second cgroup of the same guest, because the profiler of a guest
+   sees only the cgroups of its own kernel. The two loads compete for the CPUs, so the measured load
+   completes less in every arm; the cost is what the profiler takes away from that.
+2. *apart*: the second container has the other eight cores of the same processor. Docker only: a guest
+   has no CPUs apart from those of its load.
+
+Six rounds of each place first, then up to twelve of each, as the blocks of D63.
+
+**What will count as what.**
+
+1. The cost is the ratio of the throughput of the load with and without the profiler in the same round,
+   as in D63, with the second cgroup active in both. The article gives the median over the rounds and
+   its 95 % bootstrap interval, and the interval is what counts.
+2. The question is whether the cost next to a second active cgroup differs from the cost of the same
+   load alone, which D63 measured on the same host. It *differs* when the 95 % bootstrap interval of the
+   difference of the two medians leaves out zero. The two sets have no rounds in common, so each is
+   resampled by itself. The article reports both costs and the difference for each load, environment
+   and variant, whatever the result.
+3. A run counts by the rules of D63, and only if the load of the second cgroup worked from before the
+   start of the measured load until its end (`second.tsv` of the run).
+4. Nothing in D63 changes. Fewer than six complete rounds of a place are not used. If this set does not
+   run, the article keeps the limit that it states.
+
+There are 16 comparisons for the first place and 8 for the second, so an interval may leave out zero by
+chance (0.8 and 0.4 of them on average).
+
+**Limits.** The cost of the load alone was measured a day earlier and not in the same rounds, so a
+change of the host between the two days would look like a difference; the queue writes down the state
+of the host as that of D63 did. The second cgroup runs one kind of load, CPU-bound with 16 workers. A
+load whose tasks sleep and wake often makes a CPU switch between cgroups more often. In the shared
+place the measured load gets only a part of the CPU time, and the cost is relative to its throughput in
+that state. Bare metal is not in this set.
+
+**Added on 31 December, while the runs were under way and before any run of the set was read.** In the
+shared place, the work that the counters cause at a switch between the two cgroups may fall on the
+load of the second cgroup as well, and the cost above does not have it. Each run records what that
+load completes (`second.tsv`), so `bench/analyze-neighbors.py` now also gives what the second load
+loses next to each variant, against the run of the same round without a profiler: the median over the
+rounds and its 95 % bootstrap interval. It is a description without a criterion, and nothing above
+changes. The second load runs from 3 s before the measured one until that one is over, in every arm
+alike, so its throughput is of a slightly longer time than that of the measured load.
+
+*Effect on the archives:* none. The harness has a new option, `--overhead-second`, with tests.
+
+## D71 - What `blk` of v3.3 reads for the disk load in a guest (2026-12-31)
+
+*This entry was written after the runs of D63 were read, and before the test at its end was run. The
+result of that test is in a later entry.*
+
+**What the runs of D63 show.** The disk victim writes its files through the page cache (`--hdd 8
+--hdd-bytes 4G --hdd-write-size 1M`). In the guest, v2.1 reads at least 90 % in every sample of its 60
+runs, with a median of 99. v3.3 reads at least 90 % or at most 5 %, and hardly anything between.
+Alone, 22 to 27 of the 59 samples of a run are at 90 % or more and 31 to 35 at 5 % or less; next to
+the aggressor of W5, 42 to 47 and 11 to 15. The median of a run is therefore 0 or 100: 0 in every run
+alone, next to the idle VM and next to the CPU load, 100 in every run next to the aggressor, and one
+or the other next to the two smaller memory loads. The count of D63 has this as the one response of
+`blk` in a case without degradation. On bare metal, v3.3 reads at least 90 % in every sample of its 40
+runs, and so does v2.1, except in some samples next to the aggressor.
+
+**The load itself stops.** In the guest, `cpu` of the cgroup is 0 in 25 to 35 of the 59 samples of
+a run alone under v2.1, and in 30 to 35 under v3.3: the load works for about 2 s and then does nothing
+for 2 to 3 s, at most 5. Under v3.3, `blk` is at most 5 % in 327 of the 590 samples of the ten runs
+alone, and `cpu` is 0 in 316 of these. The medians of `psi_io` and `membw_est` over these samples are
+0 too, so the load does not wait there in a state that the kernel counts as waiting for I/O. Over the
+samples with `blk` at 90 % or more, the median of `psi_io` is 26 %. Next to the aggressor the pauses are
+shorter and fewer (8 to 18 samples). On bare metal the load waits for I/O in almost every sample
+(`psi_io` 92 %). The pauses are in the runs of both variants, so they belong to the load in a guest and
+not to a profiler.
+
+**What the two readings are in a guest.** They are not the same quantity, and each variant says so in
+a note of the run. v2.1 finds no `io.stat` in the cgroup and reads the time in which the disk of the
+guest has a request that has not ended, of the whole guest (`blk=diskstats`). v3.3 adds the service
+time of the requests of the cgroup, each in the sample in which it ends (D25), and without an io
+controller it takes as those of the cgroup the requests that its tasks send themselves. A request
+that takes several seconds counts in no sample before its end, and a sample in which many end reads
+100 %.
+
+**The io controller is not the reason.** `INTP_BENCH_GUEST_IO=1` gives the cgroup of the load the io
+controller, and v3.3 then also has the requests that the kernel sends later for the pages that the
+load wrote. Two runs of 60 s with it and two without, on the same host on 31 December: 27 and 30 of
+the 59 samples at 90 % or more with the controller, 25 and 25 without. The readings alternate in the
+same way, so the campaigns stay as they ran, without the controller.
+
+**What is still open** is what holds the load in the pauses. The disk of a guest is a file of the
+host, written through the page cache of the host, and the host writes to its disk all the time: in all
+but one of the 1053 intervals of the twenty runs alone, at a median of 977 MB/s. A journal of the
+guest that waits for the host to put this file on the disk would stop every task that writes, in a
+sleep that is not counted as waiting for I/O, while the request of the journal keeps the disk of the
+guest busy. This would give all three readings, but it was not measured. A first guess, the io
+controller, was wrong.
+
+**The test** (`bench/cause-tests/guest-disk-pauses.sh`). Three runs of 60 s of the disk victim alone
+in a guest under v3.3, through the harness, after the queue of D70: as in D63; with the file system of
+the guest mounted with `barrier=0`, so the journal asks for no flush; and with the io controller. Next
+to each run, once per second: in the guest, the counters of its disk (requests that ended, requests on
+their way, flushes and their time), the CPU time and the I/O pressure of the cgroup, and the kernel
+stack of each task of the load and of the thread of the journal; on the host, the system call and the
+kernel stack of each thread of the process of the VM.
+
+**What will count as what.** Fixed now, and in `bench/analyze-cause-tests.py` before the runs:
+
+1. The pauses come from *requests held below the guest* when, in the seconds of the first run in which
+   the cgroup uses less than 5 % of one CPU, the disk of the guest ends no write although requests are
+   on their way (the medians over those seconds).
+2. The *flush of the journal* is what holds them when, in those seconds, more than half of the samples
+   of the tasks of the load have the journal in their stack, a thread of the VM process waits in a call
+   that puts the file on the disk in more than half of the seconds, and the run with `barrier=0` has
+   less than a third of the share of such seconds that the first run has.
+3. If writes end in those seconds, or the pauses stay without flushes, the article keeps the
+   description of the two readings and says that the reason of the pauses was not found.
+
+Whatever the result, the counts of D63 do not change: `blk` of v3.3 keeps its one response in a case
+without degradation, and the article explains it.
+
+*Effect on the archives:* none.
+
+## D72 - What the runs of D63 and D65 say (2026-12-31)
+
+*The criteria of D63, D65 and D69 were fixed before the runs, and none was changed after the runs were
+read.*
+
+**What ran.** On the 2x Xeon Silver 4514Y host, from 29 to 31 December 2026, with the profilers of
+v0.3.2 and the queues of `bench/second-host/` (`run-rounds.sh`, and `run-release-rounds.sh` for the
+test of D65): 1000 runs of the neighbors (600 in the VM in ten rounds, 400 on bare metal in eight),
+432 of the cost in twelve rounds, and 240 of the test of D65 in twelve rounds. Every run counted at
+its first attempt, so none was repeated and none is left out. `bench/analyze-neighbors.py` prints all
+that follows, with the names of the article (D63).
+
+**The loss of the victims.** In the VM, 17 of the 40 cases are degraded, 18 are not degraded, and 5
+are inconclusive. The cache, memory and network victims lose throughput next to the three memory
+loads, and more next to the load that uses more bandwidth: up to 57, 46 and 34 % next to the
+aggressor of W5. The disk victim loses 5 to 9 % next to that aggressor only, the CPU victim loses less
+than 1 % in every case, and the CPU load degrades no victim. On bare metal, 17 cases are degraded, 17
+are not, and 6 are inconclusive; 34 of the 40 cases have there the result that they have in the VM.
+
+**The check of the method.** Each victim alone against the same victim next to the idle VM: of the 36
+readings that vary between runs, one responds, `membw_est` of the cache victim under v3.3. By chance
+alone, one such response comes in about one experiment in four.
+
+**What the metrics tell.** In the VM, over the two variants, of 17 degraded cases and of 18 cases
+that are not degraded:
+
+| metric | true positives | false positives |
+| --- | --- | --- |
+| `llcmr` | 13 | 8 |
+| `membw_est` | 17 | 10 |
+| `psp` | 14 | 3 |
+| `schedlat` | 5 | 0 |
+| `cpu` | 4 | 1 |
+| `psi_io` | 1 | 1 |
+| `steal` | 1 | 0 |
+| `blk` | 0 | 1 |
+| `idle_preempt` (v3.3 only, of 8 and of 9) | 5 | 3 |
+
+`netp`, `nets`, `psi_mem` and `schedthr` respond in no case. The response of `blk` is that of D71.
+
+The question of D63 was whether the complementary metrics tell more than `llcmr`. `llcmr` does not
+match the loss in 12 cases: 8 false positives, and 4 degraded cases without a response. A metric of
+waiting, of preemption or of control (`schedlat`, `psi_mem`, `psi_io`, `schedthr`, `steal`, `psp`,
+`idle_preempt`) responds in 1 of the 8 and in all 4, so these metrics are right in 11 of the 12. `psp`
+has one true positive more than `llcmr` and fewer than half of its false positives. `schedlat` has no
+false positive and misses most degraded cases. `membw_est` responds in every degraded case and in
+more than half of the others: like `llcmr`, it tells that a neighbor uses the memory, not that the
+victim loses. The size of the change follows the loss for `llcmr`, `membw_est` and `psp` under both
+variants, and for `schedlat` under v3.3 only (rho of 0.51 to 0.92, above what it is when no reading
+changes). With a Bonferroni correction, and with degradation from 10 % instead of 5 %, the comparison
+is the same. With 3 %, `psp` has no false positive, because the memory victim next to the CPU load,
+which loses 3 to 4 %, is then no longer a case that is not degraded.
+
+On bare metal, `mbw` responds in 14 of the 17 degraded cases and in none of the 17 that are not
+degraded, and `schedlat` in 8 and in none. `llcocc` responds in 16 and in 13, so it does not tell them
+apart, `llcmr` in 13 and 7, `membw_est` in 15 and 7, and `psp` in 12 and 9.
+
+**`membw_est` against RDT.** RDT counts on the host the traffic of each VM. Over the five victims,
+the rank correlation of the estimate with it is 1.00 under both variants, and within each victim,
+over its six configurations, 0.77 to 1.00. The estimate is 45 to 64 % of the traffic for the memory
+and the network victim and for the cache victim next to the memory loads, 20 to 24 % for the disk
+victim, and 1 to 111 % where a VM has almost no traffic. Its level stays descriptive (D68).
+
+**The changes of the first host.** Of the 31 significant changes of the victims in the VM in the
+archive (Table 9 of the article), 24 have the same sign here next to the same aggressor. Five of the
+other seven are of the memory victim, which keeps fewer allocations on this host (D63), and two are
+`llcmr` of the disk victim.
+
+**`cpu` with a second active cgroup (D69).** On bare metal, `cpu` counts its own cgroup in the 20
+cases that the rule tests, those next to the CPU load and next to the aggressor: the busy share of
+the host rises by 12.8 to 25.1 points, and `cpu` of the victim changes by -5.5 to 0.0. The 20 cases
+next to the loads with one and three workers are not tested, as D69 expected.
+
+**The cost.** Median over the twelve rounds and its 95 % interval, in % of the throughput without a
+profiler:
+
+| environment | variant | CPU | streaming | disk | network |
+| --- | --- | --- | --- | --- | --- |
+| bare metal | v2.1 | 0.0 [-0.6, 0.6] | 0.0 [-0.1, 0.2] | 0.4 [-4.0, 7.1] | -6.8 [-7.9, -4.5] |
+| bare metal | v3.3 | -0.1 [-0.7, 1.0] | 0.1 [-0.1, 0.2] | 3.3 [0.4, 5.0] | -0.9 [-1.6, 0.5] |
+| Docker | v2.1 | -0.2 [-1.3, 0.6] | -0.1 [-0.1, 0.1] | 2.8 [-0.4, 6.4] | -8.5 [-9.3, -7.5] |
+| Docker | v3.3 | -0.1 [-0.7, 0.9] | 0.0 [-0.1, 0.0] | 4.0 [-0.3, 5.5] | -1.4 [-2.1, -0.6] |
+| VM | v2.1 | 0.4 [0.0, 0.8] | 0.2 [0.1, 0.3] | -0.2 [-0.5, 0.2] | -0.7 [-1.6, 0.1] |
+| VM | v3.3 | 0.9 [0.2, 4.2] | 0.2 [0.0, 0.2] | 0.0 [-0.2, 0.4] | 14.2 [13.2, 15.4] |
+
+On the CPU and the streaming load, the median is below 1 % everywhere. On the network load the cost
+depends on the variant and on the environment: next to v2.1 the load completes 6.8 and 8.5 % more on
+bare metal and in Docker, and v3.3 costs 14.2 % in the VM, where the profiler has the CPUs of the
+load. Outside the VM the profiler runs on the other processor, with 1.0 to 1.8 % of one CPU.
+
+**The release of the profiler (D65).** The cost of v0.3.2 minus that of the program of June in the
+same round, in points, on bare metal:
+
+| variant | CPU | streaming | disk | network |
+| --- | --- | --- | --- | --- |
+| v2.1 | 0.0 [-0.6, 0.6], the same cost | 0.0 [-0.1, 0.1], the same cost | 0.4 [-1.1, 1.4], inconclusive | -2.1 [-3.4, 0.9], inconclusive |
+| v3.3 | -0.3 [-0.5, 0.6], the same cost | -0.3 [-0.4, -0.2], the same cost | 3.9 [0.5, 5.8], another cost | 4.7 [3.8, 5.5], another cost |
+
+The limit of samples per second of the kernel was 31,000 in each of the 254 readings of the queue, so
+the kernel did not lower it for the v3.3 of June. The runs do not separate the processor, the kernel
+and the way of measuring, which also differ from those of June (D65).
+
+**What the criteria did not foresee.** Four readings are at the end of their scale already in the
+baseline and cannot rise: `cpu` of the CPU and of the network victim, `nets` of the network victim,
+and `blk` of the disk victim under v2.1. The CPUs of the disk victim are busy for short times only,
+so the clock of its runs is not known as well as that of the others (2.55 to 2.70 GHz, against 2.60
+to 2.63). The cost of the profilers with a second active cgroup was not in these runs; D70 measures
+it.
+
+**In the article:** Section 6.3.3 with Figure 5 and Table 10, Section 6.4.1 with Figure 6, and
+Section S8 of the supplement with Tables S7 to S11.
+
+*Effect on the archives:* none. The runs are a data file of the release that follows.
+
+## D73 - A control for D70: the network load alone on the day of its runs (2026-12-31)
+
+*This entry was written after the runs of D70 were read and before the control ran. The results of
+both are in the next entry.*
+
+The runs of D70 ended, and `bench/analyze-neighbors.py --only second` compares them with the cost of
+the load alone, which D63 measured on 30 December. Six of the 24 comparisons differ, and four of the
+six are of the network load in Docker. Next to the second cgroup its cost is 8.9 and 8.5 points above
+that of the load alone under v2.1, on the CPUs of the load and on other cores, and 5.1 and 5.0 points
+above it under v3.3. Alone, the network load completed more with a profiler than without one (D72);
+next to the second cgroup it does not. D70 names the day as a limit of these comparisons: a change of
+the host between the two days would look like a difference. This control measures the cost of the
+network load alone in Docker on the day of D70, on the same boot of the host and after its queue.
+
+**Design.** Six rounds of the network load in Docker, with no second cgroup. In each round the load
+runs three times, in a new random order: without a profiler, with v2.1 and with v3.3, 60 s each, one
+sample per second, with the harness, the CPUs, the image and the settings of the queue of D70
+(`--stage overhead --env container --workloads ref_net --reps 6`, seed 73).
+
+**What will count as what.** For each variant and each place of the second cgroup, with the test of
+D70, the 95 % bootstrap interval of the difference of two medians, each set resampled by itself:
+
+1. *The day* explains a comparison of D70 when the cost of the load alone in the control differs from
+   its cost in D63, and the cost next to the second cgroup does not differ from the cost alone in the
+   control.
+2. *The second cgroup* explains it when the cost alone in the control does not differ from that in
+   D63, and the cost next to the second cgroup differs from the cost alone in the control.
+3. In every other case the two are not separated, and the article says so.
+
+The verdicts of D70 stay as they are, against the runs of D63. The control says only how the article
+reads the four of the network load in Docker. A run counts by the rules of D63, and fewer than six
+complete rounds are not used.
+
+**Limits.** The control comes after the runs of D70 and not in their rounds. It has the network load
+only, while a round of D63 and of D70 has the four loads. It says nothing about the VM, where one
+comparison of the network load differs as well, nor about the disk load, where one differs.
+
+*Effect on the archives:* none.
+
+## D74 - What the runs of D70 and the control of D73 say (2026-12-31)
+
+*The criteria of D70 and the rule of D73 were fixed before their runs, and none was changed after the
+runs were read. One reading of this entry was defined after the runs of D70 were read, and it is
+marked as such.*
+
+**What ran.** On the 2x Xeon Silver 4514Y host, on 31 December 2026, with the profilers of v0.3.2 and
+the queue `bench/second-host/run-second-cgroup-rounds.sh`: 432 runs in twelve rounds, 288 with the
+second cgroup on the CPUs of the measured load (Docker and the VM) and 144 with it on the other eight
+cores of the same processor (Docker). Every run counted at its first attempt, so none was repeated
+and none is left out. In every run the load of the second cgroup worked from before the start of the
+measured load until its end. After the queue and the test of D71, on the same boot of the host, the
+control of D73: 18 runs in six rounds, and all of them count. `bench/analyze-neighbors.py --only
+second` prints what follows, and the control with `--second-control`.
+
+**The cost next to a second active cgroup.** Median over the twelve rounds and its 95 % interval, in
+% of the throughput without a profiler in the same round, and the difference from the cost of the
+same load alone (D72), in points:
+
+| second cgroup | environment | variant | | CPU | streaming | disk | network |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| on the CPUs of the load | Docker | v2.1 | cost | 0.1 [0.1, 0.1] | -1.3 [-2.8, 3.0] | -2.3 [-3.1, 2.5] | 0.4 [0.3, 0.8] |
+| on the CPUs of the load | Docker | v2.1 | difference | +0.3 [-0.5, +1.4] | -1.2 [-2.8, +3.1] | -5.1 [-8.9, +0.1] | +8.9 [+7.9, +9.8], differs |
+| on the CPUs of the load | Docker | v3.3 | cost | 0.2 [0.1, 0.2] | 0.3 [-0.6, 2.4] | -1.7 [-2.8, 2.2] | 3.7 [3.3, 4.3] |
+| on the CPUs of the load | Docker | v3.3 | difference | +0.3 [-0.7, +0.8] | +0.3 [-0.6, +2.5] | -5.7 [-7.7, -0.1], differs | +5.1 [+4.2, +6.0], differs |
+| on the CPUs of the load | VM | v2.1 | cost | 0.1 [-0.3, 0.8] | 0.4 [0.1, 0.6] | 0.0 [-0.5, 0.2] | 1.7 [-3.5, 3.3] |
+| on the CPUs of the load | VM | v2.1 | difference | -0.2 [-0.9, +0.7] | +0.1 [-0.1, +0.3] | +0.2 [-0.4, +0.6] | +2.4 [-3.1, +4.3] |
+| on the CPUs of the load | VM | v3.3 | cost | 0.5 [0.2, 1.1] | 0.2 [0.1, 0.3] | -0.1 [-0.5, 0.1] | 9.3 [3.5, 13.3] |
+| on the CPUs of the load | VM | v3.3 | difference | -0.4 [-3.7, +0.5] | +0.1 [-0.1, +0.2] | -0.1 [-0.7, +0.2] | -4.9 [-11.0, -0.8], differs |
+| on other cores | Docker | v2.1 | cost | 0.0 [-0.3, 0.2] | 0.0 [0.0, 0.1] | 0.7 [-0.8, 2.9] | 0.0 [-0.4, 0.5] |
+| on other cores | Docker | v2.1 | difference | +0.2 [-0.7, +1.4] | +0.1 [-0.1, +0.2] | -2.1 [-6.1, +1.6] | +8.5 [+7.5, +9.4], differs |
+| on other cores | Docker | v3.3 | cost | 0.2 [0.0, 0.3] | 0.1 [0.0, 0.1] | 1.7 [0.6, 2.7] | 3.6 [3.1, 4.1] |
+| on other cores | Docker | v3.3 | difference | +0.3 [-0.7, +0.8] | +0.1 [+0.0, +0.2] | -2.3 [-4.5, +2.5] | +5.0 [+4.0, +5.8], differs |
+
+Six of the 24 comparisons differ: 4 of the 16 with the second cgroup on the CPUs of the load, and 2
+of the 8 with it on other cores; by chance alone, 0.8 and 0.4 would. Five of the six are of the
+network load, and one is of the disk load in Docker under v3.3. On the CPU and the streaming load
+none differs: the differences are between -1.2 and +0.3 points, and the largest upper end of a cost
+is 3.0 %, below the 4.2 % of the load alone.
+
+**The network load.** In Docker, its cost next to the second cgroup is 0.4 and 0.0 % under v2.1, on
+the CPUs of the load and on other cores, and 3.7 and 3.6 % under v3.3. Alone it completed 8.5 % more
+with v2.1 than without a profiler, and 1.4 % more with v3.3 (D72). The differences are nearly the same
+in the two places, so they do not depend on whether the two cgroups have the same CPUs. In the VM the
+cost of v3.3 is 9.3 % next to the second cgroup and 14.2 % alone, and that of v2.1 does not differ.
+
+**The control (D73).** The network load alone in Docker, on the day of the runs of D70:
+
+| variant | cost alone on that day | minus the cost alone in D63 | cost on the CPUs of the load, minus the control | cost on other cores, minus the control |
+| --- | --- | --- | --- | --- |
+| v2.1 | -10.7 [-13.9, -7.1] | -2.2 [-5.6, +1.4], not shown to differ | +11.1 [+7.6, +14.4], differs | +10.6 [+7.1, +13.9], differs |
+| v3.3 | -1.1 [-3.4, 0.2] | +0.3 [-2.0, +1.7], not shown to differ | +4.8 [+3.5, +7.1], differs | +4.7 [+3.3, +6.9], differs |
+
+By the rule of D73, the second cgroup explains the four comparisons of the network load in Docker,
+and the day does not: alone, the load again completed more with v2.1 than without a profiler, and
+v3.3 again cost it nothing that the interval shows. Next to a second active cgroup, on its CPUs or on
+other cores of the same processor, it does not complete more with v2.1, and v3.3 costs it 3.6 to
+3.7 %. Why the load alone completes more with v2.1 was not examined in these runs.
+
+**What the measured load completes.** With the second cgroup on its CPUs and without a profiler, the
+load completes 49 to 100 % of what it completes alone: 49 and 50 % for the CPU load in Docker and in
+the VM, 85 and 90 % for the streaming load, 98 and 100 % for the disk load, and 70 and 56 % for the
+network load. With the second cgroup on other cores it completes 94 to 101 %. The cost is relative to
+this throughput.
+
+**What the load of the second cgroup loses** (the reading that D70 added while the runs were under
+way). Against the run of the same round without a profiler, the median over the rounds is between
+-2.6 and 2.5 % on the CPUs of the load and between -0.1 and 0.3 % on other cores, and 10 of the 24
+intervals leave out zero, 6 above it and 4 below. This reading does not isolate a cost. The second
+load starts before the measured load and ends after it, and the time in which it runs alone is not
+the same in every arm, as D70 took it to be. Its logs (`second/` of each run) have the time: in the
+VM it runs for 64.5 to 65.8 s without a profiler, 66.0 s with v2.1 and 67.0 s with v3.3 (medians),
+and for the seconds in which it runs alone it has all the CPUs. In Docker the times differ by up to
+1.0 s.
+
+*Defined after the runs were read:* what the second load completes per second of its own CPU time,
+from the summary of stress-ng in the same logs, against the run of the same round without a
+profiler. On the CPUs of the load the median is between -1.9 and 1.6 %, and 11 of the 16 intervals
+leave out zero, all above it: the second load completes a little less per second of CPU time with a
+profiler on the measured load, at most 1.6 % in the median. On other cores the median is between 0.0
+and 0.3 %, and 2 of the 8 intervals leave out zero. `bench/analyze-neighbors.py` prints both readings
+and the seconds.
+
+**Limits,** as D70 has them. Except for the network load in Docker, the cost of the load alone is of
+the day before. One kind of second load, which hardly sleeps: a load whose tasks sleep and wake often
+makes a CPU switch between cgroups more often, and this set says nothing about it. No bare metal. The
+control came after the runs of D70, not in their rounds, and has the network load only (D73).
+
+**In the article:** Section 6.4.1 and Section S8 of the supplement with Table S12.
+
+*Effect on the archives:* none. The runs are a data file of the release that follows.
+
+## D75 - Why the disk load stands still in a guest: what the test of D71 found (2026-12-31)
+
+*The rule of D71 was fixed before the runs, and it was not changed after they were read. One table
+was added to the analysis after the runs were read, and it says so in its title.*
+
+**What ran.** `bench/cause-tests/guest-disk-pauses.sh` on the 2x Xeon Silver 4514Y host, on 31
+December 2026, after the queue of D70: three runs of 60 s of the disk victim alone in a guest under
+v3.3, as in D63, with `barrier=0`, and with the io controller. Next to each run, one reading per
+second in the guest and on the host, 83 seconds per run. The readings are in
+`bench/cause-tests/readings/` (`guest-disk-pauses.tsv`, `guest-disk-pauses-seconds.tsv`), and
+`bench/analyze-cause-tests.py` prints the tables and the rule.
+
+**What v3.3 read.**
+
+| case | samples of `blk` | at 90 % or more | at 5 % or less |
+| --- | --- | --- | --- |
+| as in D63 | 60 | 25 | 33 |
+| `barrier=0` | 60 | 60 | 0 |
+| io controller | 60 | 24 | 35 |
+
+**The seconds in which the load stands still.** As in D63, the cgroup uses less than 5 % of one CPU
+in 41 of the 83 seconds, in 17 pauses of 1 to 4 s. In those seconds (medians) the disk of the guest
+ends no write and is busy 100 % of the time, the I/O pressure of the cgroup is 0, and the host writes
+1024 MB/s to its disk. Of the samples of the tasks of the load, 86 % have the journal in their stack
+(281 in `jbd2_log_wait_commit`, 36 in `wb_wait_for_completion`), and a thread of the process of the
+guest is in a sync call in 97 % of the seconds. The disk of the guest ends 76 flushes in the run,
+which take 62.8 s together. With the io controller the readings are the same: 43 of the 83 seconds,
+in 18 pauses. With `barrier=0` the journal asks for no flush, the load stands still in no second, and
+v3.3 reads 90 % or more in all 60 samples.
+
+**The rule of D71.**
+
+1. *Requests held below the guest:* no. No write ends in those seconds, but the rule also asks for
+   requests on their way, and that counter of the disk of the guest (`in_flight`) reads 0.
+2. *Held by the flush of the journal:* no, because the rule asks it only of requests that are held.
+   Its three readings are met: the journal in 86 % of the stacks, the sync call in 97 % of the
+   seconds, and the load standing still in 49 % of the seconds with flushes and in none without them.
+3. The third clause is not met either: no write ends in those seconds, and the pauses do not stay
+   without flushes.
+
+So the rule gives no reason, and it did not foresee this case. The counter of the requests on their
+way reads 0 in every one of the 249 seconds of the three runs, also in seconds in which the disk ends
+more than 2000 writes. It could not have said yes, and a rehearsal of the test would have shown that.
+Why the counter stays at 0 was not examined.
+
+**What the test shows outside the rule.** This reading was made after the runs, so it has less weight
+than the rule would have had. The pauses need the flushes of the journal: without them there is none,
+in the same guest and on the same day. In the pauses, the tasks of the load wait for the journal to
+commit, the process of the guest is in a sync call, and the host writes to its disk. In each of the 17
+pauses a flush ends in the last second of the pause or in the next one, and so it is in the 17 pauses
+with the io controller that end within the run. This is the course that D71 named as a guess before
+the test: the journal of the guest waits for a flush, which the process of the guest answers only when
+the host has put the file of the disk on its own disk, and the tasks that write wait for the journal
+in a sleep that the kernel does not count as waiting for I/O. While they wait, no request of the
+cgroup ends, so v3.3 reads 0, and the disk of the guest is busy with the flush, so v2.1 reads it as
+busy. The article says both: that the rule did not find the reason, and what the other readings show.
+
+The counts of D63 do not change: `blk` of v3.3 keeps its one response in a case without degradation.
+
+**In the article:** Section S8 of the supplement.
+
+*Effect on the archives:* none.

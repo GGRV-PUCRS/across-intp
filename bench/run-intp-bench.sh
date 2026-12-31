@@ -156,6 +156,17 @@ OVH_WARMUP="${INTP_BENCH_OVH_WARMUP:-10}"
 # Volpert-flavoured perf stat measurement (context-switches, cpu-migrations,
 # sched:sched_{wakeup,switch}) is opt-in: it adds one perf process per arm.
 OVERHEAD_VOLPERT=0
+# Other releases of v2.1 and v3.3 in the overhead stage, as NAME=CHECKOUT (--overhead-release).
+OVERHEAD_RELEASES=()
+# A second cgroup that works during every run of the overhead stage, the runs without a
+# profiler included (--overhead-second, D70): the CPU-bound neighbor of D63 in a cgroup of
+# its own. `shared` puts it on the CPUs of the measured load, `apart` on CPU set B. It starts
+# OVERHEAD_SECOND_LEAD seconds before the measured load and would run OVERHEAD_SECOND_TAIL
+# seconds longer than it: the harness ends it when the measured load is over.
+OVERHEAD_SECOND=""
+OVERHEAD_SECOND_ARGS="--cpu 16 --cpu-method matrixprod"
+OVERHEAD_SECOND_LEAD=3
+OVERHEAD_SECOND_TAIL=60
 # Seed for reproducible per-rep shuffle of (ref x arm) order. Empty -> filled
 # from $(date +%s) at start; persisted to metadata.txt for replay.
 RUN_SEED="${INTP_BENCH_SEED:-}"
@@ -418,6 +429,29 @@ W5_PAIRWISE=(
     "app13_query_scan__vs__app05_membw|--hdd 8 --hdd-bytes 4G --hdd-write-size 1M|--stream 8 --vm 4 --vm-bytes 16G|mbw"
 )
 
+# Neighbor campaign (--stage neighbors, DECISIONS.md D63): every victim of W5 runs
+# alone and next to neighbors that differ in what they share with it. `none` starts
+# nothing, `idle` a second VM that runs only its kernel, `cpu` keeps all CPUs of its
+# set busy and hardly uses cache or memory, and the last three use memory bandwidth in
+# three steps, up to the aggressor of W5. The app07 of W5 fills the memory of a guest,
+# whose kernel then kills its workers. The one here makes the same allocations and keeps
+# an eighth as many of them (--malloc-max; the default is 65536 per worker): 16 GB in all.
+NEIGHBOR_VICTIMS=(
+    "app01_ml_llc|--cache 24 --cache-level 3"
+    "app07_ordering|--malloc 8 --malloc-bytes 16G --malloc-max 8192"
+    "app10_search|--cpu 24 --cpu-method matrixprod"
+    "app11_sort_net|--sock 16 --sock-port 23420"
+    "app13_query_scan|--hdd 8 --hdd-bytes 4G --hdd-write-size 1M"
+)
+NEIGHBORS=(
+    "none|NONE"
+    "idle|IDLE"
+    "cpu|--cpu 16 --cpu-method matrixprod"
+    "membw1|--stream 1"
+    "membw3|--stream 3"
+    "app05_membw|--stream 8 --vm 4 --vm-bytes 16G"
+)
+
 # Reference workloads for overhead measurement. These are deterministic, time-
 # bounded, and produce a "throughput" number (op rate or MB/s) we can compare
 # with vs. without the profiler attached.
@@ -425,6 +459,7 @@ OVERHEAD_REFS=(
     "ref_cpu|--cpu 24 --cpu-method matrixprod --metrics-brief"
     "ref_stream|--stream 12 --stream-madvise hugepage --metrics-brief"
     "ref_disk|--hdd 8 --hdd-bytes 1G --hdd-write-size 1M --metrics-brief"
+    "ref_net|--sock 16 --sock-port 23420 --metrics-brief"
 )
 
 # -----------------------------------------------------------------------------
@@ -495,7 +530,10 @@ usage() {
 Usage: sudo $0 [options]
 
 Stages (--stage CSV, default: $DEFAULT_STAGES):
-  detect, build, solo, pairwise, overhead, timeseries, report
+  detect, build, solo, pairwise, neighbors, overhead, timeseries, report
+  (neighbors, D63: the W5 victims alone and next to neighbors of several kinds, in
+  random rounds; needs --portable-metrics, and --seed to resume. A file named STOP in
+  the output directory ends it after the round that is running)
 
 Selection:
   --variants CSV           Variants to run (default: $DEFAULT_VARIANTS)
@@ -514,6 +552,11 @@ Timing:
   --overhead-warmup S      Head-start before sampling (default: $OVH_WARMUP)
   --overhead-volpert       Enable Volpert-flavoured perf stat (context-switches,
                            cpu-migrations, sched:sched_{wakeup,switch}) per arm
+  --overhead-release N=DIR Measure in the same rounds v2.1 and v3.3 of the release N, whose
+                           built checkout is DIR (arms v2.1@N and v3.3@N; not in a VM)
+  --overhead-second WHERE  A second cgroup with a CPU-bound load works during every run of the
+                           stage: 'shared' on the CPUs of the measured load (in a guest, a
+                           second cgroup of the guest), 'apart' on CPU set B (not in a VM)
   --seed N                 Seed for per-rep shuffle of (ref x arm) order
                            (default: \$INTP_BENCH_SEED or wall clock)
 
@@ -544,6 +587,14 @@ Other:
                            disk/memory profiles (C43). run.json records both.
     env INTP_BENCH_SET_CPU_GOVERNOR=0
                                                     Disable governor pinning (default: on -> 'performance')
+    env INTP_BENCH_VM_PACKAGES=0
+                           The image of vm-guest has stress-ng and sshd: the guest
+                           fetches no list of packages when it boots, and upgrades
+                           nothing while it runs (D63).
+    env INTP_BENCH_MEMS=NODES
+                           Memory nodes of the loads on bare metal, in Docker and
+                           in Podman (default: all of the host). With the CPUs of
+                           one socket, give its node (D63).
   --skip-build             Do not auto-build missing variants
   --allow-v0               Allow V0 on kernel >= 4.14 (it does not compile there)
   --portable-metrics       SEPARATE VM-portable benchmark (C26): capture the 6
@@ -556,8 +607,8 @@ Other:
                            with each spine victim co-located against the app05_streaming
                            mem-bandwidth aggressor (pairs <victim>__vs__app05_membw);
                            implies --portable-metrics. Run into the SOLO campaign dir
-                           with `--w5 --stages pairwise --env bare,container,vm-guest
-                           --variants v2.1,v3.3`. Analyze with
+                           with '--w5 --stages pairwise --env bare,container,vm-guest
+                           --variants v2.1,v3.3'. Analyze with
                            bench/analyze-cross-deployment.py --w5 (victim-delta vs solo).
   --dry-run                Print actions without executing
   -h, --help               Show this help
@@ -618,6 +669,8 @@ parse_args() {
             --overhead-duration)     OVERHEAD_DURATION="$2"; shift 2 ;;
             --overhead-warmup)       OVH_WARMUP="$2"; shift 2 ;;
             --overhead-volpert)      OVERHEAD_VOLPERT=1; shift ;;
+            --overhead-release)      OVERHEAD_RELEASES+=("$2"); shift 2 ;;
+            --overhead-second)       OVERHEAD_SECOND="$2"; shift 2 ;;
             --seed)                  RUN_SEED="$2"; shift 2 ;;
             --output-dir)            OUTPUT_DIR="$2"; shift 2 ;;
             --container-image)       CONTAINER_IMAGE="$2"; shift 2 ;;
@@ -669,6 +722,47 @@ parse_args() {
     else
         WORKLOAD_NAMES=()
     fi
+    check_overhead_releases
+    check_overhead_second
+}
+
+# The binary of a variant (v2.1 or v3.3) in the checkout of another release.
+release_bin() {
+    case "$2" in
+        v2.1) echo "$1/variants/v2.1-c-abi-cgroup/intp-c-abi-cgroup" ;;
+        v3.3) echo "$1/variants/v3.3-ebpf-core-cgroup/intp-ebpf-core-cgroup" ;;
+    esac
+}
+
+check_overhead_releases() {
+    local rel v bin
+    for rel in "${OVERHEAD_RELEASES[@]}"; do
+        [[ "$rel" =~ ^[A-Za-z0-9._-]+=/ ]] || die "--overhead-release wants NAME=/PATH, not '$rel'"
+        case ",$ENVS_CSV," in *,vm*) die "--overhead-release: a guest gets the checkout of this harness only" ;; esac
+        for v in v2.1 v3.3; do
+            bin=$(release_bin "${rel#*=}" "$v")
+            ! variant_selected "$v" || [ -x "$bin" ] || die "--overhead-release: no binary at $bin"
+        done
+    done
+}
+
+# --overhead-second: where the second cgroup can be, and in which environments the harness
+# knows how to start it, to see that it still runs and to end it.
+check_overhead_second() {
+    local e
+    case "$OVERHEAD_SECOND" in
+        "") return 0 ;;
+        shared) ;;
+        apart) case ",$ENVS_CSV," in *,vm*) die "--overhead-second apart: a guest has no CPUs apart from those of its load" ;; esac ;;
+        *) die "--overhead-second wants shared or apart, not '$OVERHEAD_SECOND'" ;;
+    esac
+    for e in ${ENVS_CSV//,/ }; do
+        case "$e" in
+            bare) [ "$USE_CGROUP_TARGETING" = 1 ] || die "--overhead-second: on bare metal the loads need cgroups of their own (INTP_BENCH_USE_CGROUP_TARGETING=1)" ;;
+            container|vm-guest) ;;
+            *) die "--overhead-second: only in bare, container and vm-guest, not in '$e'" ;;
+        esac
+    done
 }
 
 stage_enabled() {
@@ -753,11 +847,15 @@ _compute_cpusets() {
 # Resolve the core-set for the CURRENT instance: pairwise aggressor launches set
 # INTP_CPUSET=$CPUSET_B; everything else (solo, pairwise victim) gets A.
 _current_cpuset() { printf '%s' "${INTP_CPUSET:-$CPUSET_A}"; }
+# The memory nodes of the loads: all of the host, or INTP_BENCH_MEMS. stress-ng multiplies
+# the size of the cache by the nodes that a process may use. With the CPUs of one socket and
+# the memory of two, the cache workload asks for twice the cache that it has (D63).
+_bench_mems() { printf '%s' "${INTP_BENCH_MEMS:-$(cat /sys/devices/system/node/online 2>/dev/null || echo 0)}"; }
 
 # Best-effort hard CPU pin: write this instance's core-set (cpuset.cpus) to the
 # cgroup v2 dir that owns $pid. For engines with no native cpuset flag (k8s pod):
 # resolve the deepest cgroup from /proc/<pid>/cgroup and pin it (covers current +
-# future forked tasks). cpuset.mems = all online nodes (we pin CPUs, not memory).
+# future forked tasks). cpuset.mems = all online nodes, or INTP_BENCH_MEMS.
 _pin_cgroup_of_pid() {
     local pid="$1"
     local cpuset; cpuset="$(_current_cpuset)"
@@ -767,7 +865,7 @@ _pin_cgroup_of_pid() {
     local cg="/sys/fs/cgroup${rel}"
     [ -d "$cg" ] || return 0
     if [ -f "$cg/cpuset.cpus" ]; then
-        local mems; mems="$(cat /sys/devices/system/node/online 2>/dev/null || echo 0)"
+        local mems; mems="$(_bench_mems)"
         printf '%s\n' "$mems"   > "$cg/cpuset.mems" 2>/dev/null || true
         printf '%s\n' "$cpuset" > "$cg/cpuset.cpus" 2>/dev/null \
             && log "  [parity] pinned cgroup $cg -> cpus $cpuset" \
@@ -966,6 +1064,9 @@ write_metadata() {
         echo "duration=$DURATION warmup=$WARMUP cooldown=$COOLDOWN interval=$INTERVAL reps=$REPS"
         echo "timeseries_duration=$TIMESERIES_DURATION overhead_duration=$OVERHEAD_DURATION"
         echo "overhead_warmup=$OVH_WARMUP overhead_volpert=$OVERHEAD_VOLPERT run_seed=$RUN_SEED"
+        echo "overhead_releases=${OVERHEAD_RELEASES[*]:-none}"
+        echo "overhead_second=${OVERHEAD_SECOND:-none} overhead_second_args=${OVERHEAD_SECOND:+$OVERHEAD_SECOND_ARGS}"
+        echo "guest_io=${INTP_BENCH_GUEST_IO:-0}"
         echo "container_image=$CONTAINER_IMAGE"
         echo "vm_image=${VM_IMAGE:-none} vm_mem=$VM_MEM vm_cpus=$VM_CPUS"
         echo "set_cpu_governor=$SET_CPU_GOVERNOR"
@@ -1008,6 +1109,14 @@ write_metadata() {
             else
                 printf '%s\t%s\t-\t-\n' "$v" "$p"
             fi
+        done
+        local rel
+        for rel in "${OVERHEAD_RELEASES[@]}"; do
+            for v in v2.1 v3.3; do
+                p=$(release_bin "${rel#*=}" "$v")
+                [ -x "$p" ] || continue
+                printf '%s\t%s\t%s\t%s\n' "$v@${rel%%=*}" "$p" "$(sha256sum "$p" | awk '{print $1}')" "$(stat -c %y "$p")"
+            done
         done
     } > "$OUTPUT_DIR/variants.manifest"
 }
@@ -1517,14 +1626,14 @@ _apply_bench_caps_to_cgroup() {
         fi
     fi
     # Hard CPU pinning to this instance's core-set (1/3 footprint). cpuset.mems
-    # must be set for the cpuset to take effect; we pin CPUs only, so mems = all
-    # online memory nodes. Best-effort like cpu.max: warn (do not die) if the
-    # cpuset controller is not delegated to this cgroup.
+    # must be set for the cpuset to take effect (_bench_mems). Best-effort like
+    # cpu.max: warn (do not die) if the cpuset controller is not delegated to this
+    # cgroup.
     local cpuset; cpuset="$(_current_cpuset)"
     if [ -n "$cpuset" ]; then
         if [ -f "$cg/cpuset.cpus" ]; then
             local mems
-            mems="$(cat /sys/devices/system/node/online 2>/dev/null || echo 0)"
+            mems="$(_bench_mems)"
             printf '%s\n' "$mems"   > "$cg/cpuset.mems" 2>/dev/null || true
             printf '%s\n' "$cpuset" > "$cg/cpuset.cpus" 2>/dev/null \
                 || { warn "[parity/bare] cpuset.cpus write failed for $cg"; ok=0; }
@@ -1905,7 +2014,8 @@ launch_workload_bare() {
 # WORKDIR_MOUNT, with a fresh subdirectory per run that stop_workload removes.
 # The preflight requires its filesystem to be WORKDIR_FS (ext4 unless set);
 # INTP_BENCH_WORKDIR=engine keeps each engine's own storage, to study storage
-# drivers. VM guests write to their own disk. run.json records what was used.
+# drivers. VM guests write to their own disk, an image in the same work directory
+# (_vm_mktemp). run.json records what was used.
 WORKDIR_MOUNT=/intp-work
 
 _workdir_common() { [ -n "$WORKDIR_HOST" ] && [ "$WORKDIR_HOST" != "engine" ]; }
@@ -1920,6 +2030,13 @@ _workdir_for() {
         mkdir -p "$d" && chmod 1777 "$d"
     fi
     printf '%s' "$d"
+}
+
+# _vm_mktemp PREFIX: the directory of one VM, with the image that holds what its guest
+# writes. It used to be in /tmp, which many systems keep in memory (tmpfs): the disk
+# workload of a guest then wrote to memory, and no disk of the host worked (D63).
+_vm_mktemp() {
+    if _workdir_common; then mktemp -d "$WORKDIR_HOST/$1-XXXXXX"; else mktemp -d -t "$1-XXXXXX"; fi
 }
 
 # _workdir_remove NAME: delete the run's directory (stressors leave nothing
@@ -1997,10 +2114,10 @@ _connection_table_message() {
 # NFS client tracker at 0.8 cores and the journal it flooded at 1.5 cores,
 # writing to the same disk) went unnoticed through a day of runs.
 HOST_BUSY_CORES="" HOST_TOP_CPU="" HOST_DISK="" HOST_DISK_UTIL=""
-_proc_ticks() {  # "pid comm ticks" for every process
+_proc_ticks() {  # "pid comm ticks" for every process. One that ends while awk reads makes awk fail, which is no reason to stop
     awk '{ c = $0; sub(/^[^(]*\(/, "", c); sub(/\) .*/, "", c); gsub(/ /, "_", c)
            r = $0; sub(/.*\) /, "", r); split(r, f, " "); print substr(FILENAME, 7, index(substr(FILENAME, 7), "/") - 1), c, f[12] + f[13] }' \
-        /proc/[0-9]*/stat 2>/dev/null
+        /proc/[0-9]*/stat 2>/dev/null || true
 }
 preflight_idle() {
     [ "$DRY_RUN" -eq 1 ] && return 0
@@ -2090,7 +2207,10 @@ _workdir_of_run() {
     local env="$1" name="$2" pid="${3:-}"
     case "$env" in
         bare|container|container-podman|container-lxc|container-k8s) ;;
-        *) printf 'guest\t\t'; return 0 ;;
+        *)  # the guest's own disk, and the filesystem of the host that holds it
+            local at="$WORKDIR_HOST"; _workdir_common || at="${TMPDIR:-/tmp}"
+            printf 'guest\t%s\t%s' "$(findmnt -no FSTYPE -T "$at" 2>/dev/null)" "$(findmnt -no SOURCE -T "$at" 2>/dev/null)"
+            return 0 ;;
     esac
     if _workdir_common; then
         printf '%s\t%s\t%s' "$WORKDIR_HOST/$name" "$WORKDIR_FSTYPE" "$WORKDIR_SOURCE"
@@ -2232,6 +2352,7 @@ launch_workload_container() {
     # (1/3 footprint; pairwise aggressor gets set B via INTP_CPUSET).
     local _cpuset; _cpuset="$(_current_cpuset)"
     [ -n "$_cpuset" ] && parity_args+=( --cpuset-cpus="$_cpuset" )
+    [ -n "${INTP_BENCH_MEMS:-}" ] && parity_args+=( --cpuset-mems="$INTP_BENCH_MEMS" )
 
     local caps_status="n/a"
     [ -n "$BENCH_CPUS$BENCH_MEM" ] && caps_status="yes"
@@ -2297,6 +2418,9 @@ launch_workload_container() {
                 > "$logfile" 2>&1
         }
     _publish_caps_applied "$logfile" "$caps_status"
+    # The log goes away with the container (--rm), and stress-ng writes its operations
+    # per second when it ends: follow the log from the start.
+    docker logs -f "$name" > "${logfile%.log}-container.log" 2>&1 < /dev/null &
     # Get the PID of the in-container stress-ng on the host PID namespace
     local cpid
     cpid=$(docker inspect -f '{{.State.Pid}}' "$name" 2>/dev/null || echo 0)
@@ -2368,6 +2492,7 @@ launch_workload_container_podman() {
     # (1/3 footprint; pairwise aggressor gets set B via INTP_CPUSET).
     local _cpuset; _cpuset="$(_current_cpuset)"
     [ -n "$_cpuset" ] && parity_args+=( --cpuset-cpus="$_cpuset" )
+    [ -n "${INTP_BENCH_MEMS:-}" ] && parity_args+=( --cpuset-mems="$INTP_BENCH_MEMS" )
 
     local caps_status="n/a"
     [ -n "$BENCH_CPUS$BENCH_MEM" ] && caps_status="yes"
@@ -2721,8 +2846,15 @@ if [ -f ./load.sh ]; then
 fi
 EOF
     else
+        # The root of a guest does not hand the io controller down by itself, so the cgroup of the
+        # load has none: v3.3 then cannot count what the kernel writes back later for the cgroup
+        # (D25) and says so in a note. INTP_BENCH_GUEST_IO=1 hands it down. The campaigns ran
+        # without it (D71).
+        local io_line=":"
+        [ "${INTP_BENCH_GUEST_IO:-0}" != 1 ] || io_line="sudo sh -c 'echo +io > /sys/fs/cgroup/cgroup.subtree_control'"
         "${_ssh[@]}" "cat > /tmp/intp-wl-launch.sh" <<EOF || warn "vm-guest: staging workload launcher failed"
 #!/bin/sh
+$io_line
 sudo mkdir -p $guest_cg 2>/dev/null
 sudo sh -c 'echo \$\$ > $guest_cg/cgroup.procs 2>/dev/null; exec stress-ng $args --timeout ${duration}s --metrics-brief' > /tmp/wl.log 2>&1 &
 echo \$! > /tmp/intp-wl.pid
@@ -2747,6 +2879,99 @@ EOF
     fi
     echo "${gpid:-0}"
 }
+
+# The stress-ng of a guest writes its operations per second inside the guest, where the
+# archive never got them (D63). Ends it, if it still runs, so that it prints them.
+_vmg_collect_log() {
+    local tmpdir="$1" sshport="$2" dest="$3"
+    [ -n "$tmpdir" ] && [ -f "$tmpdir/key" ] && [ -n "$sshport" ] || return 0
+    ssh "${VMG_SSH_OPTS[@]}" -i "$tmpdir/key" -p "$sshport" intp@127.0.0.1 \
+        'i=0; while pgrep -x stress-ng >/dev/null && [ $i -lt 100 ]; do [ $i -eq 40 ] && sudo pkill -INT -x stress-ng; sleep 0.2; i=$((i + 1)); done; cat /tmp/wl.log' \
+        > "$dest" 2>/dev/null || { warn "vm-guest: no workload log from the guest"; rm -f "$dest"; }
+}
+
+# The second cgroup of the overhead stage inside a guest (D70): a cgroup of the guest's own
+# kernel, next to that of the measured load. _vmg_start_second <tmpdir> <port> <cgroup> <args>
+# <seconds> starts its load.
+_vmg_start_second() {
+    local tmpdir="$1" sshport="$2" guest_cg="$3" args="$4" duration="$5"
+    local _ssh=(ssh "${VMG_SSH_OPTS[@]}" -i "$tmpdir/key" -p "$sshport" intp@127.0.0.1)
+    "${_ssh[@]}" "cat > /tmp/intp-second-launch.sh" <<EOF || { warn "vm-guest: staging the launcher of the second load failed"; return 1; }
+#!/bin/sh
+sudo mkdir -p $guest_cg 2>/dev/null
+sudo sh -c 'echo \$\$ > $guest_cg/cgroup.procs 2>/dev/null; exec stress-ng $args --timeout ${duration}s --metrics-brief' > /tmp/second.log 2>&1 &
+EOF
+    "${_ssh[@]}" "nohup sh /tmp/intp-second-launch.sh >/dev/null 2>&1 &" || { warn "vm-guest: the second load did not start"; return 1; }
+}
+
+# What the two functions below run in the guest. main_of <cgroup> prints the pid of the
+# stress-ng that started the workers of a cgroup: the workers have other names.
+VMG_MAIN_OF='main_of() { for p in $(cat "$1/cgroup.procs" 2>/dev/null); do [ "$(cat /proc/$p/comm 2>/dev/null)" = stress-ng ] && echo $p; done; }'
+
+# _vmg_second_runs <tmpdir> <port> <cgroup>: the second load of the guest runs in its cgroup.
+_vmg_second_runs() {
+    ssh "${VMG_SSH_OPTS[@]}" -i "$1/key" -p "$2" intp@127.0.0.1 \
+        "$VMG_MAIN_OF; i=0; while [ -z \"\$(main_of $3)\" ] && [ \$i -lt 25 ]; do sleep 0.2; i=\$((i + 1)); done; [ -n \"\$(main_of $3)\" ]" 2>/dev/null
+}
+
+# _vmg_collect_with_second <tmpdir> <port> <cgroup> <cgroup of the second> <log> <log of the
+# second>: what _vmg_collect_log does, for a guest with two loads. It waits for the measured
+# one by its cgroup, because pgrep would find both; then it says whether the second one still
+# ran (yes or no), ends it by SIGINT, and fetches both logs.
+_vmg_collect_with_second() {
+    local tmpdir="$1" sshport="$2" cg="$3" cg2="$4" dest="$5" dest2="$6" alive=""
+    [ -n "$tmpdir" ] && [ -f "$tmpdir/key" ] && [ -n "$sshport" ] || { echo no; return 0; }
+    local _ssh=(ssh "${VMG_SSH_OPTS[@]}" -i "$tmpdir/key" -p "$sshport" intp@127.0.0.1)
+    alive=$("${_ssh[@]}" "$VMG_MAIN_OF
+        i=0; while [ -n \"\$(main_of $cg)\" ] && [ \$i -lt 100 ]; do [ \$i -eq 40 ] && sudo kill -INT \$(main_of $cg); sleep 0.2; i=\$((i + 1)); done
+        s=\$(main_of $cg2); if [ -n \"\$s\" ]; then echo yes; sudo kill -INT \$s; else echo no; fi
+        i=0; while [ -n \"\$(main_of $cg2)\" ] && [ \$i -lt 75 ]; do sleep 0.2; i=\$((i + 1)); done" 2>/dev/null) || alive=no
+    "${_ssh[@]}" 'cat /tmp/wl.log' > "$dest" 2>/dev/null || { warn "vm-guest: no workload log from the guest"; rm -f "$dest"; }
+    "${_ssh[@]}" 'cat /tmp/second.log' > "$dest2" 2>/dev/null || rm -f "$dest2"
+    echo "${alive:-no}"
+}
+
+# What RDT counts on the host for each VM as a whole: the traffic and the cache of the
+# victim's VM and of its neighbor's. Only for guests, where no profiler on the host uses
+# a monitoring group. One line per interval; the mbm columns only ever grow.
+_host_rdt_group() {   # _host_rdt_group <name> <pid>: puts all threads of a process in a new group
+    local g="/sys/fs/resctrl/mon_groups/$1" t
+    [ -d "$g" ] || mkdir "$g" 2>/dev/null || return 1
+    for t in /proc/"$2"/task/[0-9]*; do echo "${t##*/}" > "$g/tasks" 2>/dev/null; done
+    return 0
+}
+_host_rdt_read() {    # _host_rdt_read <name> <file>: summed over the caches of the host
+    cat /sys/fs/resctrl/mon_groups/"$1"/mon_data/mon_L3_*/"$2" 2>/dev/null \
+        | awk '/^[0-9]+$/ { s += $1; n++ } END { if (n) printf "%.0f", s; else printf "--" }'
+}
+start_host_rdt() {    # start_host_rdt <outdir> <duration> <victim pid> [neighbor pid]
+    local outdir="$1" duration="$2" victim="$3" neighbor="${4:-0}" groups=()
+    [ "$DRY_RUN" -eq 0 ] && [ -d /sys/fs/resctrl/mon_groups ] || return 0
+    _host_rdt_group intp-victim "$victim" && groups+=(intp-victim)
+    [ "$neighbor" != 0 ] && _host_rdt_group intp-neighbor "$neighbor" && groups+=(intp-neighbor)
+    [ ${#groups[@]} -gt 0 ] || { warn "no monitoring group for the VMs"; return 0; }
+    {
+        printf 'ts'; local g f
+        for g in "${groups[@]}"; do for f in mbm_total_bytes mbm_local_bytes llc_occupancy; do printf '\t%s_%s' "${g#intp-}" "$f"; done; done
+        printf '\n'
+        local end=$(( $(date +%s) + duration ))
+        while [ "$(date +%s)" -lt "$end" ]; do
+            date +%s.%N | tr -d '\n'
+            for g in "${groups[@]}"; do for f in mbm_total_bytes mbm_local_bytes llc_occupancy; do printf '\t%s' "$(_host_rdt_read "$g" "$f")"; done; done
+            printf '\n'
+            sleep "$INTERVAL"
+        done
+    } > "$outdir/host-rdt.tsv" 2>/dev/null &
+    echo $! > "$outdir/.rdt.pid"
+}
+stop_host_rdt() {
+    local outdir="$1"
+    [ -f "$outdir/.rdt.pid" ] || return 0
+    terminate_pid_gracefully "$(cat "$outdir/.rdt.pid")" "groundtruth/rdt" || true
+    rm -f "$outdir/.rdt.pid"
+    _host_rdt_cleanup
+}
+_host_rdt_cleanup() { rmdir /sys/fs/resctrl/mon_groups/intp-victim /sys/fs/resctrl/mon_groups/intp-neighbor 2>/dev/null || true; }
 
 # Incus/LXD instance names allow only [a-zA-Z0-9-] (NO '.'/'_', unlike docker),
 # must start with a letter, and are <=63 chars. The per-run name carries the
@@ -2938,7 +3163,12 @@ _vm_forget_host_pid() {
 
 _vm_kill_orphan_qpids() {
     # Reap any qemu host PIDs still alive at trap time. Idempotent.
+    # launch_workload runs in a subshell, and what it adds to VM_HOST_PIDS stays
+    # there; the VMs of this campaign are found by their disks in its work directory.
     local p
+    if _workdir_common; then
+        for p in $(pgrep -f "file=$WORKDIR_HOST/intp-vm" || true); do VM_HOST_PIDS+=("$p"); done
+    fi
     for p in "${VM_HOST_PIDS[@]:-}"; do
         [ -z "$p" ] && continue
         kill -0 "$p" 2>/dev/null || continue
@@ -3109,7 +3339,7 @@ launch_workload_vm() {
         warn "INTP_VM_IN_GUEST=1 set but in-guest profiler hook not yet implemented; falling back to host-observer mode"
     fi
 
-    local tmpdir; tmpdir="$(mktemp -d -t intp-vm-XXXXXX)"
+    local tmpdir; tmpdir="$(_vm_mktemp intp-vm)"
     VM_TMPDIRS+=("$tmpdir")
 
     cat > "$tmpdir/user-data" <<EOF
@@ -3221,7 +3451,7 @@ launch_workload_vm_guest() {
     command -v cloud-localds >/dev/null 2>&1 || die "cloud-localds not in PATH"
     command -v ssh >/dev/null 2>&1 || die "ssh client missing (apt: openssh-client)"
 
-    local tmpdir; tmpdir="$(mktemp -d -t intp-vmg-XXXXXX)"
+    local tmpdir; tmpdir="$(_vm_mktemp intp-vmg)"
     VM_TMPDIRS+=("$tmpdir")
     local sshport; sshport=$(_vm_alloc_port)
     [ -z "$sshport" ] && die "no free TCP port in 12200-12299 for vm-guest SSH"
@@ -3232,10 +3462,19 @@ launch_workload_vm_guest() {
     VM_GUEST_KEYS+=("$tmpdir/key")
     local pubkey; pubkey=$(cat "$tmpdir/key.pub")
 
+    # An image that has both programs needs no package at boot. The lists of packages that
+    # the guest otherwise fetches overlap the first seconds of the load, and take as long
+    # as the network of the day. The timers of a system that was off for days start an
+    # upgrade in the first hour after a boot, during some of the loads (D63).
+    local packages="package_update: true
+packages: [stress-ng, openssh-server]"
+    [ "${INTP_BENCH_VM_PACKAGES:-1}" = 1 ] || packages="package_update: false
+bootcmd:
+  - [ systemctl, mask, --now, apt-daily.timer, apt-daily-upgrade.timer, fwupd-refresh.timer, man-db.timer, motd-news.timer ]"
+
     cat > "$tmpdir/user-data" <<EOF
 #cloud-config
-package_update: true
-packages: [stress-ng, openssh-server]
+$packages
 users:
   - name: intp
     ssh_authorized_keys: ["$pubkey"]
@@ -3284,11 +3523,11 @@ EOF
     local qpid=$!
     VM_HOST_PIDS+=("$qpid")
 
-    # Wait up to 120 s for sshd. Cloud images usually boot in 30-60 s.
+    # Wait for sshd, 60 tries of 2 s. Cloud images usually boot in 30-60 s. A guest that
+    # stalls after its sshd answered costs 10 s per try, not the minute of VMG_SSH_OPTS.
     local i
     for i in $(seq 1 60); do
-        if ssh -o BatchMode=yes -o ConnectTimeout=2 -o StrictHostKeyChecking=no \
-               -o UserKnownHostsFile=/dev/null \
+        if ssh -o ConnectTimeout=2 -o ServerAliveInterval=2 -o ServerAliveCountMax=5 "${VMG_SSH_OPTS[@]}" \
                -i "$tmpdir/key" -p "$sshport" intp@127.0.0.1 'true' >/dev/null 2>&1; then
             break
         fi
@@ -3404,7 +3643,7 @@ launch_workload_vm_full() {
     command -v qemu-system-x86_64 >/dev/null 2>&1 || die "qemu-system-x86_64 not in PATH"
     command -v cloud-localds >/dev/null 2>&1 || die "cloud-localds not in PATH"
 
-    local tmpdir; tmpdir="$(mktemp -d -t intp-vmf-XXXXXX)"
+    local tmpdir; tmpdir="$(_vm_mktemp intp-vmf)"
     VM_TMPDIRS+=("$tmpdir")
     local sshport; sshport=$(_vm_alloc_port)
     [ -z "$sshport" ] && die "no free TCP port for vm-full SSH"
@@ -3457,8 +3696,7 @@ EOF
     # Wait for sshd
     local i
     for i in $(seq 1 90); do
-        if ssh -o BatchMode=yes -o ConnectTimeout=2 -o StrictHostKeyChecking=no \
-               -o UserKnownHostsFile=/dev/null \
+        if ssh -o ConnectTimeout=2 "${VMG_SSH_OPTS[@]}" \
                -i "$tmpdir/key" -p "$sshport" intp@127.0.0.1 'true' >/dev/null 2>&1; then
             break
         fi
@@ -3559,8 +3797,7 @@ stop_workload() {
             if [ -n "${INTP_VMG_TMPDIR:-}" ] && [ -d "$INTP_VMG_TMPDIR" ]; then
                 local sshport="${INTP_VMG_SSHPORT:-}"
                 if [ -n "$sshport" ]; then
-                    ssh -o BatchMode=yes -o ConnectTimeout=3 -o StrictHostKeyChecking=no \
-                        -o UserKnownHostsFile=/dev/null \
+                    ssh -o ConnectTimeout=3 "${VMG_SSH_OPTS[@]}" \
                         -i "$INTP_VMG_TMPDIR/key" -p "$sshport" intp@127.0.0.1 \
                         'sudo poweroff' 2>/dev/null || true
                 fi
@@ -4495,6 +4732,19 @@ run_profiler_inguest_container() {
     awk '/^[0-9]/{n++}END{print n+0}' "$outfile" > "$outfile.samples" 2>/dev/null || true
 }
 
+# Copies the IntP checkout into a guest. The neighbor and overhead stages do it before the
+# load starts, so that the copy is not part of what they measure.
+_vmg_stage_checkout() {
+    local tmpdir="$1" sshport="$2"
+    [ ! -e "$tmpdir/.staged" ] || return 0
+    ssh "${VMG_SSH_OPTS[@]}" -i "$tmpdir/key" -p "$sshport" intp@127.0.0.1 \
+        'test -d /home/intp/intp || mkdir -p /home/intp/intp' || true
+    rsync -az --delete -e "ssh ${VMG_SSH_OPTS[*]} -i $tmpdir/key -p $sshport" \
+        --exclude='.git' --exclude='results' --exclude='*.o' \
+        "$REPO_ROOT/" intp@127.0.0.1:/home/intp/intp/ 2>/dev/null \
+        && : > "$tmpdir/.staged" || warn "rsync of IntP checkout into vm-guest failed"
+}
+
 run_profiler_inguest_vm() {
     # Launches profiler inside the booted VM via SSH; results scp'd back.
     local variant="$1" outfile="$2" duration="$3" pid="$4"
@@ -4508,14 +4758,7 @@ run_profiler_inguest_vm() {
         warn "vm-guest state not exported (INTP_VMG_TMPDIR/SSHPORT) — skipping"
         return 1
     fi
-    # Stage IntP checkout into guest if not already present.
-    ssh "${VMG_SSH_OPTS[@]}" \
-        -i "$tmpdir/key" -p "$sshport" intp@127.0.0.1 \
-        'test -d /home/intp/intp || mkdir -p /home/intp/intp' || true
-    rsync -az --delete -e "ssh ${VMG_SSH_OPTS[*]} -i $tmpdir/key -p $sshport" \
-        --exclude='.git' --exclude='results' --exclude='*.o' \
-        "$REPO_ROOT/" intp@127.0.0.1:/home/intp/intp/ 2>/dev/null || \
-        warn "rsync of IntP checkout into vm-guest failed"
+    _vmg_stage_checkout "$tmpdir" "$sshport"
 
     # Target the GUEST-LOCAL workload PID (INTP_VMG_GUEST_PID, propagated via
     # the .vmg-state sidecar), NOT the $pid arg -- $pid is the host-side qemu
@@ -4636,6 +4879,10 @@ run_one() {
         log "  redo [$env/$variant/$stage/$wl_id rep=$rep]: earlier capture had no workload"
         _samples_check=0
     fi
+    if [ "$_samples_check" -gt 0 ] && [ ! -s "$_outdir_check/run.json" ]; then   # the last file of a run
+        log "  redo [$env/$variant/$stage/$wl_id rep=$rep]: the earlier run was cut short"
+        _samples_check=0
+    fi
     if [ "$_samples_check" -gt 0 ]; then
         log "  skip [$env/$variant/$stage/$wl_id rep=$rep]: already_done (samples=$_samples_check)"
         return 0
@@ -4747,6 +4994,14 @@ run_one() {
         target_scope="system-wide"
     fi
 
+    if [ "$env" = "vm-guest" ] && [ "$DRY_RUN" -eq 0 ] && [ "${INTP_VMG_BOOT_ONLY:-0}" = 1 ]; then
+        _vmg_stage_checkout "$INTP_VMG_TMPDIR" "$INTP_VMG_SSHPORT"
+        # The cache counts a line for the group that brought it in, so both groups are
+        # there before the loads start.
+        _host_rdt_group intp-victim "$wl_pid" || true
+        [ "${INTP_NEIGHBOR_PID:-0}" = 0 ] || _host_rdt_group intp-neighbor "$INTP_NEIGHBOR_PID" || true
+    fi
+
     # VM pairwise reorder: the victim VM is up and its workload running; NOW launch
     # the aggressor's attack into the (idle, pre-booted) aggressor VM so contention
     # is present through WARMUP + the measurement -- the aggressor never competed
@@ -4756,6 +5011,13 @@ run_one() {
         _vmg_start_workload "$INTP_VMG_ATTACK_TMPDIR" "$INTP_VMG_ATTACK_SSHPORT" \
             "$INTP_VMG_ATTACK_CG" "$INTP_VMG_ATTACK_ARGS" "$INTP_VMG_ATTACK_DURATION" \
             >/dev/null 2>&1 || warn "vm-guest aggressor attack dispatch failed"
+    fi
+    # Neighbor campaign: both VMs are up and idle, the neighbor's load has just started,
+    # and the victim's starts now, so its operations per second are all next to it.
+    if [ "$env" = "vm-guest" ] && [ "$DRY_RUN" -eq 0 ] && [ "${INTP_VMG_BOOT_ONLY:-0}" = 1 ]; then
+        sleep 3
+        INTP_VMG_GUEST_PID=$(_vmg_start_workload "$INTP_VMG_TMPDIR" "$INTP_VMG_SSHPORT" "$INTP_VMG_GUEST_CGROUP" "$wl_args" "$total")
+        export INTP_VMG_GUEST_PID
     fi
 
     [ "$DRY_RUN" -eq 0 ] && sleep "$WARMUP"
@@ -4791,8 +5053,10 @@ run_one() {
     export RUN_OUTDIR="$outdir"
 
     start_groundtruth "$outdir" "$duration" "$wl_pid"
+    [ "$env" = "vm-guest" ] && start_host_rdt "$outdir" "$duration" "$wl_pid" "${INTP_NEIGHBOR_PID:-0}"
     run_profiler "$variant" "$prof" "$duration" "$wl_pid" "$wl_cgroup" || true
     stop_groundtruth "$outdir"
+    stop_host_rdt "$outdir"
 
     [ "$DRY_RUN" -eq 1 ] || _table_now=$(_connection_table_message)
     if [ -n "$_table_now" ] && [ "$_table_now" != "$_table_message" ]; then
@@ -4804,10 +5068,13 @@ run_one() {
     # target_scope was set above; take the scope they actually used from the
     # capture's "# variant=... scope=..." header when there is one.
     local _hdr_scope
-    _hdr_scope=$(sed -n '1s/^# variant=[^ ]* scope=\([^ ]*\).*/\1/p' "$prof" 2>/dev/null)
+    _hdr_scope=$(sed -n '1s/^# variant=[^ ]* scope=\([^ ]*\).*/\1/p' "$prof" 2>/dev/null || true)   # no capture: a failed run, not the end of the campaign
     [ -n "$_hdr_scope" ] && target_scope="${_hdr_scope/#cgroup=/cgroup:}"
 
     [ "$DRY_RUN" -eq 0 ] && sleep "$COOLDOWN"
+    if [ "$env" = "vm-guest" ] && [ "$DRY_RUN" -eq 0 ] && [[ "$wl_args" != REDIS:* && "$wl_args" != COMPOSE:* ]]; then
+        _vmg_collect_log "${INTP_VMG_TMPDIR:-}" "${INTP_VMG_SSHPORT:-}" "$outdir/workload-guest.log"
+    fi
     local stop_rc=0
     stop_workload "$env" "$wl_pid" "$cname" "$wl_cgroup" || stop_rc=$?
     if [ "$stop_rc" -ne 0 ]; then
@@ -4821,6 +5088,7 @@ run_one() {
 
     local samples=0
     [ -f "$prof.samples" ] && samples=$(cat "$prof.samples")
+    samples=${samples:-0}        # the file is empty when the capture did not come back
     local elapsed=$(( $(date +%s) - t0 ))
 
     if [ "$samples" -eq 0 ]; then
@@ -4899,6 +5167,64 @@ stage_solo() {
 # directly as (paired - solo) per metric, with proper attribution.
 # -----------------------------------------------------------------------------
 
+# One pair: the neighbor on CPU set B, then the victim, which run_one measures. The
+# neighbor NONE starts nothing, and IDLE a VM without a load.
+_run_pair() {
+    local env="$1" variant="$2" name="$3" vargs="$4" aargs="$5" press="$6" r="$7"
+    local outdir="$OUTPUT_DIR/$env/$variant/pairwise/$name/rep$r"
+    mkdir -p "$outdir"
+    # A pair that an earlier start of the campaign has done needs no neighbor, and the new
+    # one would replace the log of the first. run.json is the last file of a run: without it,
+    # the run was cut short.
+    local done_file="$outdir/profiler.tsv.samples"
+    [ "${PORTABLE_METRICS:-0}" = 1 ] && done_file="$outdir/portable.tsv.samples"
+    if [ "$(cat "$done_file" 2>/dev/null || echo 0)" -gt 0 ] && [ -s "$outdir/run.json" ] && ! grep -q workload_not_running "$outdir/run.json"; then
+        log "  skip [$env/$variant/pairwise/$name rep=$r]: already_done"
+        return 0
+    fi
+    local antag_log="$outdir/antagonist.log"
+    local cname_a="intp-bench-antag-$$-$r"
+    log "  pair [$env/$variant/$name press=$press rep=$r] antagonist up"
+    local antag_pid=0
+    local antag_dir="" antag_port=""
+    local antag_dur=$((DURATION + WARMUP + COOLDOWN + 10))
+    if [ "$aargs" = NONE ] || { [ "$aargs" = IDLE ] && [ "$env" != "vm-guest" ]; }; then
+        :   # the victim is alone
+    elif [ "$env" = "vm-guest" ]; then
+        # VM reorder (boot everything, THEN attack): boot the aggressor
+        # VM IDLE (boot-only), then let run_one boot the victim VM into a
+        # QUIET machine; run_one triggers the aggressor's attack only once
+        # the victim is up + measuring (a saturating aggressor started at
+        # its own boot starves the victim VM's boot -> sshd refused).
+        antag_pid=$(INTP_VMG_BOOT_ONLY=1 INTP_CPUSET="$CPUSET_B" launch_workload "$env" "$antag_log" "$antag_dur" "$aargs" "$cname_a" 2>&1 | tail -1 || echo 0)
+        # The aggressor VM's SSH conn info is in $outdir/.vmg-state (written
+        # by its boot); capture it for run_one BEFORE the victim launch
+        # overwrites that file. INTP_VMG_ATTACK_* tells run_one to fire the
+        # attack into this VM after the victim profiler starts.
+        if [ "$DRY_RUN" -eq 0 ] && [ -f "$outdir/.vmg-state" ]; then
+            # shellcheck disable=SC1090,SC1091
+            . "$outdir/.vmg-state"
+            antag_dir="$INTP_VMG_TMPDIR" antag_port="$INTP_VMG_SSHPORT"
+            [ "$aargs" = IDLE ] || export INTP_VMG_ATTACK_TMPDIR="$INTP_VMG_TMPDIR" \
+                   INTP_VMG_ATTACK_SSHPORT="$INTP_VMG_SSHPORT" \
+                   INTP_VMG_ATTACK_CG="$INTP_VMG_GUEST_CGROUP" \
+                   INTP_VMG_ATTACK_ARGS="$aargs" \
+                   INTP_VMG_ATTACK_DURATION="$antag_dur"
+        fi
+    else
+        antag_pid=$(INTP_CPUSET="$CPUSET_B" launch_workload "$env" "$antag_log" "$antag_dur" "$aargs" "$cname_a" || echo 0)
+        [ "$DRY_RUN" -eq 0 ] && sleep 3
+    fi
+    # Now run the victim measurement -- profiler attaches to victim
+    export INTP_NEIGHBOR_PID="$antag_pid"
+    run_one pairwise "$env" "$variant" "$name" "$vargs" "$r" "$DURATION"
+    unset INTP_VMG_ATTACK_TMPDIR INTP_VMG_ATTACK_SSHPORT INTP_VMG_ATTACK_CG \
+          INTP_VMG_ATTACK_ARGS INTP_VMG_ATTACK_DURATION INTP_NEIGHBOR_PID
+    [ -n "$antag_port" ] && [ "$aargs" != IDLE ] && _vmg_collect_log "$antag_dir" "$antag_port" "$outdir/antagonist-guest.log"
+    # A guest that ends only with SIGKILL makes stop_workload fail; that ends no campaign.
+    [ "$antag_pid" = 0 ] || stop_workload "$env" "$antag_pid" "$cname_a" || warn "  $name rep=$r: the neighbor did not stop by itself"
+}
+
 stage_pairwise() {
     log "== pairwise (cross-application interference, ground truth) =="
     local env variant entry name vargs aargs press r selected=0
@@ -4910,47 +5236,51 @@ stage_pairwise() {
                 workload_selected "$name" || workload_selected "${name%%__vs__*}" || continue
                 selected=$((selected+1))
                 for r in $(seq 1 "$REPS"); do
-                    local outdir="$OUTPUT_DIR/$env/$variant/pairwise/$name/rep$r"
-                    mkdir -p "$outdir"
-                    local antag_log="$outdir/antagonist.log"
-                    local cname_a="intp-bench-antag-$$-$r"
-                    log "  pair [$env/$variant/$name press=$press rep=$r] antagonist up"
-                    local antag_pid
-                    local antag_dur=$((DURATION + WARMUP + COOLDOWN + 10))
-                    if [ "$env" = "vm-guest" ]; then
-                        # VM reorder (boot everything, THEN attack): boot the aggressor
-                        # VM IDLE (boot-only), then let run_one boot the victim VM into a
-                        # QUIET machine; run_one triggers the aggressor's attack only once
-                        # the victim is up + measuring (a saturating aggressor started at
-                        # its own boot starves the victim VM's boot -> sshd refused).
-                        antag_pid=$(INTP_VMG_BOOT_ONLY=1 INTP_CPUSET="$CPUSET_B" launch_workload "$env" "$antag_log" "$antag_dur" "$aargs" "$cname_a" 2>&1 | tail -1 || echo 0)
-                        # The aggressor VM's SSH conn info is in $outdir/.vmg-state (written
-                        # by its boot); capture it for run_one BEFORE the victim launch
-                        # overwrites that file. INTP_VMG_ATTACK_* tells run_one to fire the
-                        # attack into this VM after the victim profiler starts.
-                        if [ "$DRY_RUN" -eq 0 ] && [ -f "$outdir/.vmg-state" ]; then
-                            # shellcheck disable=SC1090,SC1091
-                            . "$outdir/.vmg-state"
-                            export INTP_VMG_ATTACK_TMPDIR="$INTP_VMG_TMPDIR" \
-                                   INTP_VMG_ATTACK_SSHPORT="$INTP_VMG_SSHPORT" \
-                                   INTP_VMG_ATTACK_CG="$INTP_VMG_GUEST_CGROUP" \
-                                   INTP_VMG_ATTACK_ARGS="$aargs" \
-                                   INTP_VMG_ATTACK_DURATION="$antag_dur"
-                        fi
-                    else
-                        antag_pid=$(INTP_CPUSET="$CPUSET_B" launch_workload "$env" "$antag_log" "$antag_dur" "$aargs" "$cname_a" || echo 0)
-                        [ "$DRY_RUN" -eq 0 ] && sleep 3
-                    fi
-                    # Now run the victim measurement -- profiler attaches to victim
-                    run_one pairwise "$env" "$variant" "$name" "$vargs" "$r" "$DURATION"
-                    unset INTP_VMG_ATTACK_TMPDIR INTP_VMG_ATTACK_SSHPORT INTP_VMG_ATTACK_CG \
-                          INTP_VMG_ATTACK_ARGS INTP_VMG_ATTACK_DURATION
-                    stop_workload "$env" "$antag_pid" "$cname_a"
+                    _run_pair "$env" "$variant" "$name" "$vargs" "$aargs" "$press" "$r"
                 done
             done
         done
     done
     [ "$selected" -gt 0 ] || warn "pairwise: no entry matched --workloads; nothing was run"
+}
+
+# Neighbor campaign (D63). Every round measures each cell once, in a new random order, so
+# that the runs of a cell are spread over the campaign and a slow change of the host
+# reaches all cells alike. Any number of complete rounds is a balanced set: a file named
+# STOP in the output directory ends the stage after the round that is running.
+stage_neighbors() {
+    log "== neighbors (each victim alone and next to ${#NEIGHBORS[@]} kinds of neighbor; seed=$RUN_SEED) =="
+    local env variant v n victim r cell name vargs nargs i cells order orders="$OUTPUT_DIR/neighbors-order.tsv"
+    [ -e "$orders" ] || printf 'round\tposition\tenv\tvariant\tpair\n' > "$orders"
+    for r in $(seq 1 "$REPS"); do
+        [ ! -e "$OUTPUT_DIR/STOP" ] || { log "  STOP found: $((r - 1)) complete rounds"; return 0; }
+        cells=()
+        for env in "${ENVS[@]}"; do
+            for variant in "${VARIANTS[@]}"; do
+                for v in "${NEIGHBOR_VICTIMS[@]}"; do
+                    for n in "${NEIGHBORS[@]}"; do
+                        [ "${n%%|*}" != idle ] || [ "$env" = vm-guest ] || continue
+                        victim="${v%%|*}"
+                        workload_selected "$victim" || workload_selected "${victim}__vs__${n%%|*}" || continue
+                        cells+=("$env|$variant|${victim}__vs__${n%%|*}|${v#*|}|${n#*|}")
+                    done
+                done
+            done
+        done
+        order=(); i=0
+        _overhead_shuffle_into "$(_overhead_subseed "neighbors-$r")" order "${cells[@]}"
+        for cell in "${order[@]}"; do
+            IFS='|' read -r env variant name vargs nargs <<< "$cell"
+            i=$((i + 1))
+            grep -q "^$r	$i	" "$orders" || printf '%s\t%s\t%s\t%s\t%s\n' "$r" "$i" "$env" "$variant" "$name" >> "$orders"
+            if [ "$env" = vm-guest ]; then
+                INTP_VMG_BOOT_ONLY=1 _run_pair "$env" "$variant" "$name" "$vargs" "$nargs" neighbor "$r"
+            else
+                _run_pair "$env" "$variant" "$name" "$vargs" "$nargs" neighbor "$r"
+            fi
+        done
+        log "  round $r of $REPS complete"
+    done
 }
 
 # -----------------------------------------------------------------------------
@@ -5049,6 +5379,7 @@ _overhead_proc_stat_delta_tsv() {
         for (i=1; i<=10; i++) {
             d = A[i] - B[i]
             printf "%s\t%d\n", labels[i], d
+            if (i > 8) continue            # the time of guests is in user and nice already
             total += d
             # Standard "non-idle" busy: exclude idle (4) and iowait (5).
             if (i != 4 && i != 5) busy += d
@@ -5100,6 +5431,46 @@ _overhead_parse_stressng() {
         }' "$1"
 }
 
+# The second cgroup of the overhead stage on bare metal and in a container (D70).
+# _overhead_second_start <env> <dir> <name> <seconds>: starts its load and prints the pid (0: none).
+_overhead_second_start() {
+    local env="$1" dir="$2" name="$3" seconds="$4" set="$CPUSET_A"
+    [ "$OVERHEAD_SECOND" != apart ] || set="$CPUSET_B"
+    mkdir -p "$dir"
+    INTP_CPUSET="$set" launch_workload "$env" "$dir/workload.log" "$seconds" "$OVERHEAD_SECOND_ARGS" "$name" 2>&1 | tail -1 || echo 0
+}
+
+# _overhead_second_runs <env> <name> <pid>: yes when its load runs, on bare metal in a cgroup of
+# its own, else no.
+_overhead_second_runs() {
+    [ "$DRY_RUN" -eq 0 ] || { echo yes; return 0; }
+    case "$3" in ''|0|*[!0-9]*) echo no; return 0 ;; esac
+    if [ "$1" = container ]; then
+        [ "$(docker inspect -f '{{.State.Running}}' "$2" 2>/dev/null)" = true ] && echo yes || echo no
+    else
+        kill -0 "$3" 2>/dev/null && grep -qs . "/sys/fs/cgroup/intp-bench-$2/cgroup.procs" && echo yes || echo no
+    fi
+}
+
+# _overhead_second_end <env> <name> <pid>: ends the load by SIGTERM, with which stress-ng still
+# prints what it did, and removes what it leaves. Only stress-ng gets the signal: in a container
+# the first process can be the shell that started it, and the container would end with the shell.
+_overhead_second_end() {
+    local env="$1" name="$2" pid="$3" cg="" i
+    [ "$DRY_RUN" -eq 0 ] || return 0
+    case "$pid" in
+        ''|0|*[!0-9]*) ;;
+        *)  [ "$(cat "/proc/$pid/comm" 2>/dev/null)" != stress-ng ] || kill -TERM "$pid" 2>/dev/null || true
+            pkill -TERM -x stress-ng -P "$pid" 2>/dev/null || true
+            for i in $(seq 75); do kill -0 "$pid" 2>/dev/null || break; sleep 0.2; done ;;
+    esac
+    [ "$env" != bare ] || cg="/sys/fs/cgroup/intp-bench-$name"
+    stop_workload "$env" "$pid" "$name" "$cg" || warn "[overhead] the second load did not stop by itself"
+}
+
+# The cgroup of the second load inside a guest, next to /sys/fs/cgroup/intp-vmg-wl.
+VMG_SECOND_CGROUP=/sys/fs/cgroup/intp-vmg-second
+
 # One arm of one (env, ref, rep). Caller already enforced kernel/env gating.
 _overhead_run_arm() {
     local env="$1" arm="$2" rid="$3" rargs="$4" r="$5"
@@ -5120,19 +5491,65 @@ _overhead_run_arm() {
     mkdir -p "$subdir"
     local wl_log="$subdir/workload.log"
     local prof="$subdir/profiler.tsv"
-    local cname="intp-bench-ovh-${arm}-${rid}-${r}-$$"
+    local cname="intp-bench-ovh-${arm/@/-}-${rid}-${r}-$$"
     local total=$(( OVH_WARMUP + OVERHEAD_DURATION ))
-    log "  overhead [$env $arm $rid rep=$r] total=${total}s warmup=${OVH_WARMUP}s window=${OVERHEAD_DURATION}s"
+    log "  overhead [$env $arm $rid rep=$r] total=${total}s warmup=${OVH_WARMUP}s window=${OVERHEAD_DURATION}s${OVERHEAD_SECOND:+ second=$OVERHEAD_SECOND}"
+
+    # (D70) The second cgroup works before the measured load starts and until it is over. In
+    # a guest it is a cgroup of the guest, which starts below, once the guest is up.
+    local s_dir="$subdir/second" s_name="intp-bench-ovh2-${rid}-${r}-$$" s_pid=0 s_before="" s_alive=""
+    local s_seconds=$(( total + OVERHEAD_SECOND_LEAD + OVERHEAD_SECOND_TAIL ))
+    if [ -n "$OVERHEAD_SECOND" ] && [ "$env" != "vm-guest" ]; then
+        s_pid=$(_overhead_second_start "$env" "$s_dir" "$s_name" "$s_seconds")
+        [ "$DRY_RUN" -eq 1 ] || sleep "$OVERHEAD_SECOND_LEAD"
+        s_before=$(_overhead_second_runs "$env" "$s_name" "$s_pid")
+        if [ "$s_before" != yes ]; then
+            warn "[overhead/$arm/$rid] the second load did not start"
+            _overhead_second_end "$env" "$s_name" "$s_pid"
+            record_index "$env" "$arm" overhead "$rid" "$r" "$(date -Iseconds)" 0 1 "" "" "" "second_failed" "system-wide"
+            return 0
+        fi
+    fi
 
     local t0; t0=$(date +%s.%N)
     local wpid
-    wpid=$(launch_workload "$env" "$wl_log" "$total" "$rargs" "$cname" 2>&1 | tail -1 || echo 0)
+    wpid=$(INTP_VMG_BOOT_ONLY=1 launch_workload "$env" "$wl_log" "$total" "$rargs" "$cname" 2>&1 | tail -1 || echo 0)
     if [ -z "$wpid" ] || [ "$wpid" = "0" ]; then
         warn "[overhead/$arm/$rid] workload launch failed"
+        [ -z "$s_before" ] || _overhead_second_end "$env" "$s_name" "$s_pid"
         record_index "$env" "$arm" overhead "$rid" "$r" "$(date -Iseconds)" 0 1 "" "" "" "launch_failed" "system-wide"
         return 0
     fi
     local wl_cgroup="${CURRENT_WORKLOAD_CGROUP:-}"
+    # launch_workload ran in a subshell: on bare metal its cgroup is known by its name, as in
+    # run_one. Without it the profiler looks up /proc/<pid>/cgroup, and right after the start
+    # the load is still in the harness's own cgroup.
+    if [ "$env" = "bare" ] && [ "$USE_CGROUP_TARGETING" = "1" ] && [[ "$rargs" != COMPOSE:* ]]; then
+        wl_cgroup="/sys/fs/cgroup/intp-bench-$cname"
+    fi
+    export CURRENT_ENV="$env"        # run_profiler goes into a guest by it
+    if [ "$env" = "vm-guest" ] && [ -f "$subdir/.vmg-state" ]; then
+        # shellcheck disable=SC1091
+        . "$subdir/.vmg-state"
+        export INTP_VMG_TMPDIR INTP_VMG_SSHPORT INTP_VMG_GUEST_PID INTP_VMG_GUEST_CGROUP
+        rm -f "$subdir/.vmg-state"
+        # booted without a load: the checkout goes in first, in every arm
+        _vmg_stage_checkout "$INTP_VMG_TMPDIR" "$INTP_VMG_SSHPORT"
+        if [ -n "$OVERHEAD_SECOND" ]; then
+            _vmg_start_second "$INTP_VMG_TMPDIR" "$INTP_VMG_SSHPORT" "$VMG_SECOND_CGROUP" "$OVERHEAD_SECOND_ARGS" "$s_seconds" || true
+            sleep "$OVERHEAD_SECOND_LEAD"
+            s_before=no
+            ! _vmg_second_runs "$INTP_VMG_TMPDIR" "$INTP_VMG_SSHPORT" "$VMG_SECOND_CGROUP" || s_before=yes
+            if [ "$s_before" != yes ]; then
+                warn "[overhead/$arm/$rid] the second load did not start in the guest"
+                stop_workload "$env" "$wpid" "$cname" "$wl_cgroup" || true
+                record_index "$env" "$arm" overhead "$rid" "$r" "$(date -Iseconds)" 0 1 "" "" "" "second_failed" "system-wide"
+                return 0
+            fi
+        fi
+        INTP_VMG_GUEST_PID=$(_vmg_start_workload "$INTP_VMG_TMPDIR" "$INTP_VMG_SSHPORT" "$INTP_VMG_GUEST_CGROUP" "$rargs" "$total")
+        export INTP_VMG_GUEST_PID
+    fi
 
     # Head-start: let the workload reach steady state before any sampling.
     [ "$DRY_RUN" -eq 0 ] && [ "$OVH_WARMUP" -gt 0 ] && sleep "$OVH_WARMUP"
@@ -5159,7 +5576,14 @@ _overhead_run_arm() {
         : > "$prof"   # empty marker; baseline arm has no profiler output
         echo 0 > "$prof.samples"
     else
-        run_profiler "$arm" "$prof" "$OVERHEAD_DURATION" "$wpid" "$wl_cgroup" || true
+        # v3.3@NAME is v3.3 with the binary of another release: what run_profiler calls sees these
+        local rel
+        for rel in "${OVERHEAD_RELEASES[@]}"; do
+            [ "${arm#*@}" = "${rel%%=*}" ] || continue
+            local V2_1_BIN V3_3_BIN
+            V2_1_BIN=$(release_bin "${rel#*=}" v2.1); V3_3_BIN=$(release_bin "${rel#*=}" v3.3)
+        done
+        run_profiler "${arm%@*}" "$prof" "$OVERHEAD_DURATION" "$wpid" "$wl_cgroup" || true
     fi
 
     # Wait for perf stat (same window length) before snapping the closing CPU.
@@ -5172,15 +5596,39 @@ _overhead_run_arm() {
     cg_after=$(_overhead_cgroup_cpustat_snapshot "$wl_cgroup")
 
     # The workload exits on its own --timeout; this waits for the residual.
-    [ "$DRY_RUN" -eq 0 ] && wait_pid_timeout "$wpid" "$WAIT_TIMEOUT_S" "overhead/$arm/$rid" || true
-    stop_workload "$env" "$wpid" "$cname" "$wl_cgroup"
+    # A guest stays up when its workload ends, and its console has no throughput; the
+    # workload.log of a container has only its id.
+    local thr_log="$wl_log" i
+    if [ "$env" = "vm-guest" ]; then
+        thr_log="$subdir/workload-guest.log"
+        if [ "$DRY_RUN" -eq 1 ]; then
+            :
+        elif [ -n "$OVERHEAD_SECOND" ]; then
+            mkdir -p "$s_dir"
+            s_alive=$(_vmg_collect_with_second "${INTP_VMG_TMPDIR:-}" "${INTP_VMG_SSHPORT:-}" "${INTP_VMG_GUEST_CGROUP:-}" "$VMG_SECOND_CGROUP" "$thr_log" "$s_dir/workload-guest.log")
+        else
+            _vmg_collect_log "${INTP_VMG_TMPDIR:-}" "${INTP_VMG_SSHPORT:-}" "$thr_log"
+        fi
+    else
+        [ "$DRY_RUN" -eq 0 ] && wait_pid_timeout "$wpid" "$WAIT_TIMEOUT_S" "overhead/$arm/$rid" || true
+        # (D70) the measured load is over: did the second one work until now? Then it ends too
+        if [ -n "$OVERHEAD_SECOND" ]; then
+            s_alive=$(_overhead_second_runs "$env" "$s_name" "$s_pid")
+            _overhead_second_end "$env" "$s_name" "$s_pid"
+        fi
+    fi
+    if [ "$env" = "container" ] && [ "$DRY_RUN" -eq 0 ]; then
+        thr_log="$subdir/workload-container.log"
+        for i in $(seq 25); do grep -q 'metrc:' "$thr_log" 2>/dev/null && break; sleep 0.2; done
+    fi
+    stop_workload "$env" "$wpid" "$cname" "$wl_cgroup" || warn "[overhead/$arm/$rid] the workload did not stop by itself"
 
     local elapsed
     elapsed=$(awk -v t0="$t0" 'BEGIN{cmd="date +%s.%N";cmd|getline t1;close(cmd);printf "%.3f",t1-t0}')
 
     # (A) Throughput from stress-ng metrics-brief.
     local thr bo rt opr opu
-    thr=$(_overhead_parse_stressng "$wl_log" 2>/dev/null || true)
+    thr=$(_overhead_parse_stressng "$thr_log" 2>/dev/null || true)
     [ -z "$thr" ] && thr=$'NA\tNA\tNA\tNA'
     IFS=$'\t' read -r bo rt opr opu <<< "$thr"
     {
@@ -5200,7 +5648,21 @@ _overhead_run_arm() {
     {
         printf 'arm=%s\nrid=%s\nrep=%d\nseed=%s\nwarmup_s=%s\nwindow_s=%s\ntotal_s=%s\nelapsed_s=%s\nwl_pid=%s\nwl_cgroup=%s\nvolpert=%s\n' \
             "$arm" "$rid" "$r" "$RUN_SEED" "$OVH_WARMUP" "$OVERHEAD_DURATION" "$total" "$elapsed" "$wpid" "${wl_cgroup:-}" "$OVERHEAD_VOLPERT"
+        [ -z "$OVERHEAD_SECOND" ] || printf 'second=%s\n' "$OVERHEAD_SECOND"
     } > "$subdir/run.meta"
+    # (D70) the run counts only if the second load worked from before the start of the measured
+    # one until its end
+    if [ -n "$OVERHEAD_SECOND" ]; then
+        local s_log="$s_dir/workload.log" s_ops
+        if [ "$env" = "container" ]; then     # as for the measured load: its log ends a moment after the container
+            s_log="$s_dir/workload-container.log"
+            [ "$DRY_RUN" -eq 1 ] || for i in $(seq 25); do grep -q 'metrc:' "$s_log" 2>/dev/null && break; sleep 0.2; done
+        fi
+        [ "$env" != "vm-guest" ] || s_log="$s_dir/workload-guest.log"
+        s_ops=$(_overhead_parse_stressng "$s_log" 2>/dev/null | cut -f3 || true)
+        printf 'where\t%s\nargs\t%s\nlead_s\t%s\nran_before\t%s\nalive_at_end\t%s\nbogo_ops_per_s_real\t%s\n' \
+            "$OVERHEAD_SECOND" "$OVERHEAD_SECOND_ARGS" "$OVERHEAD_SECOND_LEAD" "${s_before:-NA}" "${s_alive:-NA}" "${s_ops:-NA}" > "$subdir/second.tsv"
+    fi
     echo "$elapsed" > "$subdir/elapsed_s"
 
     local note prof_path
@@ -5221,6 +5683,10 @@ stage_overhead() {
     if [ "$OVERHEAD_VOLPERT" -eq 1 ] && ! command -v perf >/dev/null 2>&1; then
         warn "--overhead-volpert: 'perf' not found; perf-stat data will be skipped"
     fi
+    if [ -n "$OVERHEAD_SECOND" ]; then
+        [ "$OVERHEAD_SECOND" != apart ] || [ -n "$CPUSET_B" ] || die "--overhead-second apart: no CPU set B (CPU pinning is off)"
+        log "   second cgroup in every run ($OVERHEAD_SECOND): $OVERHEAD_SECOND_ARGS"
+    fi
 
     # Build the kernel-OK arm pool once. Baseline is also an arm so that all
     # five (or however many) arms compete on equal footing in the shuffle.
@@ -5229,10 +5695,17 @@ stage_overhead() {
     for v in "${VARIANTS[@]}"; do
         if variant_kernel_ok "$v"; then arms_pool+=("$v"); fi
     done
+    local rel
+    for rel in "${OVERHEAD_RELEASES[@]}"; do
+        for v in v2.1 v3.3; do
+            if variant_selected "$v" && variant_kernel_ok "$v"; then arms_pool+=("$v@${rel%%=*}"); fi
+        done
+    done
 
     local env r entry rid rargs arm
     for env in "${ENVS[@]}"; do
         for r in $(seq 1 "$REPS"); do
+            [ ! -e "$OUTPUT_DIR/STOP" ] || { log "  STOP found before rep $r of $env"; return 0; }
             local refs_seed
             refs_seed=$(_overhead_subseed "refs-$env-$r")
             local refs_order=()
@@ -5426,7 +5899,7 @@ main() {
     write_metadata
     preflight_mem_bw_ceiling
 
-    trap 'restore_cpu_env; stop_resctrl_helper; _vm_kill_orphan_qpids; _vm_cleanup_tmpdirs; _vm_guest_cleanup; _workdir_common && rm -rf -- "${WORKDIR_HOST:?}"/intp-bench-* 2>/dev/null' EXIT INT TERM
+    trap 'restore_cpu_env; stop_resctrl_helper; _host_rdt_cleanup; _vm_kill_orphan_qpids; _vm_cleanup_tmpdirs; _vm_guest_cleanup; _workdir_common && rm -rf -- "${WORKDIR_HOST:?}"/intp-bench-* "${WORKDIR_HOST:?}"/intp-vm*-* 2>/dev/null' EXIT INT TERM
 
     log "== intp-bench =="
     log "output: $OUTPUT_DIR"
@@ -5439,6 +5912,7 @@ main() {
     stage_enabled build      && stage_build
     stage_enabled solo       && stage_solo
     stage_enabled pairwise   && stage_pairwise
+    stage_enabled neighbors  && stage_neighbors
     stage_enabled overhead   && stage_overhead
     stage_enabled timeseries && stage_timeseries
     # Portable benchmark (C26) is a SEPARATE capture (portable.tsv) with its own

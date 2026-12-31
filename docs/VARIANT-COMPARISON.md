@@ -282,8 +282,8 @@ same). mbw resolution is bounded by the 1-second helper polling rate.
 Both mbw and llcocc gracefully degrade to 0 if the helper is not
 running or the hardware is unavailable.
 
-**Deployment requirements.** Kernel 6.8+, SystemTap 5.x, kernel
-debuginfo, Intel RDT or AMD PQoS hardware (Broadwell-EP+, EPYC Rome+),
+**Deployment requirements.** Kernel 6.8+ and its headers, SystemTap
+5.x, Intel RDT or AMD PQoS hardware (Broadwell-EP+, EPYC Rome+),
 uncore IMC PMU exposed as `/sys/bus/event_source/devices/uncore_imc_*`.
 Two processes during a session: helper (foreground or background;
 root for `perf_event_open` and resctrl writes) and the stap-loaded

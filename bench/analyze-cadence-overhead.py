@@ -36,14 +36,14 @@ import p2_figio  # noqa: E402  (shared {png,pdf} output layout)
 import sa_style  # noqa: E402  (Seminario de Andamento printed geometry)
 import jsa_style  # noqa: E402  (JSA manuscript printed geometry)
 
-BUDGET_PCT = 2.5  # the manuscript's disclosed overhead budget (fig:overhead caption)
+BUDGET_PCT = 2.5  # the largest median on ref_cpu and ref_stream, which the manuscript quotes
 
 # The SA deck embeds the PNG siblings of these PDFs.
 
 THPT_KEY = "bogo_ops_per_s_real"
 REFS = ["ref_cpu", "ref_stream", "ref_disk"]
-# ref_disk throughput (hdd writes) is I/O-variance-dominated (±7-9% run-to-run,
-# swamping the ~1-2% profiler overhead) -> kept in the table for transparency
+# ref_disk throughput (hdd writes) varies more from run to run than the ~1-2%
+# profiler overhead (unprofiled()) -> kept in the table for transparency
 # but excluded from the F9 curve, where cpu/stream are the reliable probes.
 FIG_REFS = ["ref_cpu", "ref_stream"]
 REF_COLOR = {"ref_cpu": "#1f77b4", "ref_stream": "#2ca02c", "ref_disk": "#d62728"}
@@ -71,6 +71,18 @@ def thpt(cell):
     except (OSError, ValueError):
         pass
     return None
+
+
+def unprofiled(th, env, intervals):
+    """Lines of the report: how far the single runs without a profiler lie from the median that every overhead is relative to."""
+    lines = [f"## {env} — the runs without a profiler, lowest and highest in % from their median (Section 6.4.1 of the JSA article)\n",
+             "| ref | " + " | ".join(f"{iv:g}s" for iv in intervals) + " |", "|---" * (len(intervals) + 1) + "|"]
+    for ref in REFS:
+        runs = [th.get((iv, env, "_baseline", ref)) for iv in intervals]
+        if any(runs):
+            lines.append(f"| {ref.replace('ref_', '')} | " + " | ".join(
+                f"{100 * (min(x) / median(x) - 1):+.1f} to {100 * (max(x) / median(x) - 1):+.1f}" if x else "—" for x in runs) + " |")
+    return lines + [""]
 
 
 def render_sa(ov, ci, intervals, variants, env0, figdir):
@@ -170,10 +182,10 @@ def render_jsa(ov, ci, intervals, variants, env0, out_path):
     ax.axhline(0, color="grey", lw=0.6)
     ax.axhline(BUDGET_PCT, color=jsa_style.VERMILLION, lw=0.9, ls=":",
                zorder=1)
-    ax.text(intervals[0] * 0.92, BUDGET_PCT + 0.12,
-            f"{BUDGET_PCT:g}% overhead budget",
+    ax.text((intervals[-2] * intervals[-1]) ** 0.5, BUDGET_PCT + 0.12,          # between two intervals, off the error bars
+            f"largest median: {BUDGET_PCT:g}%",
             color=jsa_style.VERMILLION, fontsize=jsa_style.ANNOT,
-            ha="left", va="bottom")
+            ha="center", va="bottom")
 
     series = [(var, ref) for var in variants for ref in FIG_REFS]
     span = 0.11
@@ -207,7 +219,7 @@ def render_jsa(ov, ci, intervals, variants, env0, out_path):
     ax.grid(True, which="both", ls=":", alpha=0.3)
 
     handles = [plt.Line2D([0], [0], color=ref_color[r], marker="o", lw=1.2,
-                          ms=4.0, label=r.replace("ref_", "ref: "))
+                          ms=4.0, label={"ref_cpu": "CPU-bound workload", "ref_stream": "memory-streaming workload"}[r])
                for r in FIG_REFS]
     for var in variants:
         handles.append(plt.Line2D(
@@ -216,7 +228,7 @@ def render_jsa(ov, ci, intervals, variants, env0, out_path):
             label=jsa_style.VARIANT_LABEL.get(var, var)))
     fig.legend(handles=handles, loc="outside lower center",
               ncol=len(handles), frameon=False, fontsize=jsa_style.LEGEND,
-              handlelength=1.2, handletextpad=0.4, columnspacing=0.9)
+              handlelength=2.6, handletextpad=0.5, columnspacing=1.6)      # long enough to show the dashes
 
     spec = jsa_style.FigSpec(jsa_style.TEXT_WIDTH, 2.55, "fig:overhead")
     w, h = jsa_style.save(fig, Path(out_path), spec)
@@ -316,11 +328,12 @@ def main() -> int:
                 mx = max((abs(x) for x in d.values()), default=0)
                 L.append(f"| {var} · {ref.replace('ref_','')} | " + " | ".join(cells) + f" | {mx:.2f} |")
         L.append("")
+        L += unprofiled(th, env, intervals)
     # headline: mean overhead at the finest vs coarsest cadence, per variant
     fine, coarse = intervals[0], intervals[-1]
     L.append("## Headline\n")
     L.append("_Headline uses the throughput-stable cpu/stream refs; ref_disk is "
-             "I/O-variance-dominated (±7-9% run-to-run) and is shown in the table "
+             "I/O-variance-dominated (single runs without a profiler lie up to 7 %, and one 38 %, from their median) and is shown in the table "
              "but excluded from the F9 curve + this summary._\n")
     for var in variants:
         fvals = [ov[(envs[0], var, r)][fine] for r in FIG_REFS if fine in ov.get((envs[0], var, r), {})]

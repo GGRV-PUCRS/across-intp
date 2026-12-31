@@ -5,9 +5,10 @@ not explain. The first five tests look for their causes. Each of them runs the
 load of the campaign again and changes one thing at a time. The next five do the
 same for the first study, the one of the SBAC-PAD article: two differences between
 its systems, and three between its variants. `busy-cores.sh` is about the processor of a
-host, and the last two are about what the metrics mean: `llcocc` next to a program that
+host, and the next two are about what the metrics mean: `llcocc` next to a program that
 reads files from a disk, and common events of the processor in the place of RDT. D51
-says which loads of the two studies read from the disk.
+says which loads of the two studies read from the disk. The last one, `guest-disk-pauses.sh`,
+is about a load of the experiments of the second host (D63).
 
 | Test | What the campaign shows | What the test changes | Answer |
 | --- | --- | --- | --- |
@@ -24,20 +25,24 @@ says which loads of the two studies read from the disk.
 | `busy-cores.sh` | next to an aggressor, the clock of every victim falls by 17 to 21 % on bare metal | the number of busy cores in a socket, and a limit of the clock, on any host | it depends on the deep idle states. The host of the readings has them off, and the same 2.6 GHz with one busy core and with all of them. With them on, the clock falls from 3.4 to 2.6 GHz, and a limit at the base clock holds it |
 | `disk-reads.sh` | nothing. In use, `llcocc` of all programs together falls while one of them reads from a disk | whether the data come from the disk or from memory, with or without the page cache, and whether they are read, used or written | what a program reads from the disk and uses takes cache from the other programs, and the processor counts it for none. Through the page cache it takes most of it |
 | `portable-counters.sh` | nothing. Without RDT, a profiler has only events that most processors count, such as the miss ratio of the cache | the load, alone and next to app05, with both kinds of counters at the same time | no event stands for the occupancy: when a neighbor takes cache, the occupancy falls and the miss ratio rises. All misses of the cache rank the loads as the bandwidth does |
+| `guest-disk-pauses.sh` | in a guest, v3.3 reads `blk` of the disk load (app13) at 0 in about half of the samples and at 100 % in the others, and v2.1 at 99 % in all | whether the journal of the guest asks its disk for flushes, and whether the cgroup of the load has the io controller; next to each run, what the disk of the guest, the tasks of the load and the process of the guest do in each second | not found by the rule of D71, because its counter of the requests on their way reads 0 in every second. The other readings point to the flushes of the journal: without them the load never stands still, and every pause ends when a flush ends (D75) |
 
 [DECISIONS.md](../../DECISIONS.md) has the numbers and what follows from them:
 D40 for the first tests, D46 for `memory-use.sh` and the second part of
 `cache-misses.sh`, D43 for `disk-busy-time.sh`, D44 for `socket-load.sh`, D55 for
 `stall-monitor.sh` and `link-speed.sh`, D57 and D58 for `connection-table.sh`, D56 for
-`busy-cores.sh`, D51 for `disk-reads.sh`, and D53 for `portable-counters.sh`.
+`busy-cores.sh`, D51 for `disk-reads.sh`, D53 for `portable-counters.sh`, and D71 and D75
+for `guest-disk-pauses.sh`. The checks
+of the profilers, at the end of the next section, are in D25, D26 and D34 to D36, and in
+C38 of [DECISIONS-container.md](../../docs/DECISIONS-container.md).
 
 ## The readings
 
-`readings/` has one line per run, of 23, 24, 26 and 28 December 2026. All but those
+`readings/` has one line per run, of 12, 23, 24, 26 and 28 December 2026. All but those
 of `disk-busy-time.tsv` and `connection-table-kernels.tsv` come from a host with two Xeon
 Silver 4514Y processors and kernel 7.3.8. The profilers are those of v0.2.8, and stress-ng is 0.17.06, as in
-the campaign, but for the tests of 28 December (below). This prints the numbers
-that the texts quote:
+the campaign, but for the tests of 28 December and the checks of the profilers (below).
+This prints the numbers that the texts quote:
 
 ```bash
 python3 bench/analyze-cause-tests.py
@@ -137,11 +142,61 @@ next to app05. Its runs counted for 10 s after 6 s of warm-up, and the script no
 so for 12 s after 8 s. The present names of the columns, and the column `seconds`, were
 put in after the runs. The events are counts of the whole run, for the cgroup of the load.
 
+`guest-disk-pauses.tsv` has one run of 60 s of each of the three cases, taken on 31 December
+2026 after the runs of D70: how many samples of `blk` v3.3 wrote, and how many of them are at
+90 % or more and at 5 % or less. `guest-disk-pauses-seconds.tsv` has one line for each of the
+83 seconds of each run. In the guest: the CPU time and the I/O pressure of the cgroup of the
+load, the counters of its disk (writes that ended, requests on their way, flushes that ended
+and their time), how many tasks of the load ran or had the journal in their kernel stack, the
+function in which most of the others slept, and the stack of the thread of the journal. On
+the host: how many threads of the process of the guest were in a sync call or in a write, and
+what the host wrote to its disk. The load stands still in a second in which its cgroup uses
+less than 5 % of one CPU (D71). The counter of the requests on their way reads 0 in every
+second, so the rule of D71 could not give a reason; the last table of the script, which D75
+added after the runs, has the flushes and the pauses.
+
 The readings of 23 to 26 December were taken with the default CPU frequency governor of
 that host, `schedutil`. The harness sets it to `performance`, and the tests that depend on
 the speed of a load do so since 28 December (`clock.sh`). `cache-misses-performance-governor.tsv`
 has three rounds of the network load with it. They agree with the earlier ones, because the
 default keeps busy CPUs at the same clock (D56).
+
+### Checks of the profilers
+
+The JSA article also quotes three checks from the same host that have no script here. Where
+their load is stress-ng, it is 0.20.01. `release` names the code of the profiler. A column of
+samples has one for each second, with a space between them.
+
+`conference-defects.tsv` has the defects of Table S2 of the supplement, before and after their corrections, of
+12 and 23 December. `reference` is what the kernel counted in the same run: the traffic of
+the memory controllers by its own definition of the events, the busy time of the disk, the
+cache events of the process, or the CPU time of the cgroup. The article quotes the means of
+all samples, and for the ceiling and the CPU time those without the first one; the script
+prints both.
+
+The bandwidths in it are whole percents of 140.8 GB/s, the ceiling of that host. In the case
+`encoding alone`, the events are right, but still those of the first socket only. v1.1 ran
+before its correction with an option of v0.2.3, which names the memory controllers of this
+host. The traffic that the kernel counted is divided by the 15 s of the test; the counters
+ran for 15.01 s, so it is 0.1 % too high. In `blk`, v2 reads the whole disk, and v3.2 and
+v3.3 only the requests of the target. ad34169 is a commit between v0.2.7 and v0.2.8.
+
+`incus-rdt.tsv` has `mbw` and `llcocc` of six threads that read memory in one container of
+Incus, on 23 December, for one release and variant after the other. v0.2.0 is the release of
+the campaign. `llcocc` rises from sample to sample, because it counts only what the load has
+brought into the cache since the profiler started.
+
+`sampled-cache-events.tsv` has `llcmr` of three loads of the campaign, with its commands, on
+23 December: 7 s next to v2.1, and then 7 s next to v3.3 and to a `perf stat` that counts
+the same events of the cgroup, all of the time. The direct count is the ratio of the totals of
+these 7 s, and the other columns are medians of the samples, which are lower for a load that comes
+in bursts: the mean of the v3.3 samples of app11 is 32.7 %, against 19.9 %. An earlier run, in which
+both profilers and `perf stat` shared the counters of the processor, is left out. It gave 31.7 %
+against 19.2 %.
+
+The victims of the campaign also ran on this host. Their 120 runs are in
+[bench/plot/dissertation/](../plot/dissertation/README.md#the-two-tables), and the script
+prints their speed, the clock, and how many workers of app07 the kernel ended.
 
 ## Running a test
 

@@ -1801,8 +1801,10 @@ ran.
 **Affected data.** 15 of the 168 Incus solo runs of the JSA campaign
 `01-tier-a-cross-deployment` (v2.1: 7, v3.3: 8; 1 or 2 of 12 reps in 11
 cells). Campaign `02-w5-colocation` carries copies of the same 15 runs as solo
-baselines; it has no Incus pairs. No other campaign has an Incus run. In these
-runs every metric reads about 0. They are also the runs that broke the
+baselines; it has no Incus pairs. No other campaign of `final/` has an Incus run.
+*Corrected on 2026-12-29 (DECISIONS.md D64):* the two earlier reference sets have such runs as
+well, 2 of 250 and 16 of 864, and the table now lists them. In these
+runs every metric reads about 0, except `blk` of v2.1, which reads the whole disk. They are also the runs that broke the
 one-status-per-(variant, environment) invariant of the backend status:
 `analyze-cross-deployment.py` reports 23 disagreements with them and none
 without them.
