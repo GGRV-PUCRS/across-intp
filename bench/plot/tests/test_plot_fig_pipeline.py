@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import importlib.util
+import os
 import re
 import subprocess
 import sys
@@ -31,6 +32,16 @@ def _repo(top: Path, listed="detect, build, solo, report", ran=("detect", "build
         (top / name).parent.mkdir(parents=True, exist_ok=True)
         (top / name).write_text(text)
     return top
+
+
+def test_the_command_of_the_dissertation_copies_what_the_diagram_reads(tmp_path):
+    """render-dissertation-figures.sh draws in a copy of the repository, which must give the same names."""
+    script = (REPO / "bench/render-dissertation-figures.sh").read_text().splitlines()
+    copy = [line for line in script if line.startswith("cp -r ")]
+    assert len(copy) == 1
+    (tmp_path / "tree").mkdir()
+    subprocess.run(["bash", "-c", copy[0]], check=True, env={"REPO": str(REPO), "WORK": str(tmp_path), "PATH": os.environ["PATH"]})
+    assert pipeline.read_automation(tmp_path / "tree") == pipeline.read_automation(REPO)
 
 
 def test_the_diagram_of_this_repository(tmp_path):

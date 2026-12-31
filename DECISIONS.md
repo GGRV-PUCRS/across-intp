@@ -4550,3 +4550,49 @@ The counts of D63 do not change: `blk` of v3.3 keeps its one response in a case 
 **In the article:** Section S8 of the supplement.
 
 *Effect on the archives:* none.
+
+## D76 - v0.4.0: the code that both texts cite, and the runs of the second host (2026-12-31)
+
+Both texts cite v0.3.2 (D60). They need a later release, for three reasons.
+
+- **They report experiments that came after it:** the neighbors of several kinds, the cost of the
+  profilers in three environments, the cost next to a second active cgroup and the test of the disk
+  load in a guest (D63, D65, D70, D71 and D73; results in D72, D74 and D75). The article said that
+  their data, automation and analysis were part of the next release.
+- **v0.3.2 does not draw the figures of the revised article.** Six of the nine are new (D62, D63).
+  It also lacks the scripts behind the tests, the correlations and the numbers of the text (D62,
+  D64, D66 and D68).
+- **The runs of the second host were in no public place.**
+
+v0.4.0 supersedes v0.3.2 as the code that both texts cite. No profiler changes: under `variants/`,
+only three notes on the design differ from v0.3.2. The runs of the second host were made with v2.1
+and v3.3 of v0.3.2, and the texts say so. The data of the first host stay in the record of v0.2.1.
+
+**The data file.** `across-intp-second-host-runs-20261231.tar.xz` is attached to the release, with
+its `SHA256SUMS` (13.0 MB, SHA-256
+`d1038d6a33808f56256b3479fc90aaf9e9c086a2d59f14abc6bf77e6d2febc54`). It has the output of the 2,129
+runs as the harness wrote it, what the queues logged, and a guide, `00-README.md`, with the command
+for each table. No run is left out, and every run counted at its first attempt. Two things differ
+from the files on the host: its name is `second-host`, in the 1,443 files that `REPLACED.tsv` lists,
+and the empty work directories of the harness are not there. `MANIFEST.sha256` has the checksum of
+each of the other 21,470 files.
+
+**What was checked,** on 31 December 2026, from a copy of the code without Git, the two public
+archives (those of v0.1.0 and v0.2.1, compared with the checksums that GitHub and Zenodo give) and
+the data file:
+
+- The commands of the guide print the tables behind D72, D74 and D75.
+- Figures 1 to 8 of the article and the five of its supplement are the same as in the text, pixel
+  by pixel at 600 dpi: Figures 1 to 3 with Matplotlib 3.10.9, with which they had been drawn, and
+  the others with 3.11.1. Figure 9 is the picture of `bench/plot/fig-procedure.tex`.
+- `render-dissertation-figures.sh` with its four arguments writes 37 files, and 36 are the same as
+  in the dissertation, pixel by pixel. The other one is the diagram of the automation: the
+  dissertation had the earlier drawing, whose names were typed in the script, and takes the new one.
+
+**A command that stopped.** `render-dissertation-figures.sh` draws in a copy of `bench/`, `docs/`
+and `provenance/`. The diagram of the automation is drawn from the code since 29 December, and it
+also reads the scripts of the top directory, which the copy did not have, so the command stopped
+there. No release has this defect. The copy now has those scripts, and a test makes the same copy
+and asks for the same names.
+
+*Effect on the archives:* none. One data file is new.
