@@ -4356,3 +4356,42 @@ it.
 Section S8 of the supplement with Tables S7 to S11.
 
 *Effect on the archives:* none. The runs are a data file of the release that follows.
+
+## D73 - A control for D70: the network load alone on the day of its runs (2026-12-31)
+
+*This entry was written after the runs of D70 were read and before the control ran. The results of
+both are in the next entry.*
+
+The runs of D70 ended, and `bench/analyze-neighbors.py --only second` compares them with the cost of
+the load alone, which D63 measured on 30 December. Six of the 24 comparisons differ, and four of the
+six are of the network load in Docker. Next to the second cgroup its cost is 8.9 and 8.5 points above
+that of the load alone under v2.1, on the CPUs of the load and on other cores, and 5.1 and 5.0 points
+above it under v3.3. Alone, the network load completed more with a profiler than without one (D72);
+next to the second cgroup it does not. D70 names the day as a limit of these comparisons: a change of
+the host between the two days would look like a difference. This control measures the cost of the
+network load alone in Docker on the day of D70, on the same boot of the host and after its queue.
+
+**Design.** Six rounds of the network load in Docker, with no second cgroup. In each round the load
+runs three times, in a new random order: without a profiler, with v2.1 and with v3.3, 60 s each, one
+sample per second, with the harness, the CPUs, the image and the settings of the queue of D70
+(`--stage overhead --env container --workloads ref_net --reps 6`, seed 73).
+
+**What will count as what.** For each variant and each place of the second cgroup, with the test of
+D70, the 95 % bootstrap interval of the difference of two medians, each set resampled by itself:
+
+1. *The day* explains a comparison of D70 when the cost of the load alone in the control differs from
+   its cost in D63, and the cost next to the second cgroup does not differ from the cost alone in the
+   control.
+2. *The second cgroup* explains it when the cost alone in the control does not differ from that in
+   D63, and the cost next to the second cgroup differs from the cost alone in the control.
+3. In every other case the two are not separated, and the article says so.
+
+The verdicts of D70 stay as they are, against the runs of D63. The control says only how the article
+reads the four of the network load in Docker. A run counts by the rules of D63, and fewer than six
+complete rounds are not used.
+
+**Limits.** The control comes after the runs of D70 and not in their rounds. It has the network load
+only, while a round of D63 and of D70 has the four loads. It says nothing about the VM, where one
+comparison of the network load differs as well, nor about the disk load, where one differs.
+
+*Effect on the archives:* none.
