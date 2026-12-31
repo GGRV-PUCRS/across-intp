@@ -46,7 +46,8 @@ mkdir -p "$WORK/tree"
 WORK="$(cd "$WORK" && pwd)"
 
 echo "== variant names of the dissertation, in a copy of the scripts"
-cp -r "$REPO/bench" "$REPO/docs" "$REPO/provenance" "$WORK/tree/"
+# The scripts of the top directory: the diagram of the automation is drawn from them and from bench/
+cp -r "$REPO/bench" "$REPO/docs" "$REPO/provenance" "$REPO"/*.sh "$WORK/tree/"
 cd "$WORK/tree"
 python3 bench/plot/dissertation/labels.py .
 
