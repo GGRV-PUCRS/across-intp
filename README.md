@@ -17,7 +17,7 @@ repository as a whole.
 | The JSA article's data | The sets of the first host: **version DOI [10.5281/zenodo.23071202](https://doi.org/10.5281/zenodo.23071202)**, the record of release [`v0.2.1`](https://github.com/GGRV-PUCRS/across-intp/releases/tag/v0.2.1), which holds the data files; no later release changes them. The sets of the second host: `across-intp-second-host-runs-20261231.tar.xz`, a file of release [`v0.4.0`](https://github.com/GGRV-PUCRS/across-intp/releases/tag/v0.4.0) and of its Zenodo record (see [Where the measurement data lives](#where-the-measurement-data-lives)) |
 | Earlier code releases | v0.2.2 ([10.5281/zenodo.24507470](https://doi.org/10.5281/zenodo.24507470)) is the code of the figures before the [defects found after publication](#defects-found-after-publication) were corrected; v0.2.3 ([10.5281/zenodo.25133106](https://doi.org/10.5281/zenodo.25133106)), v0.2.4 ([10.5281/zenodo.25195982](https://doi.org/10.5281/zenodo.25195982)), v0.2.5 ([10.5281/zenodo.25199861](https://doi.org/10.5281/zenodo.25199861)), v0.2.6 ([10.5281/zenodo.25205568](https://doi.org/10.5281/zenodo.25205568)), v0.2.7 ([10.5281/zenodo.25218281](https://doi.org/10.5281/zenodo.25218281)), v0.2.8 ([10.5281/zenodo.25579627](https://doi.org/10.5281/zenodo.25579627)), v0.3.0 ([10.5281/zenodo.25617184](https://doi.org/10.5281/zenodo.25617184)), v0.3.1 ([10.5281/zenodo.25686492](https://doi.org/10.5281/zenodo.25686492)) and v0.3.2 ([10.5281/zenodo.25733183](https://doi.org/10.5281/zenodo.25733183)) carry those corrections in steps (see [Releases](#releases)) |
 | The latest release, whatever it is | Concept DOI [10.5281/zenodo.21959350](https://doi.org/10.5281/zenodo.21959350) (the badge above); it moves with every release, so do not use it to cite the JSA results |
-| The SBAC-PAD 2026 paper and its artifact | Paper: **DOI [10.1109/SBAC-PAD70266.2026.00014](https://doi.org/10.1109/SBAC-PAD70266.2026.00014)** (full citation in [SBAC-PAD 2026 paper](#sbac-pad-2026-paper)). Artifact: release [`v0.1.0`](https://github.com/GGRV-PUCRS/across-intp/releases/tag/v0.1.0). It predates the Zenodo integration and has no version DOI; cite it by its tag, never by the concept DOI |
+| The SBAC-PAD 2026 paper and its artifact | Paper: **DOI [10.1109/SBAC-PAD70266.2026.00014](https://doi.org/10.1109/SBAC-PAD70266.2026.00014)** (full citation in [SBAC-PAD 2026 paper](#sbac-pad-2026-paper)). Artifact: release [`v0.1.0`](https://github.com/GGRV-PUCRS/across-intp/releases/tag/v0.1.0). It predates the Zenodo integration and has no version DOI; cite it by its tag, never by the concept DOI. Its data archives are also a Zenodo record of their own, **DOI [10.5281/zenodo.25854139](https://doi.org/10.5281/zenodo.25854139)** (D77) |
 
 The campaigns ran with release v0.2.0. Release v0.2.1 adds a post-campaign fix
 to the v2.1 profiler (thread and subtree enumeration, DECISIONS.md D16) and
@@ -585,9 +585,10 @@ Cloning the repository will not produce them; download them instead.
   of the article. The name of the host is `second-host` in it; nothing else in any file
   was changed ([DECISIONS.md](DECISIONS.md) D76).
 - **SBAC-PAD paper**: release assets of
-  [`v0.1.0`](https://github.com/GGRV-PUCRS/across-intp/releases/tag/v0.1.0) only
-  (no Zenodo record), about 350 MB of measurement output that would swamp a
-  source tree:
+  [`v0.1.0`](https://github.com/GGRV-PUCRS/across-intp/releases/tag/v0.1.0), about 350 MB of
+  measurement output that would swamp a source tree. The same three files are a Zenodo
+  record of their own, [25854139](https://zenodo.org/records/25854139) (DOI 10.5281/zenodo.25854139, D77);
+  the release itself has no version DOI:
 
 | v0.1.0 release asset | What it holds |
 | --- | --- |
