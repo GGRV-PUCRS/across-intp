@@ -4597,3 +4597,19 @@ there. No release has this defect. The copy now has those scripts, and a test ma
 and asks for the same names.
 
 *Effect on the archives:* none. One data file is new.
+
+## D77 - The data of the first study are also a Zenodo record (2026-12-31)
+
+The two archives of the SBAC-PAD campaign were files of release v0.1.0 on GitHub only. A release on
+GitHub has no DOI, and its files can be replaced. The dissertation draws the figures of its first
+study from the results archive, and `bench/analyze-first-study.py` reads both (D55, D57 and D67).
+
+They are now a record of their own, 10.5281/zenodo.25854139, of the type dataset. It has the three
+files of the release, byte for byte: `across-intp-sbac-results-v0.1.0.tar.gz`,
+`consolidation-raw.tar.gz` and the `SHA256SUMS` that covers both. Its date is that of the release,
+16 August 2026, and its version is 0.1.0.
+
+Release v0.1.0 and its tag stay as they are. The code of v0.1.0 still has no version DOI: cite the
+paper by its DOI and the data by this record.
+
+*Effect on the archives:* none. No file changed; the record is a second copy.
