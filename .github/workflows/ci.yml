@@ -23,8 +23,23 @@ jobs:
   guards:
     name: Guards
     runs-on: ubuntu-24.04
+    outputs:
+      docs_only: ${{ steps.changes.outputs.docs_only }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      # A change of documentation alone builds nothing: the other jobs are skipped.
+      - name: What changed
+        id: changes
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: echo "docs_only=$(bash ci/docs-only.sh "$BASE" HEAD)" | tee -a "$GITHUB_OUTPUT"
+
+      - name: Release names in the README and CITATION.cff
+        if: steps.changes.outputs.docs_only == 'true'
+        run: pipx run pytest -q ci/tests/test_release_names.py
 
       - name: v0-stap-2022 is unchanged
         run: bash ci/check-v0-frozen.sh
@@ -47,6 +62,8 @@ jobs:
         run: git ls-files -z '*.sh' ':!variants/v0-stap-2022' | xargs -0 shellcheck -s bash -S error
 
   c-variants:
+    needs: guards
+    if: needs.guards.outputs.docs_only != 'true'
     name: C variants • ${{ matrix.os }} • ${{ matrix.cc }}
     runs-on: ${{ matrix.os }}
     strategy:
@@ -85,6 +102,8 @@ jobs:
           make -C variants/v1.1-stap-modern CC=${{ matrix.cc }}
 
   ebpf-variants:
+    needs: guards
+    if: needs.guards.outputs.docs_only != 'true'
     # Ubuntu 24.04 only: the eBPF variants ran there (kernel 6.8) and need a
     # newer libbpf than 22.04 ships.
     name: eBPF variants • ubuntu-24.04
@@ -127,6 +146,8 @@ jobs:
           done
 
   scripts:
+    needs: guards
+    if: needs.guards.outputs.docs_only != 'true'
     name: SystemTap and bpftrace scripts
     runs-on: ubuntu-24.04
     steps:
@@ -147,6 +168,8 @@ jobs:
         run: make -C variants/v3.1-bpftrace test-format test-orchestrator
 
   harness:
+    needs: guards
+    if: needs.guards.outputs.docs_only != 'true'
     name: Harness and data tooling
     runs-on: ubuntu-24.04
     steps:
