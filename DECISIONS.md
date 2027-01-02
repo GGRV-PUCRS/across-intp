@@ -4665,3 +4665,48 @@ runs do not end (two guests that write to one disk may not).
 **What stays as it was.** The stage without `--workloads` is the design of D63: the two
 neighbors are in a list of their own (`NEIGHBORS_BY_NAME`) and run only when `--workloads` names
 their pair. The analysis knows their names and reads the sets of D63 as before.
+
+## D79 - The rate metrics per completed operation, on the runs of D63 (2027-01-01)
+
+*Written after the results of D72 and before any of the values below was computed.*
+
+Three of the metrics count events per second: `psp` and `idle_preempt` (preemptions) and
+`membw_est` (bytes, from cache misses). The victims of D63 run in a closed loop, so a victim that
+is slowed down completes fewer operations per second, and every count that is tied to an
+operation falls with it. D72 reads these metrics per second. Its answer to whether a metric
+responds where the victim is harmed therefore cannot tell a change in what an operation costs
+from a change in how many operations there are. The runs keep what separates the two: the
+operations per second of each run.
+
+**What is computed.** For each run, the value per operation of each of the three metrics: the
+reading of the run divided by its operations per second. Then items 1 to 3 of D63 exactly as in
+D72, with these three metrics replaced by their values per operation and all others as they are:
+the same tests, the same family for Benjamini-Hochberg, the same verdicts of loss. VM and bare
+metal, both variants.
+
+**What is read.** For each case in which one of the three responds per second or per operation:
+
+- *follows the throughput*: it responds per second and not per operation. The response says
+  that the victim does less, which is what the loss says.
+- *beyond the throughput*: it responds per operation as well. An operation of the victim then
+  meets more of these events next to the neighbor, or fewer; the sign is given.
+- *only per operation*: it responds per operation and not per second. The throughput hid it.
+
+And the counts of item 3 (hits and false alarms) for the values per operation, next to those of
+D72.
+
+**What each outcome will mean.** Fixed now:
+
+- A metric whose hits mostly *follow the throughput* is, in those cases, a reading of the lost
+  progress of the victim. Inside a VM that is still what a tenant can observe without the
+  counters of the application, but the texts must then say that the metric registers the loss,
+  not that it shows something about the loss that the loss itself does not.
+- A metric whose hits are mostly *beyond the throughput* changes by more than the loss explains,
+  and the texts may keep saying that it responds to the interference.
+- There is no threshold for "mostly": the texts give the counts.
+
+**Limits, fixed now.** An operation is the unit of each stressor of stress-ng, so a value per
+operation compares a victim with itself and never two victims. The division needs the operations
+of the load, which the profiler does not have in deployment: this is a check of the evaluation,
+not a new metric. A response per operation in an unharmed victim is a false alarm as before.
+Nothing changes for the metrics that are not rates.
