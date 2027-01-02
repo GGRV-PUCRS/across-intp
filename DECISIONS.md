@@ -4710,3 +4710,64 @@ operation compares a victim with itself and never two victims. The division need
 of the load, which the profiler does not have in deployment: this is a check of the evaluation,
 not a new metric. A response per operation in an unharmed victim is a false alarm as before.
 Nothing changes for the metrics that are not rates.
+
+## D80 - What the values per operation say (2027-01-01)
+
+The analysis of D79 ran on the runs of D63 (`bench/analyze-neighbors.py --only loss,positives,per_operation`).
+Its counts per second are those of D72, file for file. Cases are a victim next to one colocated
+workload under one variant; both variants together below.
+
+| environment | metric | responds per second: harmed, unharmed | responds per operation: harmed, unharmed |
+| --- | --- | --- | --- |
+| VM | `psp` | 14 of 17, 3 of 18 | 16 of 17, 5 of 18 |
+| VM | `membw_est` | 17 of 17, 10 of 18 | 13 of 17, 8 of 18 |
+| VM | `idle_preempt` (v3.3 only) | 5 of 8, 3 of 9 | 2 of 8, 2 of 9 |
+| bare metal | `psp` | 12 of 17, 9 of 17 | 15 of 17, 9 of 17 |
+| bare metal | `membw_est` | 15 of 17, 7 of 17 | 15 of 17, 11 of 17 |
+| bare metal | `idle_preempt` (v3.3 only) | 8 of 8, 3 of 9 | 6 of 8, 3 of 9 |
+
+By the classes of D79, in the harmed cases of the VM: `psp` follows the throughput in 1, is
+beyond it in 13, and responds only per operation in 3; `membw_est` follows it in 4 and is beyond
+it in 13.
+
+**What the classes of D79 do not separate (seen after the table was read).** In the harmed cases
+of the VM, `psp` falls per second in 13 of the 14 cases in which it responds (by 3 to 28 %) and
+rises per operation in 15 of the 16 (by 4 to 78 %); the remaining case of each is the disk victim
+under the C variant, whose median next to the idle VM is zero and whose rate rises. A count
+that is tied in part to the work and in part to the time does exactly this when nothing but the
+throughput changes: with `a` events per operation and `b` per second, the rate `a X + b` falls
+by less than the throughput `X`, and the value per operation `a + b / X` rises. Both forms then
+respond, and D79 calls the case *beyond the throughput* although an operation costs what it did.
+The rule of D79 for "mostly beyond the throughput" is therefore not applied: it would say more
+than the values do.
+
+What a loss of throughput alone cannot give is a rate that rises per second, or a value per
+operation that falls. The analysis now also counts these (`direction()`, added after the first
+reading, which the criteria of D79 do not cover):
+
+| environment | metric | loss | cases | more per second | fewer per operation | as the throughput allows | no response |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| VM | `psp` | harmed | 17 | 1 | 0 | 16 | 0 |
+| VM | `psp` | unharmed | 18 | 3 | 1 | 1 | 13 |
+| VM | `membw_est` | harmed | 17 | 11 | 2 | 4 | 0 |
+| VM | `membw_est` | unharmed | 18 | 8 | 0 | 2 | 8 |
+| bare metal | `psp` | harmed | 17 | 2 | 4 | 10 | 1 |
+| bare metal | `psp` | unharmed | 17 | 4 | 5 | 0 | 8 |
+| bare metal | `membw_est` | harmed | 17 | 5 | 4 | 8 | 0 |
+| bare metal | `membw_est` | unharmed | 17 | 6 | 3 | 2 | 6 |
+
+**What the texts may say.**
+
+- In the VM, the response of `psp` to a harmed victim is a fall, and in 16 of the 17 cases it is
+  what the loss of throughput gives by itself. `psp` there registers that the victim makes less
+  progress. It is not a sign of a cause, and with a demand that varies a lighter load would
+  lower it as well: the reading needs a demand that is stable or a reference.
+- In the VM, `membw_est` rises per second in 11 of the 17 harmed cases although the victim does
+  less: its operations miss the cache more. That is a change which the loss does not explain.
+  It is the cache victim and the network victim; in the memory victim the estimate follows the
+  throughput.
+- The unharmed cases keep their false alarms in both forms.
+- The values per operation need the operations of the load, which the profiler does not have in
+  deployment (D79).
+
+*Effect on the archives:* none. The values are computed from the runs of D63 as published.

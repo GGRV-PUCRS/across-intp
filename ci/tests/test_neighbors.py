@@ -561,3 +561,10 @@ def test_a_rate_that_falls_with_the_throughput_does_not_respond_per_operation(tm
     assert "| VM | eBPF | `psp` | degraded | 2 | 1 | 1 | 1 | 0 | 1 |" in out
     assert "| VM | eBPF | `psp` | not degraded | 1 | 1 | 1 | 0 | 1 | 0 |" in out
     assert dict(N.OUT)["per_operation"][0][-1] == "reading"
+    # D80: the fall of `psp` next to `membw3` is what the throughput alone gives; its rise next to `cpu` is not
+    way = lambda x: N.direction(x[6], x[2], x[7], x[4])       # the sign is that of Cliff's delta: a baseline may have a median of zero
+    assert way(seen[(*key, "psp")]) == "as the throughput allows"
+    assert way(seen[(*cpu, "psp")]) == "more per second"
+    assert N.direction(-0.5, 0.001, -0.2, 0.001) == "fewer per operation" and N.direction(0.1, 0.5, 0.1, 0.5) is None
+    assert "| VM | eBPF | `psp` | degraded | 2 | 0 | 0 | 2 | 0 |" in out
+    assert "| VM | eBPF | `psp` | not degraded | 1 | 1 | 0 | 0 | 0 |" in out

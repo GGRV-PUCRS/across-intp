@@ -240,7 +240,8 @@ def relative(runs, key, m):
 
 def rate_readings(runs):
     """(environment, variant, victim, neighbor, rate) -> (verdict of the loss, change per second, q, change per operation, q,
-    reading), for every case with a verdict. The reading is None when the rate responds in neither form."""
+    reading, Cliff's delta per second, Cliff's delta per operation), for every case with a verdict. The reading is None
+    when the rate responds in neither form. A change is None when the median of the baseline is zero; the delta has its sign."""
     by_op = per_operation(runs)
     lost, per_s, per_op, out = losses(runs), responses(runs), responses(by_op), {}
     for (env, var, victim, nb, m), a in per_s.items():
@@ -250,8 +251,21 @@ def rate_readings(runs):
         b = per_op.get((*key, m))
         s, o = responds(a), responds(b)
         kind = "beyond the throughput" if s and o else "follows the throughput" if s else "only per operation" if o else None
-        out[(*key, m)] = (lost[key][3], relative(runs, key, m), a[2], relative(by_op, key, m), None if b is None else b[2], kind)
+        out[(*key, m)] = (lost[key][3], relative(runs, key, m), a[2], relative(by_op, key, m), None if b is None else b[2], kind, a[1], None if b is None else b[1])
     return out
+
+
+def direction(ds, qs, do, qo):      # ds, do: Cliff's delta per second and per operation, for their sign
+    """Added after the table of D79 was read (D80). A count that is tied in part to the work and in part to the time
+    falls per second, by less than the throughput, and rises per operation when nothing but the throughput changes: both
+    forms respond, and D79 calls it beyond the throughput. What a loss of throughput alone does not give is a rate that
+    rises per second or falls per operation."""
+    s, o = qs is not None and qs < 0.05, qo is not None and qo < 0.05
+    if s and ds is not None and ds > 0:
+        return "more per second"
+    if o and do is not None and do < 0:
+        return "fewer per operation"
+    return "as the throughput allows" if s or o else None
 
 
 def part_per_operation(runs):
@@ -265,7 +279,7 @@ def part_per_operation(runs):
     OUT["per_operation"] = [("environment", "variant", "victim", "neighbor", "metric", "loss", "change_per_second", "q_per_second", "change_per_operation", "q_per_operation", "reading")]
     table("Rates per second and per completed operation, where one of the two responds (D79)", "environment", "variant", "victim", "colocated workload", "metric",
           "loss", "per second, %", "q", "per operation, %", "q", "reading")
-    for (env, var, victim, nb, m), (verdict, ds, qs, do, qo, kind) in sorted(seen.items(), key=lambda x: (x[0][0], x[0][1], list(VICTIMS).index(x[0][2]), LOADED.index(x[0][3]), x[0][4])):
+    for (env, var, victim, nb, m), (verdict, ds, qs, do, qo, kind, _es, _eo) in sorted(seen.items(), key=lambda x: (x[0][0], x[0][1], list(VICTIMS).index(x[0][2]), LOADED.index(x[0][3]), x[0][4])):
         OUT["per_operation"].append((env, var, victim, nb, m, verdict, ds, qs, do, qo, kind))
         if kind:
             row(V.NAME[env], VARIANTS[var], VICTIMS[victim], NEIGHBORS[nb], f"`{m}`", verdict, pct(ds), q(qs), pct(do), q(qo), kind)
@@ -273,13 +287,25 @@ def part_per_operation(runs):
     OUT["per_operation_counts"] = [("environment", "variant", "metric", "loss", "cases", "per_second", "per_operation", *(k.replace(" ", "_") for k in kinds))]
     table("The same, counted over the cases", "environment", "variant", "metric", "loss", "cases", "respond per second", "respond per operation", *kinds)
     n = collections.defaultdict(collections.Counter)
-    for (env, var, _victim, _nb, m), (verdict, _ds, _qs, _do, _qo, kind) in seen.items():
+    for (env, var, _victim, _nb, m), (verdict, _ds, _qs, _do, _qo, kind, _es, _eo) in seen.items():
         c = n[(env, var, m, verdict)]
         c["cases"] += 1
         c[kind] += 1
     for (env, var, m, verdict), c in sorted(n.items(), key=lambda x: (x[0][0], x[0][1], RATES.index(x[0][2]), x[0][3])):
         cells = (c["cases"], c[kinds[0]] + c[kinds[1]], c[kinds[1]] + c[kinds[2]], *(c[k] for k in kinds))
         OUT["per_operation_counts"].append((env, var, m, verdict, *cells))
+        row(V.NAME[env], VARIANTS[var], f"`{m}`", verdict, *cells)
+    ways = ("more per second", "fewer per operation", "as the throughput allows")
+    OUT["per_operation_direction"] = [("environment", "variant", "metric", "loss", "cases", *(w.replace(" ", "_") for w in ways), "no_response")]
+    table("Direction of the change, read after the two tables above (D80)", "environment", "variant", "metric", "loss", "cases", *ways, "no response")
+    n = collections.defaultdict(collections.Counter)
+    for (env, var, _victim, _nb, m), (verdict, _ds, qs, _do, qo, _kind, es, eo) in seen.items():
+        c = n[(env, var, m, verdict)]
+        c["cases"] += 1
+        c[direction(es, qs, eo, qo)] += 1
+    for (env, var, m, verdict), c in sorted(n.items(), key=lambda x: (x[0][0], x[0][1], RATES.index(x[0][2]), x[0][3])):
+        cells = (c["cases"], *(c[w] for w in ways), c[None])
+        OUT["per_operation_direction"].append((env, var, m, verdict, *cells))
         row(V.NAME[env], VARIANTS[var], f"`{m}`", verdict, *cells)
 
 
