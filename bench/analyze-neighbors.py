@@ -59,6 +59,8 @@ VICTIMS = {"app01_ml_llc": "cache", "app07_ordering": "memory", "app10_search": 
            "app11_sort_net": "network", "app13_query_scan": "disk"}
 NEIGHBORS = {"none": "alone", "idle": "idle VM", "cpu": "CPU", "membw1": "memory, 1", "membw3": "memory, 3", "app05_membw": "memory, full"}
 LOADED = ["cpu", "membw1", "membw3", "app05_membw"]
+BY_NAME = {"app13_disk": "disk", "app11_net": "network"}       # D78: neighbors that a set has only when its runs name them
+RATES = ("psp", "idle_preempt", "membw_est")      # events per second; D79 also reads them per completed operation
 METRICS = M.METRICS_ALL
 NOT_IN_VM = ("mbw", "llcocc")               # RDT does not reach a guest; the llcocc that v2.1 prints there repeats llcmr
 WAITING = ("schedlat", "psi_mem", "psi_io", "schedthr", "steal")
@@ -87,6 +89,16 @@ def neighbor_worked(d, neighbor):
         except OSError:
             pass
     return False
+
+
+def design(runs):
+    """A set with a neighbor of D78 has the cells that it ran, and the tables show those. The sets of D63 keep their design."""
+    seen = {k[3] for k in runs}
+    if seen & set(BY_NAME):
+        every = {**NEIGHBORS, **BY_NAME}
+        NEIGHBORS.clear()
+        NEIGHBORS.update({n: every[n] for n in every if n in seen})
+        LOADED[:] = [n for n in NEIGHBORS if n not in ("none", "idle")]
 
 
 def read(base, min_samples=MIN_SAMPLES):
@@ -209,6 +221,92 @@ def losses(runs, limit=DEGRADED):
             x, lo, hi = loss_of(a, b)
             out[(env, var, victim, nb)] = (x, lo, hi, degradation(lo, hi, limit))
     return out
+
+
+def per_operation(runs, rates=RATES):
+    """The same runs, with each rate divided by the operations per second of its run (D79)."""
+    out = collections.defaultdict(dict)
+    for key, cell in runs.items():
+        for r, s in cell.items():
+            out[key][r] = {**s, **{m: s[m] / s["ops"] for m in rates if s.get(m) is not None and s["ops"]}}
+    return out
+
+
+def relative(runs, key, m):
+    """The median next to the colocated workload over that of the baseline, minus 1; None without a baseline above zero."""
+    a, b = values(runs, key, m), values(runs, (*key[:3], base_of(key[0])), m)
+    return float(np.median(a) / np.median(b) - 1) if a and b and np.median(b) > 0 else None
+
+
+def rate_readings(runs):
+    """(environment, variant, victim, neighbor, rate) -> (verdict of the loss, change per second, q, change per operation, q,
+    reading, Cliff's delta per second, Cliff's delta per operation), for every case with a verdict. The reading is None
+    when the rate responds in neither form. A change is None when the median of the baseline is zero; the delta has its sign."""
+    by_op = per_operation(runs)
+    lost, per_s, per_op, out = losses(runs), responses(runs), responses(by_op), {}
+    for (env, var, victim, nb, m), a in per_s.items():
+        key = (env, var, victim, nb)
+        if m not in RATES or nb not in LOADED or key not in lost:
+            continue
+        b = per_op.get((*key, m))
+        s, o = responds(a), responds(b)
+        kind = "beyond the throughput" if s and o else "follows the throughput" if s else "only per operation" if o else None
+        out[(*key, m)] = (lost[key][3], relative(runs, key, m), a[2], relative(by_op, key, m), None if b is None else b[2], kind, a[1], None if b is None else b[1])
+    return out
+
+
+def direction(ds, qs, do, qo):      # ds, do: Cliff's delta per second and per operation, for their sign
+    """Added after the table of D79 was read (D80). A count that is tied in part to the work and in part to the time
+    falls per second, by less than the throughput, and rises per operation when nothing but the throughput changes: both
+    forms respond, and D79 calls it beyond the throughput. What a loss of throughput alone does not give is a rate that
+    rises per second or falls per operation."""
+    s, o = qs is not None and qs < 0.05, qo is not None and qo < 0.05
+    if s and ds is not None and ds > 0:
+        return "more per second"
+    if o and do is not None and do < 0:
+        return "fewer per operation"
+    return "as the throughput allows" if s or o else None
+
+
+def part_per_operation(runs):
+    seen = rate_readings(runs)
+    def pct(x):
+        return None if x is None else f"{100 * x:+.1f}"
+
+    def q(x):
+        return None if x is None else f"{x:.3f}"
+
+    OUT["per_operation"] = [("environment", "variant", "victim", "neighbor", "metric", "loss", "change_per_second", "q_per_second", "change_per_operation", "q_per_operation", "reading")]
+    table("Rates per second and per completed operation, where one of the two responds (D79)", "environment", "variant", "victim", "colocated workload", "metric",
+          "loss", "per second, %", "q", "per operation, %", "q", "reading")
+    for (env, var, victim, nb, m), (verdict, ds, qs, do, qo, kind, _es, _eo) in sorted(seen.items(), key=lambda x: (x[0][0], x[0][1], list(VICTIMS).index(x[0][2]), LOADED.index(x[0][3]), x[0][4])):
+        OUT["per_operation"].append((env, var, victim, nb, m, verdict, ds, qs, do, qo, kind))
+        if kind:
+            row(V.NAME[env], VARIANTS[var], VICTIMS[victim], NEIGHBORS[nb], f"`{m}`", verdict, pct(ds), q(qs), pct(do), q(qo), kind)
+    kinds = ("follows the throughput", "beyond the throughput", "only per operation")
+    OUT["per_operation_counts"] = [("environment", "variant", "metric", "loss", "cases", "per_second", "per_operation", *(k.replace(" ", "_") for k in kinds))]
+    table("The same, counted over the cases", "environment", "variant", "metric", "loss", "cases", "respond per second", "respond per operation", *kinds)
+    n = collections.defaultdict(collections.Counter)
+    for (env, var, _victim, _nb, m), (verdict, _ds, _qs, _do, _qo, kind, _es, _eo) in seen.items():
+        c = n[(env, var, m, verdict)]
+        c["cases"] += 1
+        c[kind] += 1
+    for (env, var, m, verdict), c in sorted(n.items(), key=lambda x: (x[0][0], x[0][1], RATES.index(x[0][2]), x[0][3])):
+        cells = (c["cases"], c[kinds[0]] + c[kinds[1]], c[kinds[1]] + c[kinds[2]], *(c[k] for k in kinds))
+        OUT["per_operation_counts"].append((env, var, m, verdict, *cells))
+        row(V.NAME[env], VARIANTS[var], f"`{m}`", verdict, *cells)
+    ways = ("more per second", "fewer per operation", "as the throughput allows")
+    OUT["per_operation_direction"] = [("environment", "variant", "metric", "loss", "cases", *(w.replace(" ", "_") for w in ways), "no_response")]
+    table("Direction of the change, read after the two tables above (D80)", "environment", "variant", "metric", "loss", "cases", *ways, "no response")
+    n = collections.defaultdict(collections.Counter)
+    for (env, var, _victim, _nb, m), (verdict, _ds, qs, _do, qo, _kind, es, eo) in seen.items():
+        c = n[(env, var, m, verdict)]
+        c["cases"] += 1
+        c[direction(es, qs, eo, qo)] += 1
+    for (env, var, m, verdict), c in sorted(n.items(), key=lambda x: (x[0][0], x[0][1], RATES.index(x[0][2]), x[0][3])):
+        cells = (c["cases"], *(c[w] for w in ways), c[None])
+        OUT["per_operation_direction"].append((env, var, m, verdict, *cells))
+        row(V.NAME[env], VARIANTS[var], f"`{m}`", verdict, *cells)
 
 
 def bonferroni(p):
@@ -810,7 +908,7 @@ def part_attribution(runs):
 
 
 PARTS = dict(loss=part_loss, response=part_response, positives=part_positives, beyond=part_beyond, strict=part_strict, follow=part_follow, rdt=part_rdt, host=part_host,
-             attribution=part_attribution)
+             attribution=part_attribution, per_operation=part_per_operation)
 
 
 def main():
@@ -829,6 +927,7 @@ def main():
         if getattr(args, name):
             r, out = read(getattr(args, name).rstrip("/"), args.min_samples)
             runs.update(r)
+            design(r)
             if "runs" in want:
                 part_runs(r, out, name, args.min_samples)
     for name, part in PARTS.items():

@@ -24,7 +24,7 @@ abstract: >
   the revised manuscript's vocabulary, and adds an opt-in cgroup CPU
   normalization; campaign data unchanged. Releases 0.2.3 to 0.3.2 correct
   defects found after publication in the code and in the analysis, and
-  re-measure nothing. Release 0.4.0, the code the JSA article cites, adds the
+  re-measure nothing. Release 0.4.0 adds the
   experiments of a second host, with their runs as a data file: the throughput
   loss of five victims next to colocated workloads of several kinds, and the
   overhead of the two profilers on bare metal, in Docker and in a virtual
@@ -32,7 +32,10 @@ abstract: >
   renders its figures without the excluded Incus runs, without the two metrics
   that v2.1 did not measure in Incus, and with the guest LLC-occupancy estimate
   rebuilt from the archived miss ratio. The profilers are those of release
-  0.3.2, and nothing is re-measured on the first host.
+  0.3.2, and nothing is re-measured on the first host. Release 0.5.0, the code
+  the JSA article cites, adds neighbors bound to the disk and to the network
+  on the second host, with their runs as a second data file, and the rate
+  metrics per completed operation; no profiler changes.
 authors:
   - family-names: "Sacilotto"
     given-names: "André"
@@ -77,7 +80,7 @@ identifiers:
     description: "Version DOI of release v0.3.2: membw_est of a cgroup corrected, and the first study looked at again (D55 to D60)"
   - type: doi
     value: "10.5281/zenodo.25852726"
-    description: "Version DOI of release v0.4.0, the code the JSA article cites: the experiments of a second host, with their runs as a data file (D61 to D76)"
+    description: "Version DOI of release v0.4.0: the experiments of a second host, with their runs as a data file (D61 to D76)"
   - type: doi
     value: "10.5281/zenodo.21959350"
     description: "Concept DOI: resolves to the latest release"
@@ -92,8 +95,8 @@ keywords:
   - eBPF
   - performance monitoring
   - cloud computing
-version: "0.4.0"
-date-released: "2026-12-31"
+version: "0.5.0"
+date-released: "2027-01-02"
 preferred-citation:
   type: conference-paper
   title: "Cross-Application Interference Profiling in Consolidated Cloud Servers: Improving Portability, Overhead and Fidelity in IntP"

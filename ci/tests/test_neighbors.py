@@ -506,3 +506,65 @@ def test_a_directory_that_is_not_there_is_an_error(tmp_path, monkeypatch, capsys
         N.main()
     assert end.value.code == 2
     assert f"--{name}: not a directory: {tmp_path / 'nothing'}" in capsys.readouterr().err
+
+
+def test_a_set_with_the_neighbors_of_d78_has_the_cells_that_it_ran(tmp_path, monkeypatch, capsys):
+    """D78: five victims next to the idle VM, the disk neighbor and the network neighbor. The tables have these three
+    columns and the rounds count over these cells; a set of D63 keeps the six neighbors of its design."""
+    monkeypatch.setattr(N, "NEIGHBORS", dict(N.NEIGHBORS))
+    monkeypatch.setattr(N, "LOADED", list(N.LOADED))
+    before = dict(N.NEIGHBORS)
+    old = tmp_path / "d63"
+    for nb in ("idle", "membw3"):
+        for r in range(1, 7):
+            _run(old, "app01_ml_llc", nb, r, 100)
+    N.design(N.read(str(old), 5)[0])
+    assert N.NEIGHBORS == before and N.LOADED == ["cpu", "membw1", "membw3", "app05_membw"]
+    new = tmp_path / "d78"
+    for variant in N.VARIANTS:
+        for victim in N.VICTIMS:
+            for nb, ops, psp in (("idle", 100, 10), ("app13_disk", 99, 10), ("app11_net", 70, 40)):
+                for r in range(1, 7):
+                    _run(new, victim, nb, r, ops + NOISE[r], variant=variant, psp=psp + NOISE[r])
+    runs, out = N.read(str(new), 5)
+    N.design(runs)
+    assert list(N.NEIGHBORS) == ["idle", "app13_disk", "app11_net"] and N.LOADED == ["app13_disk", "app11_net"]
+    N.part_runs(runs, out, "vm", 5)
+    assert "Rounds with every one of the 30 cells: 6. Cells without any run: 0." in capsys.readouterr().out
+    lost = N.losses(runs)
+    assert lost["vm-guest", "v3.3", "app10_search", "app11_net"][3] == "degraded"
+    assert lost["vm-guest", "v3.3", "app10_search", "app13_disk"][3] != "degraded"
+
+
+def test_a_rate_that_falls_with_the_throughput_does_not_respond_per_operation(tmp_path, capsys):
+    """D79. Next to `membw3` the victim completes 40 % less. `psp` falls by the same 40 %: per operation it is what it
+    was. `membw_est` stays per second, so each operation moves more. Next to `cpu` the victim loses nothing and `psp`
+    rises: per second and per operation. Next to `membw1` it loses 20 % and `psp` stays: only per operation."""
+    for nb, ops, psp, bw in (("idle", 100, 50, 300), ("membw3", 60, 30, 300), ("cpu", 100, 80, 300), ("membw1", 80, 50, 300)):
+        for r in range(1, 9):
+            k = 1 + NOISE[r - 1] / 100
+            _run(tmp_path, "app01_ml_llc", nb, r, ops * k, psp=psp * k * (1 + NOISE[(r + 3) % 8] / 200), membw_est=bw * (1 + NOISE[(r + 5) % 8] / 200))
+    runs = N.read(str(tmp_path), 5)[0]
+    by_op = N.per_operation(runs)
+    key = ("vm-guest", "v3.3", "app01_ml_llc", "membw3")
+    assert N.values(by_op, key, "psp")[0] == pytest.approx(N.values(runs, key, "psp")[0] / N.values(runs, key, "ops")[0])
+    assert N.values(by_op, key, "llcmr") == N.values(runs, key, "llcmr")                   # only the rates change
+    seen = N.rate_readings(runs)
+    assert seen[(*key, "psp")][0] == "degraded" and seen[(*key, "psp")][5] == "follows the throughput"
+    assert seen[(*key, "psp")][1] == pytest.approx(-0.4, abs=0.02) and abs(seen[(*key, "psp")][3]) < 0.02
+    assert seen[(*key, "membw_est")][5] == "only per operation" and seen[(*key, "membw_est")][3] == pytest.approx(1 / 0.6 - 1, abs=0.03)
+    cpu = ("vm-guest", "v3.3", "app01_ml_llc", "cpu")
+    assert seen[(*cpu, "psp")][0] == "not degraded" and seen[(*cpu, "psp")][5] == "beyond the throughput"
+    assert seen[("vm-guest", "v3.3", "app01_ml_llc", "membw1", "psp")][5] == "only per operation"
+    N.part_per_operation(runs)
+    out = capsys.readouterr().out
+    assert "| VM | eBPF | `psp` | degraded | 2 | 1 | 1 | 1 | 0 | 1 |" in out
+    assert "| VM | eBPF | `psp` | not degraded | 1 | 1 | 1 | 0 | 1 | 0 |" in out
+    assert dict(N.OUT)["per_operation"][0][-1] == "reading"
+    # D80: the fall of `psp` next to `membw3` is what the throughput alone gives; its rise next to `cpu` is not
+    way = lambda x: N.direction(x[6], x[2], x[7], x[4])       # the sign is that of Cliff's delta: a baseline may have a median of zero
+    assert way(seen[(*key, "psp")]) == "as the throughput allows"
+    assert way(seen[(*cpu, "psp")]) == "more per second"
+    assert N.direction(-0.5, 0.001, -0.2, 0.001) == "fewer per operation" and N.direction(0.1, 0.5, 0.1, 0.5) is None
+    assert "| VM | eBPF | `psp` | degraded | 2 | 0 | 0 | 2 | 0 |" in out
+    assert "| VM | eBPF | `psp` | not degraded | 1 | 1 | 0 | 0 | 0 |" in out

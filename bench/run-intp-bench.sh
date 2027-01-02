@@ -451,6 +451,13 @@ NEIGHBORS=(
     "membw3|--stream 3"
     "app05_membw|--stream 8 --vm 4 --vm-bytes 16G"
 )
+# Neighbors that run only when --workloads names their pair (D78), so that the stage without
+# --workloads stays the design of D63: one that writes to the disk (the load of app13) and one
+# that sends data over its own loopback (the load of app11, on other ports).
+NEIGHBORS_BY_NAME=(
+    "app13_disk|--hdd 8 --hdd-bytes 4G --hdd-write-size 1M"
+    "app11_net|--sock 16 --sock-port 23520"
+)
 
 # Reference workloads for overhead measurement. These are deterministic, time-
 # bounded, and produce a "throughput" number (op rate or MB/s) we can compare
@@ -5262,6 +5269,11 @@ stage_neighbors() {
                         [ "${n%%|*}" != idle ] || [ "$env" = vm-guest ] || continue
                         victim="${v%%|*}"
                         workload_selected "$victim" || workload_selected "${victim}__vs__${n%%|*}" || continue
+                        cells+=("$env|$variant|${victim}__vs__${n%%|*}|${v#*|}|${n#*|}")
+                    done
+                    for n in "${NEIGHBORS_BY_NAME[@]}"; do
+                        victim="${v%%|*}"
+                        [ ${#WORKLOAD_NAMES[@]} -gt 0 ] && workload_selected "${victim}__vs__${n%%|*}" || continue
                         cells+=("$env|$variant|${victim}__vs__${n%%|*}|${v#*|}|${n#*|}")
                     done
                 done
