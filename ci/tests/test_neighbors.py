@@ -506,3 +506,31 @@ def test_a_directory_that_is_not_there_is_an_error(tmp_path, monkeypatch, capsys
         N.main()
     assert end.value.code == 2
     assert f"--{name}: not a directory: {tmp_path / 'nothing'}" in capsys.readouterr().err
+
+
+def test_a_set_with_the_neighbors_of_d78_has_the_cells_that_it_ran(tmp_path, monkeypatch, capsys):
+    """D78: five victims next to the idle VM, the disk neighbor and the network neighbor. The tables have these three
+    columns and the rounds count over these cells; a set of D63 keeps the six neighbors of its design."""
+    monkeypatch.setattr(N, "NEIGHBORS", dict(N.NEIGHBORS))
+    monkeypatch.setattr(N, "LOADED", list(N.LOADED))
+    before = dict(N.NEIGHBORS)
+    old = tmp_path / "d63"
+    for nb in ("idle", "membw3"):
+        for r in range(1, 7):
+            _run(old, "app01_ml_llc", nb, r, 100)
+    N.design(N.read(str(old), 5)[0])
+    assert N.NEIGHBORS == before and N.LOADED == ["cpu", "membw1", "membw3", "app05_membw"]
+    new = tmp_path / "d78"
+    for variant in N.VARIANTS:
+        for victim in N.VICTIMS:
+            for nb, ops, psp in (("idle", 100, 10), ("app13_disk", 99, 10), ("app11_net", 70, 40)):
+                for r in range(1, 7):
+                    _run(new, victim, nb, r, ops + NOISE[r], variant=variant, psp=psp + NOISE[r])
+    runs, out = N.read(str(new), 5)
+    N.design(runs)
+    assert list(N.NEIGHBORS) == ["idle", "app13_disk", "app11_net"] and N.LOADED == ["app13_disk", "app11_net"]
+    N.part_runs(runs, out, "vm", 5)
+    assert "Rounds with every one of the 30 cells: 6. Cells without any run: 0." in capsys.readouterr().out
+    lost = N.losses(runs)
+    assert lost["vm-guest", "v3.3", "app10_search", "app11_net"][3] == "degraded"
+    assert lost["vm-guest", "v3.3", "app10_search", "app13_disk"][3] != "degraded"

@@ -57,9 +57,9 @@ _spec.loader.exec_module(V)
 VARIANTS = {"v2.1": "C", "v3.3": "eBPF"}
 VICTIMS = {"app01_ml_llc": "cache", "app07_ordering": "memory", "app10_search": "CPU",
            "app11_sort_net": "network", "app13_query_scan": "disk"}
-NEIGHBORS = {"none": "alone", "idle": "idle VM", "cpu": "CPU", "membw1": "memory, 1", "membw3": "memory, 3", "app05_membw": "memory, full",
-             "app13_disk": "disk", "app11_net": "network"}       # the last two: D78, only in sets that name them
-LOADED = ["cpu", "membw1", "membw3", "app05_membw", "app13_disk", "app11_net"]
+NEIGHBORS = {"none": "alone", "idle": "idle VM", "cpu": "CPU", "membw1": "memory, 1", "membw3": "memory, 3", "app05_membw": "memory, full"}
+LOADED = ["cpu", "membw1", "membw3", "app05_membw"]
+BY_NAME = {"app13_disk": "disk", "app11_net": "network"}       # D78: neighbors that a set has only when its runs name them
 METRICS = M.METRICS_ALL
 NOT_IN_VM = ("mbw", "llcocc")               # RDT does not reach a guest; the llcocc that v2.1 prints there repeats llcmr
 WAITING = ("schedlat", "psi_mem", "psi_io", "schedthr", "steal")
@@ -88,6 +88,16 @@ def neighbor_worked(d, neighbor):
         except OSError:
             pass
     return False
+
+
+def design(runs):
+    """A set with a neighbor of D78 has the cells that it ran, and the tables show those. The sets of D63 keep their design."""
+    seen = {k[3] for k in runs}
+    if seen & set(BY_NAME):
+        every = {**NEIGHBORS, **BY_NAME}
+        NEIGHBORS.clear()
+        NEIGHBORS.update({n: every[n] for n in every if n in seen})
+        LOADED[:] = [n for n in NEIGHBORS if n not in ("none", "idle")]
 
 
 def read(base, min_samples=MIN_SAMPLES):
@@ -830,6 +840,7 @@ def main():
         if getattr(args, name):
             r, out = read(getattr(args, name).rstrip("/"), args.min_samples)
             runs.update(r)
+            design(r)
             if "runs" in want:
                 part_runs(r, out, name, args.min_samples)
     for name, part in PARTS.items():
