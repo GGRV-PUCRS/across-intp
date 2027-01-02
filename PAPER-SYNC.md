@@ -303,7 +303,7 @@ The release answers a third review of the article. No value of v0.4.0 changes.
 
 | Section | Manuscript text | Source |
 |---|---|---|
-| Data availability, reference list, supplement | code: release v0.5.0; data: the v0.2.1 record for the first host, and the two data files of v0.5.0 for the second | D82 |
+| Data availability, reference list, supplement | code: release v0.5.0, version DOI 10.5281/zenodo.25898713; data: the v0.2.1 record for the first host, and the two data files of v0.5.0 for the second | D82 |
 | Section 6.3.3 (Rates and throughput); Section S8 (Rates per completed operation) | in 16 of the 17 cases with degradation inside the VM, `psp` does not increase per second and does not decrease per completed operation; `membw_est` increases per second in 11 of them | D79, with the results in D80; `bench/analyze-neighbors.py --only per_operation` |
 | Section 6.3.3 (Disk and network workloads); Section S8 with Table S13 | what each victim loses inside the VM next to a disk-bound and a network-bound workload in another VM, and which metrics respond: no waiting-time metric in any case | D78, with the results in D81; the same script over `d78/vm` of the second data file |
 
