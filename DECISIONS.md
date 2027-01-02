@@ -4613,3 +4613,55 @@ Release v0.1.0 and its tag stay as they are. The code of v0.1.0 still has no ver
 paper by its DOI and the data by this record.
 
 *Effect on the archives:* none. No file changed; the record is a second copy.
+
+## D78 - Neighbors bound to the disk and to the network in the VM (2027-01-01)
+
+*This entry was written before the runs. Their results are in a later entry.*
+
+The neighbors of D63 use the CPU or the memory bandwidth, and D72 reads the complementary
+metrics next to them only. Both texts leave neighbors bound to the disk and to the network to
+future work. This set runs them on the 2x Xeon Silver 4514Y host, in the VM, where D72 found
+that the complementary metrics tell more than `llcmr`.
+
+**Design.** The five victims of D63, each next to three neighbors in the same rounds: the VM
+that runs only its kernel (`idle`), a VM with the load of the disk victim (`app13_disk`), and a
+VM with the load of the network victim on other ports (`app11_net`). Both variants, 60 s per run
+after 15 s, one sample per second, each cell once per round in a new random order, seed 78:
+thirty runs per round. Place, memory, guest image, binaries and the release of stress-ng are
+those of D63. At least six rounds and at most eight. A limit of time decides how many, 10:00 UTC
+on 2 January, and not a reading of the data.
+
+`idle` runs again because the loss is measured against it and the host of one day is not the
+host of another: the runs of D63 are not the reference of this set.
+
+**What each neighbor shares with the victim.** Fixed now, because it bounds what a result means:
+
+- `app13_disk` writes to the image of its own guest, which lies on the same disk of the host as
+  the image of the victim. It shares that disk and the page cache of the host, and also the
+  cache and the memory of the socket.
+- `app11_net` exchanges data over the loopback of its own guest. It shares no network path with
+  the victim, only the cache and the memory of the socket. It stands for a tenant whose load is
+  bound to the network, not for contention for a network device, about which this set says
+  nothing.
+
+**What will count as what.** Items 1 to 3 of D63, unchanged. The loss of a victim is 1 minus
+the ratio of its median operations per second to those next to `idle`; it is harmed when the
+95 % bootstrap interval of the loss lies above 5 %, unharmed when it lies below, and between them
+nothing is claimed. A metric reacts when its readings differ from those next to `idle`
+(Mann-Whitney, Benjamini-Hochberg at 5 % over the metrics of a victim, neighbor and variant). A
+reaction in a harmed victim is a hit, and one in an unharmed victim a false alarm.
+
+What is read, for each of the two neighbors: which victims it harms, and which metrics react in
+the harmed and in the unharmed ones, next to `llcmr`. Item 4 of D63 (whether the size of a
+change follows the loss) is computed over the ten loaded cells of each variant and given with
+its interval; with ten cells it is reported and is not a criterion.
+
+A run counts when it has 55 samples, the operations of the victim and those of the neighbor. One
+that fails is repeated in its round, and nothing else is left out. Fewer than six complete
+rounds are not used. Three outcomes are as good as a reaction and are said as they are: a
+neighbor that harms no victim, a metric that reacts only in unharmed victims, and a cell whose
+runs do not end (two guests that write to one disk may not).
+
+**What stays as it was.** The stage without `--workloads` is the design of D63: the two
+neighbors are in a list of their own (`NEIGHBORS_BY_NAME`) and run only when `--workloads` names
+their pair. The analysis knows their names and reads the sets of D63 as before.

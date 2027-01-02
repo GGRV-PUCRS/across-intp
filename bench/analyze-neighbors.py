@@ -57,8 +57,9 @@ _spec.loader.exec_module(V)
 VARIANTS = {"v2.1": "C", "v3.3": "eBPF"}
 VICTIMS = {"app01_ml_llc": "cache", "app07_ordering": "memory", "app10_search": "CPU",
            "app11_sort_net": "network", "app13_query_scan": "disk"}
-NEIGHBORS = {"none": "alone", "idle": "idle VM", "cpu": "CPU", "membw1": "memory, 1", "membw3": "memory, 3", "app05_membw": "memory, full"}
-LOADED = ["cpu", "membw1", "membw3", "app05_membw"]
+NEIGHBORS = {"none": "alone", "idle": "idle VM", "cpu": "CPU", "membw1": "memory, 1", "membw3": "memory, 3", "app05_membw": "memory, full",
+             "app13_disk": "disk", "app11_net": "network"}       # the last two: D78, only in sets that name them
+LOADED = ["cpu", "membw1", "membw3", "app05_membw", "app13_disk", "app11_net"]
 METRICS = M.METRICS_ALL
 NOT_IN_VM = ("mbw", "llcocc")               # RDT does not reach a guest; the llcocc that v2.1 prints there repeats llcmr
 WAITING = ("schedlat", "psi_mem", "psi_io", "schedthr", "steal")

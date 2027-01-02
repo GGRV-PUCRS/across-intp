@@ -32,7 +32,7 @@ def _bash(script: str, **env: str) -> str:
 
 
 STAGE = "".join(map(_function, ("log", "warn", "workload_selected", "_overhead_subseed", "_overhead_shuffle_into", "stage_neighbors"))) \
-    + _array("NEIGHBOR_VICTIMS") + _array("NEIGHBORS")
+    + _array("NEIGHBOR_VICTIMS") + _array("NEIGHBORS") + _array("NEIGHBORS_BY_NAME")
 
 
 def _stage(out: Path, envs="vm-guest", reps=2, seed=63, only="", stop_in_round=0) -> list[list[str]]:
@@ -72,6 +72,19 @@ def test_an_idle_neighbor_is_a_vm(tmp_path):
     runs = _stage(tmp_path, envs="bare", reps=1)
     assert {x[2].split("__vs__")[1] for x in runs} == {"none", "cpu", "membw1", "membw3", "app05_membw"}
     assert {x[6] for x in runs} == {"0"}
+
+
+def test_the_disk_and_network_neighbors_run_only_by_name(tmp_path):
+    """D78: without --workloads the stage is that of D63; a pair with one of the two runs when it is named."""
+    (tmp_path / "a").mkdir()
+    (tmp_path / "b").mkdir()
+    assert not [x for x in _stage(tmp_path / "a", reps=1) if "app13_disk" in x[2] or "app11_net" in x[2]]
+    victims = ("app01_ml_llc", "app07_ordering", "app10_search", "app11_sort_net", "app13_query_scan")
+    only = " ".join(f"{v}__vs__{n}" for v in victims for n in ("idle", "app13_disk", "app11_net"))
+    runs = _stage(tmp_path / "b", reps=2, seed=78, only=only)
+    assert Counter(x[5] for x in runs) == {"1": 30, "2": 30}
+    assert Counter(x[4] for x in runs) == {"IDLE": 20, "--hdd 8 --hdd-bytes 4G --hdd-write-size 1M": 20, "--sock 16 --sock-port 23520": 20}
+    assert not [x for x in _stage(tmp_path / "a", envs="bare", reps=1, only="app10_search") if "app13_disk" in x[2]]   # a victim's name alone does not select them
 
 
 def test_stop_ends_after_the_round_that_runs(tmp_path):
