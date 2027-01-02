@@ -2,7 +2,7 @@
 
 [![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.21959350.svg)](https://doi.org/10.5281/zenodo.21959350)
 
-## JSA artifact (release v0.4.0)
+## JSA artifact (release v0.5.0)
 
 This repository is the artifact of the JSA article *Interference Profiling in
 Containers and Virtual Machines with IntP*. Everything a reader needs to check
@@ -13,8 +13,8 @@ repository as a whole.
 
 | You are citing | Identifier |
 | --- | --- |
-| The JSA article's code | **Version DOI [10.5281/zenodo.25852726](https://doi.org/10.5281/zenodo.25852726)**, the record of release [`v0.4.0`](https://github.com/GGRV-PUCRS/across-intp/releases/tag/v0.4.0). The release has the experiments of the second host with their criteria, automation and analysis ([DECISIONS.md](DECISIONS.md) D63 to D75) and the tests that the supplement quotes ([bench/cause-tests/](bench/cause-tests/README.md)) and renders the figures as the article has them: without the 15 excluded Incus runs (C42), without the two metrics that v2.1 did not measure in Incus (C38) and with the guest `llcocc` rebuilt from the archived `llcmr` (D31). `render-jsa-paper-figures.sh --all-runs --raw-llcocc --raw-unmeasured` takes the data as they were before the three, except the two `netp` panels of `fig_anomaly.pdf` (D32) |
-| The JSA article's data | The sets of the first host: **version DOI [10.5281/zenodo.23071202](https://doi.org/10.5281/zenodo.23071202)**, the record of release [`v0.2.1`](https://github.com/GGRV-PUCRS/across-intp/releases/tag/v0.2.1), which holds the data files; no later release changes them. The sets of the second host: `across-intp-second-host-runs-20261231.tar.xz`, a file of release [`v0.4.0`](https://github.com/GGRV-PUCRS/across-intp/releases/tag/v0.4.0) and of its Zenodo record (see [Where the measurement data lives](#where-the-measurement-data-lives)) |
+| The JSA article's code | Release [`v0.5.0`](https://github.com/GGRV-PUCRS/across-intp/releases/tag/v0.5.0). Zenodo gives a release its version DOI when it is published, so the files of the release cannot name it: it is in the list of versions of the [concept DOI](https://doi.org/10.5281/zenodo.21959350) and in this file on the main branch. The release has the experiments of the second host with their criteria, automation and analysis ([DECISIONS.md](DECISIONS.md) D63 to D75, and D78 to D81) and the tests that the supplement quotes ([bench/cause-tests/](bench/cause-tests/README.md)) and renders the figures as the article has them: without the 15 excluded Incus runs (C42), without the two metrics that v2.1 did not measure in Incus (C38) and with the guest `llcocc` rebuilt from the archived `llcmr` (D31). `render-jsa-paper-figures.sh --all-runs --raw-llcocc --raw-unmeasured` takes the data as they were before the three, except the two `netp` panels of `fig_anomaly.pdf` (D32) |
+| The JSA article's data | The sets of the first host: **version DOI [10.5281/zenodo.23071202](https://doi.org/10.5281/zenodo.23071202)**, the record of release [`v0.2.1`](https://github.com/GGRV-PUCRS/across-intp/releases/tag/v0.2.1), which holds the data files; no later release changes them. The sets of the second host: `across-intp-second-host-runs-20261231.tar.xz`, a file of release [`v0.4.0`](https://github.com/GGRV-PUCRS/across-intp/releases/tag/v0.4.0) and of its Zenodo record, and `across-intp-second-host-runs-20270102.tar.xz`, a file of release [`v0.5.0`](https://github.com/GGRV-PUCRS/across-intp/releases/tag/v0.5.0) (see [Where the measurement data lives](#where-the-measurement-data-lives)) |
 | Earlier code releases | v0.2.2 ([10.5281/zenodo.24507470](https://doi.org/10.5281/zenodo.24507470)) is the code of the figures before the [defects found after publication](#defects-found-after-publication) were corrected; v0.2.3 ([10.5281/zenodo.25133106](https://doi.org/10.5281/zenodo.25133106)), v0.2.4 ([10.5281/zenodo.25195982](https://doi.org/10.5281/zenodo.25195982)), v0.2.5 ([10.5281/zenodo.25199861](https://doi.org/10.5281/zenodo.25199861)), v0.2.6 ([10.5281/zenodo.25205568](https://doi.org/10.5281/zenodo.25205568)), v0.2.7 ([10.5281/zenodo.25218281](https://doi.org/10.5281/zenodo.25218281)), v0.2.8 ([10.5281/zenodo.25579627](https://doi.org/10.5281/zenodo.25579627)), v0.3.0 ([10.5281/zenodo.25617184](https://doi.org/10.5281/zenodo.25617184)), v0.3.1 ([10.5281/zenodo.25686492](https://doi.org/10.5281/zenodo.25686492)) and v0.3.2 ([10.5281/zenodo.25733183](https://doi.org/10.5281/zenodo.25733183)) carry those corrections in steps (see [Releases](#releases)) |
 | The latest release, whatever it is | Concept DOI [10.5281/zenodo.21959350](https://doi.org/10.5281/zenodo.21959350) (the badge above); it moves with every release, so do not use it to cite the JSA results |
 | The SBAC-PAD 2026 paper and its artifact | Paper: **DOI [10.1109/SBAC-PAD70266.2026.00014](https://doi.org/10.1109/SBAC-PAD70266.2026.00014)** (full citation in [SBAC-PAD 2026 paper](#sbac-pad-2026-paper)). Artifact: release [`v0.1.0`](https://github.com/GGRV-PUCRS/across-intp/releases/tag/v0.1.0). It predates the Zenodo integration and has no version DOI; cite it by its tag, never by the concept DOI. Its data archives are also a Zenodo record of their own, **DOI [10.5281/zenodo.25854139](https://doi.org/10.5281/zenodo.25854139)** (D77) |
@@ -32,7 +32,7 @@ either: they correct the defects below in the code and in the analysis.
 v0.3.1 corrected the marks of significance next to the aggressor (Figure 4, D52) and
 drew Figures 3 and S4 in a clearer way (D54), and v0.3.2 draws the same figures.
 
-v0.4.0, the release the article cites, changes no profiler: v2.1 and v3.3 are those
+v0.4.0 changes no profiler: v2.1 and v3.3 are those
 of v0.3.2. It adds the experiments of a second host, a 2x Xeon Silver 4514Y, which
 ran from 29 to 31 December 2026 with the profilers of v0.3.2 (D63, D65, D70, D71 and
 D73; their results are in D72, D74 and D75). Their runs are a data file of the
@@ -40,6 +40,12 @@ release. It draws the nine figures of the revised article, of which six are new.
 Figures 2, 4, 7 and 8 show each reading where the earlier ones showed a summary
 (D62), and Figures 5 and 6 show the experiments of the second host. Nothing is
 re-measured on the first host.
+
+v0.5.0, the release the article cites, changes no profiler either. It adds one
+experiment on the second host, of 2 January 2027: neighbors bound to the disk and to
+the network next to the five victims in a VM (D78; results in D81), with its runs as
+a second data file. It also adds the rates per completed operation on the runs of
+December (D79; results in D80). The figures are those of v0.4.0.
 
 ### Defects found after publication
 
@@ -335,7 +341,7 @@ Needs Python 3 with `pip install -r bench/plot/requirements.txt`; no root, no
 RDT hardware. From an empty directory:
 
 ```bash
-git clone --branch v0.4.0 https://github.com/GGRV-PUCRS/across-intp.git
+git clone --branch v0.5.0 https://github.com/GGRV-PUCRS/across-intp.git
 mkdir jsa-data && cd jsa-data
 for f in IntP-JSA-complete-data-20260918.tar.xz SHA256SUMS; do
   curl -LO "https://zenodo.org/records/23071202/files/$f"
@@ -343,11 +349,11 @@ done
 grep IntP-JSA-complete SHA256SUMS | sha256sum -c -
 tar xJf IntP-JSA-complete-data-20260918.tar.xz
 mkdir ../runs && cd ../runs    # the runs on the second host, for Figures 5 and 6
-for f in across-intp-second-host-runs-20261231.tar.xz SHA256SUMS; do
-  curl -LO "https://github.com/GGRV-PUCRS/across-intp/releases/download/v0.4.0/$f"
+for f in across-intp-second-host-runs-20261231.tar.xz across-intp-second-host-runs-20270102.tar.xz SHA256SUMS; do
+  curl -LO "https://github.com/GGRV-PUCRS/across-intp/releases/download/v0.5.0/$f"
 done
 sha256sum -c SHA256SUMS
-tar xJf across-intp-second-host-runs-20261231.tar.xz
+for f in across-intp-second-host-runs-*.tar.xz; do tar xJf "$f"; done
 cd ../across-intp
 D=../jsa-data/IntP-JSA-consolidated-data/final
 R=../runs/across-intp-second-host-runs-20261231
@@ -567,14 +573,14 @@ If you use this software in your research, please cite it using the metadata in
 **The campaign data and the rendered figures are not files in this repository.**
 Cloning the repository will not produce them; download them instead.
 
-- **JSA article, first host (v0.2.0 campaigns; code cited as v0.4.0, data as v0.2.1)**: Zenodo record
+- **JSA article, first host (v0.2.0 campaigns; code cited as v0.5.0, data as v0.2.1)**: Zenodo record
   [23071202](https://zenodo.org/records/23071202) (version DOI
   10.5281/zenodo.23071202) holds `across-intp-jsa-results-v0.2.0.tar.gz`,
   `IntP-JSA-complete-data-20260918.tar.xz` and `SHA256SUMS`. The same files are
   attached to the GitHub releases
   [`v0.2.0`](https://github.com/GGRV-PUCRS/across-intp/releases/tag/v0.2.0) and
   [`v0.2.1`](https://github.com/GGRV-PUCRS/across-intp/releases/tag/v0.2.1). See
-  [JSA artifact](#jsa-artifact-release-v040) for what each file holds.
+  [JSA artifact](#jsa-artifact-release-v050) for what each file holds.
 - **JSA article, second host (runs of 29 to 31 December 2026)**:
   `across-intp-second-host-runs-20261231.tar.xz` (13 MB, 236 MB when extracted) and
   its `SHA256SUMS`, attached to release
@@ -584,6 +590,12 @@ Cloning the repository will not produce them; download them instead.
   what the queues logged, and a guide, `00-README.md`, with the command for each table
   of the article. The name of the host is `second-host` in it; nothing else in any file
   was changed ([DECISIONS.md](DECISIONS.md) D76).
+- **JSA article, second host (runs of 2 January 2027)**:
+  `across-intp-second-host-runs-20270102.tar.xz` (3.6 MB, 54 MB when extracted), attached to
+  release [`v0.5.0`](https://github.com/GGRV-PUCRS/across-intp/releases/tag/v0.5.0) with the file
+  of December; `SHA256SUMS` of the release has the checksums of both. It holds the output of
+  the 240 runs of D78 as the harness wrote it, what the queue logged, and a guide,
+  `00-README.md` ([DECISIONS.md](DECISIONS.md) D82).
 - **SBAC-PAD paper**: release assets of
   [`v0.1.0`](https://github.com/GGRV-PUCRS/across-intp/releases/tag/v0.1.0), about 350 MB of
   measurement output that would swamp a source tree. The same three files are a Zenodo
@@ -631,7 +643,8 @@ In [docs/READER-MAP.md](docs/READER-MAP.md) every row is tagged **repo:** or
 | [`v0.3.0`](https://github.com/GGRV-PUCRS/across-intp/releases/tag/v0.3.0) | Version DOI 10.5281/zenodo.25617184; the JSA article's code until v0.3.1. The corrections of intp 0.12.0 in v2, v2.1, v3, v3.1, v3.2 and v3.3 (D39, D42, D45), which leave none of the wrong readings that D38 lists; tests for the causes of unexpected readings of both studies, with their readings (D40, D43, D44, D46); the scripts and tables of the figures computed for the dissertation. No figure of the two articles changes; nothing re-measured; data in the v0.2.1 record. |
 | [`v0.3.1`](https://github.com/GGRV-PUCRS/across-intp/releases/tag/v0.3.1) | Version DOI 10.5281/zenodo.25686492; the JSA article's code until v0.3.2. One command for all figures of the article and one for all of the dissertation, which draw them as both texts have them: the marks of significance in Figures 5 and 6 corrected (D52), Figures 3 and S4 clearer (D54). `mbw` and `llcmr` of the whole host next to a program that counts a cgroup (D48), the metrics of a target that has ended (D49) and the processes of a target on Linux 7.0 and later (D50) corrected in the variants that had them wrong; two more tests, on what a disk reads (D51) and on common events of the processor (D53). Nothing re-measured; data in the v0.2.1 record. |
 | [`v0.3.2`](https://github.com/GGRV-PUCRS/across-intp/releases/tag/v0.3.2) | Version DOI 10.5281/zenodo.25733183; the JSA article's code until v0.4.0. `membw_est` of a cgroup, which could read too high in v0.3.0 and v0.3.1, corrected in v2.1 and v3.3 (D59). What else ran in the first study, the clock of the processor, why its network pair stands still, and the variants of today on its two kernels, with four more tests and their readings (D55 to D58). The harness gives every variant the same `mbw` ceiling, records the state of the processor and can hold its clock. The figures are those of v0.3.1, pixel by pixel (D60). Nothing re-measured; data in the v0.2.1 record. |
-| [`v0.4.0`](https://github.com/GGRV-PUCRS/across-intp/releases/tag/v0.4.0) | Version DOI 10.5281/zenodo.25852726; the JSA article's code, and the runs of its experiments on a second host as a data file (D76). Neighbors of several kinds next to five victims, in a VM and on bare metal, and the cost of the profilers on bare metal, in Docker and in a VM, with the criteria written before the runs (D63, D65, D69; results in D72). The cost next to a second active cgroup, with a control (D70, D73; results in D74), and a test of why the disk load stands still in a guest (D71, D75). Tests of the claims of the article on the archive and a script for every number of it (D62, D64, D66, D68), the nine figures of the revised article, and what a review found in the first study (D67). The profilers are those of v0.3.2. Nothing re-measured on the first host, whose data are in the v0.2.1 record. |
+| [`v0.4.0`](https://github.com/GGRV-PUCRS/across-intp/releases/tag/v0.4.0) | Version DOI 10.5281/zenodo.25852726; the JSA article's code until v0.5.0, and the runs of its experiments on a second host as a data file (D76). Neighbors of several kinds next to five victims, in a VM and on bare metal, and the cost of the profilers on bare metal, in Docker and in a VM, with the criteria written before the runs (D63, D65, D69; results in D72). The cost next to a second active cgroup, with a control (D70, D73; results in D74), and a test of why the disk load stands still in a guest (D71, D75). Tests of the claims of the article on the archive and a script for every number of it (D62, D64, D66, D68), the nine figures of the revised article, and what a review found in the first study (D67). The profilers are those of v0.3.2. Nothing re-measured on the first host, whose data are in the v0.2.1 record. |
+| [`v0.5.0`](https://github.com/GGRV-PUCRS/across-intp/releases/tag/v0.5.0) | The JSA article's code. Neighbors bound to the disk and to the network next to the five victims in a VM of the second host, with the criteria written before the runs and the runs as a data file (D78; results in D81). The rate metrics per completed operation on the runs of December, and the direction of each change (D79; results in D80). No profiler changes (D82) |
 
 The production profiler built from V2.1 and V3.3 is `intp`, packaged for
 Ubuntu in [`ppa:norohim/intp`](https://launchpad.net/~norohim/+archive/ubuntu/intp);

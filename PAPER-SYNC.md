@@ -284,7 +284,7 @@ levels and the excluded runs (D62, D64, D66) from the article.
 | Section 5.6, Table 5.5 | how much longer the HiBench jobs take with an additional workload | `bench/plot/dissertation/hibench-jobs.py` and its table |
 | Section 5.3, Table 10.3 | in the HiBench runs the variants had no target, so they measured the whole system | `bench/hibench/run-hibench-subset.sh` of v0.1.0; `docs/ARTICLE-CORRECTIONS.md` |
 
-## v0.4.0 (D61 to D76): release referenced by the revised manuscript
+## v0.4.0 (D61 to D76): release referenced by the revised manuscript until v0.5.0
 
 The release has the figures and tables of the revision above and the experiments of the second
 host. No value of the first host changes.
@@ -296,6 +296,16 @@ host. No value of the first host changes.
 | Section 6.4.1; Section S8 with Table S12 | the cost next to a second active cgroup differs in 6 of 24 comparisons, five of them of the network load, and a control of the same day attributes the four in Docker to the second cgroup | D70 and D73, with the results in D74; the same script |
 | Section S8 | the rule fixed before the test gave no reason why the disk load stands still in a guest; the other readings point to the flushes of the journal | D71, with the result in D75; `bench/analyze-cause-tests.py` |
 | The dissertation, Sections 9.4 and 9.5.2, Appendix A.3.8 | the same experiments | the same |
+
+## v0.5.0 (D78 to D82): release referenced by the revised manuscript
+
+The release answers a third review of the article. No value of v0.4.0 changes.
+
+| Section | Manuscript text | Source |
+|---|---|---|
+| Data availability, reference list, supplement | code: release v0.5.0; data: the v0.2.1 record for the first host, and the two data files of v0.5.0 for the second | D82 |
+| Section 6.3.3 (Rates and throughput); Section S8 (Rates per completed operation) | in 16 of the 17 cases with degradation inside the VM, `psp` does not increase per second and does not decrease per completed operation; `membw_est` increases per second in 11 of them | D79, with the results in D80; `bench/analyze-neighbors.py --only per_operation` |
+| Section 6.3.3 (Disk and network workloads); Section S8 with Table S13 | what each victim loses inside the VM next to a disk-bound and a network-bound workload in another VM, and which metrics respond: no waiting-time metric in any case | D78, with the results in D81; the same script over `d78/vm` of the second data file |
 
 ## Not requiring any `.tex` change
 

@@ -4771,3 +4771,117 @@ reading, which the criteria of D79 do not cover):
   deployment (D79).
 
 *Effect on the archives:* none. The values are computed from the runs of D63 as published.
+
+## D81 - What the runs of D78 say (2027-01-02)
+
+The set of D78 ran on the 2x Xeon Silver 4514Y host from 00:16 to 08:27 UTC of 2 January 2027, with
+v2.1 and v3.3 of v0.3.2 and the harness of D78: 240 runs in 8 complete rounds, 30 cells each. Every
+run counted at its first attempt, none was repeated and none is left out. In the trial before the
+first round, the disk neighbor wrote 123 GB to the disk of the host in one run of full length, next
+to a victim that does not write. `bench/analyze-neighbors.py --vm <runs>` prints the tables below;
+the criteria are those of D78, unchanged.
+
+**Whom each neighbor harms.** Loss of operations per second against the victim next to the idle VM,
+in percent, with its 95 % interval:
+
+| victim | variant | disk neighbor | network neighbor |
+| --- | --- | --- | --- |
+| cache | C | 5.8 [4.2, 7.8] nothing claimed | 8.6 [5.7, 12.5] harmed |
+| cache | eBPF | 5.8 [4.4, 8.0] nothing claimed | 10.7 [6.4, 13.9] harmed |
+| memory | C | 9.5 [8.8, 9.9] harmed | 18.6 [18.0, 19.6] harmed |
+| memory | eBPF | 9.0 [8.5, 9.6] harmed | 18.8 [17.7, 19.7] harmed |
+| CPU | C | 0.2 [-0.1, 2.0] unharmed | 0.4 [0.2, 2.1] unharmed |
+| CPU | eBPF | 0.1 [-1.8, 1.5] unharmed | 0.3 [-2.3, 0.5] unharmed |
+| network | C | 4.8 [3.7, 5.9] nothing claimed | 15.3 [13.8, 15.9] harmed |
+| network | eBPF | 5.5 [4.9, 6.4] nothing claimed | 14.7 [14.2, 15.6] harmed |
+| disk | C | 59.9 [58.8, 61.5] harmed | 0.3 [-2.4, 3.5] unharmed |
+| disk | eBPF | 60.9 [58.7, 62.4] harmed | 0.2 [-5.9, 3.4] unharmed |
+
+Of the 20 cases, 10 are harmed, 6 unharmed, and in 4 nothing is claimed. The network neighbor,
+which shares only the cache and the memory of the socket with the victim, harms the victims bound
+to the cache, to the memory and to the network, as the memory neighbors of D63 do. The disk
+neighbor harms the disk victim most, and the memory victim by 9 %.
+
+**Which metrics react** (hits over the harmed cases, false alarms over the unharmed ones, both
+variants together):
+
+| metric | hits | false alarms |
+| --- | --- | --- |
+| `llcmr` | 10 of 10 | 3 of 6 |
+| `membw_est` | 8 of 10 | 5 of 6 |
+| `psp` | 6 of 10 | 1 of 6 |
+| `cpu` | 0 of 10 | 1 of 6 |
+| `idle_preempt` (eBPF only) | 0 of 5 | 1 of 3 |
+| `schedlat`, `psi_io`, `psi_mem`, `schedthr`, `steal`, `blk`, `netp`, `nets` | 0 of 10 | 0 of 6 |
+
+- **No waiting-time metric reacts in any case.** In D63 (D72), `schedlat` and `psi_io` reacted in
+  part of the harmed cases; here they do not, not even for the disk victim that loses 60 % next to
+  another guest that writes to the same disk of the host. Its `psi_io` has a median of zero in both
+  groups (the samples of a run are zero most of the time and high in bursts), and `blk` of v2.1 reads
+  99 % of the time busy with and without the neighbor. The only reaction of that victim is `llcmr`,
+  which falls by 23 and 24 points. Why the pressure of the guest does not register this wait was
+  not tested.
+- **The reactions are those of the memory path.** Next to the network neighbor, `llcmr` and
+  `membw_est` rise for the cache and the network victims, and `psp` falls for the memory and the
+  network victims. For the memory victim `membw_est` and `psp` fall per second by less than the
+  throughput and rise per operation (D79, D80): what the loss gives by itself.
+- **The last check of the procedure** (an increase of `schedlat`, `membw_est` or `psi_io`) is met
+  in 4 of the 10 harmed cases, all by `membw_est`, and in 5 of the 6 unharmed ones.
+- The size of the change against the loss (item 4 of D63) stays within the range that no change
+  gives, for every metric; with ten cells it was not a criterion (D78).
+
+**What the texts may say.**
+
+- Inside a VM, a neighbor bound to the network in another VM harms the victims that a memory
+  neighbor harms, and the same metrics react. The set says nothing about contention for a network
+  device (D78).
+- Contention for the disk of the host is not seen by the waiting-time metrics of the guest in this
+  set: the disk victim loses 60 % and neither `psi_io`, `schedlat` nor `blk` reacts. Together with
+  D72, where `psi_io` reacted to memory neighbors, this bounds what the complementary metrics show
+  of a contended disk: the result is one victim, one neighbor and one disk.
+- `llcmr` reacts in every harmed case and in half of the unharmed ones, as in D72.
+
+*Effect on the archives:* none. The runs are a new data file (D82).
+
+## D82 - v0.5.0: the rates per operation and the neighbors bound to the disk and to the network (2027-01-02)
+
+The article and the dissertation cite v0.4.0 (D76). A third review of the article asked what a
+rate per second says in a victim that does less, and the article named neighbors bound to the
+disk and to the network as not tested. Both texts now report the analysis of D79 and D80 and the
+experiment of D78 and D81, so they need a release that has them. v0.5.0 supersedes v0.4.0 as the
+code that both texts cite.
+
+No profiler changes: `variants/` is that of v0.4.0, and the runs of D78 were made with v2.1 and
+v3.3 of v0.3.2, as those of December. What is new:
+
+- `bench/run-intp-bench.sh`: the neighbors `app13_disk` and `app11_net`, which run only when
+  `--workloads` names their pair (D78). The stage without it is the design of D63.
+- `bench/analyze-neighbors.py`: a set with these neighbors has the cells that it ran (D78), and
+  the part `per_operation` gives the rates per completed operation and the direction of each
+  change (D79, D80). On the runs of D63, the tables of D72 are the same, byte for byte.
+- The results of both, D80 and D81.
+
+**The data file.** `across-intp-second-host-runs-20270102.tar.xz` is attached to the release (3.6 MB, SHA-256
+`0239b0d6c91c9f4df77c79aca7f7d06dd5e7ca9c05527b255e4547384a35f984`). It has the output of the 240
+runs of D78 and of the 4 of its trial as the harness wrote it, what the queue logged, and a guide,
+`00-README.md`. As in the file of December, the name of the host is `second-host` in the 492
+files that `REPLACED.tsv` lists, the empty work directories are not there, and `MANIFEST.sha256`
+has the checksum of each of the other 2,391 files. The file of December
+(`across-intp-second-host-runs-20261231.tar.xz`) is unchanged and is also attached; `SHA256SUMS`
+of the release has the checksums of both.
+
+**How the set ran.** The queue is that of D63 (`bench/second-host/run-rounds.sh`) with one block.
+For each round it asks the harness for the 30 cells by name, with the placement of D63:
+
+```bash
+INTP_BENCH_CPUS=16 INTP_BENCH_MEMS=0 INTP_BENCH_VM_PACKAGES=0 bash bench/run-intp-bench.sh \
+    --variants v2.1,v3.3 --portable-metrics --duration 60 --warmup 15 --cooldown 10 --seed 78 \
+    --stage neighbors --env vm-guest --reps 8 --skip-build --vm-image <image> --output-dir <dir> \
+    --workloads <victim>__vs__idle,<victim>__vs__app13_disk,<victim>__vs__app11_net,...
+```
+
+**What was checked,** on 2 January 2027: the analysis over the data file prints the tables of D81
+and writes the same files as over the runs on the host, byte for byte; the file opened in a new
+directory has the checksums of its manifest; no file has the name or an address of the host.
+
+*Effect on the archives:* none. One data file is new.
