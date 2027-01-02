@@ -4861,7 +4861,8 @@ v3.3 of v0.3.2, as those of December. What is new:
   change (D79, D80). On the runs of D63, the tables of D72 are the same, byte for byte.
 - The results of both, D80 and D81.
 
-**The data file.** `across-intp-second-host-runs-20270102.tar.xz` is attached to the release (3.6 MB, SHA-256
+**The data file.** `across-intp-second-host-runs-20270102.tar.xz` is attached to the release and
+is a file of its Zenodo record, as is the file of December (3.6 MB, SHA-256
 `0239b0d6c91c9f4df77c79aca7f7d06dd5e7ca9c05527b255e4547384a35f984`). It has the output of the 240
 runs of D78 and of the 4 of its trial as the harness wrote it, what the queue logged, and a guide,
 `00-README.md`. As in the file of December, the name of the host is `second-host` in the 492
