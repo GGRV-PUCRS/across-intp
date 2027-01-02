@@ -4884,4 +4884,9 @@ INTP_BENCH_CPUS=16 INTP_BENCH_MEMS=0 INTP_BENCH_VM_PACKAGES=0 bash bench/run-int
 and writes the same files as over the runs on the host, byte for byte; the file opened in a new
 directory has the checksums of its manifest; no file has the name or an address of the host.
 
+**The DOI in `CITATION.cff`.** Until Zenodo gives this release its version DOI, `doi:` is the
+concept DOI, as it was in the commit of v0.4.0. The commit that first named v0.5.0 left the
+version DOI of v0.4.0 there; it was found before the tag, and
+`ci/tests/test_release_names.py` now fails when `doi:` is that of another release.
+
 *Effect on the archives:* none. One data file is new.
