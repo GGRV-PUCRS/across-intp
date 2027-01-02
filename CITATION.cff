@@ -43,7 +43,7 @@ authors:
     email: "andre.santos01@edu.pucrs.br"
     orcid: "https://orcid.org/0000-0002-1639-3238"
 repository-code: "https://github.com/GGRV-PUCRS/across-intp"
-doi: "10.5281/zenodo.21959350"
+doi: "10.5281/zenodo.25898713"
 identifiers:
   - type: doi
     value: "10.5281/zenodo.24507470"
@@ -81,6 +81,9 @@ identifiers:
   - type: doi
     value: "10.5281/zenodo.25852726"
     description: "Version DOI of release v0.4.0: the experiments of a second host, with their runs as a data file (D61 to D76)"
+  - type: doi
+    value: "10.5281/zenodo.25898713"
+    description: "Version DOI of release v0.5.0, the code the JSA article cites: neighbors bound to the disk and to the network in a VM and the rate metrics per completed operation, with the runs as a second data file (D78 to D82)"
   - type: doi
     value: "10.5281/zenodo.21959350"
     description: "Concept DOI: resolves to the latest release"

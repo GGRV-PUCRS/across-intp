@@ -4848,8 +4848,8 @@ variants together):
 The article and the dissertation cite v0.4.0 (D76). A third review of the article asked what a
 rate per second says in a victim that does less, and the article named neighbors bound to the
 disk and to the network as not tested. Both texts now report the analysis of D79 and D80 and the
-experiment of D78 and D81, so they need a release that has them. v0.5.0 supersedes v0.4.0 as the
-code that both texts cite.
+experiment of D78 and D81, so they need a release that has them. v0.5.0 (version DOI
+10.5281/zenodo.25898713) supersedes v0.4.0 as the code that both texts cite.
 
 No profiler changes: `variants/` is that of v0.4.0, and the runs of D78 were made with v2.1 and
 v3.3 of v0.3.2, as those of December. What is new:
